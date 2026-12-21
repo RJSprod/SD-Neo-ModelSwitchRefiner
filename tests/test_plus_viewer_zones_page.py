@@ -1,0 +1,244 @@
+"""The full-screen view's five zones over a picture, as the Gallery Quadrant's over Forge's
+gallery (docs/28 §92).
+
+The user, 2026-12-21: "when I'm in full screen media view of images and video from
+gallery, I want the gallery buttons there, so bottom row are activation area for navigate
+left and right through gallery. Our two save buttons on top, with the middle top row should
+return to conversation view. Basically the same transparent button overlay as text to
+image tab!"; then "don't apply the gallery tap areas to videos. Ohh, and swipe should still
+work, swiper left and right on a gallery, I would like that gesture to not trigger the
+buttons".
+
+The room is drawn as ``test_plus_page`` draws it, with Forge's settings as
+``test_plus_versions_page`` declares them.
+"""
+from __future__ import annotations
+
+from test_plus_page import browser, job, page, reply_with, settle  # noqa: F401
+from test_plus_versions_page import CLIP, OUT, VIEWER, double_tap, run, with_forge
+
+TEXT = ('<macro name="krea.cat">A cat</macro><macro name="krea.cat">A dog</macro>'
+        '<macro name="ltx.move">It runs</macro>')
+VIDEO = {"kind": "video", "number": 3, "type": "webm", "width": 160, "height": 120, "url": OUT.format("j6")}
+
+
+def rows():
+    found = reply_with(TEXT, ["j1", "j5", "j6"])
+    found[0] = dict(found[0], plus_picture=7, attachment={"url": "/pic/7", "available": True, "name": "@image.7"})
+    return found
+
+
+def drawn(page, destination="Your browser's downloads", video=True):
+    with_forge(page, destination)
+    page.add_script_tag(content=CLIP)
+    if video:
+        page.evaluate("makeClip(1500)")
+        page.evaluate("""() => { const own = fake.picture;
+            fake.picture = (address) => address.indexOf('/output/j6/') !== -1
+                ? (calls.push(['picture', address]), Promise.resolve(window.clip)) : own(address); }""")
+    jobs = {"j1": run("j1", 1), "j5": run("j5", 2, call="j5")}
+    if video:
+        jobs["j6"] = job(id="j6", call="j6", macro="ltx.move", kind="video", seq=3, outputs=[VIDEO])
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [{"on": True, "jobs": jobs}, rows()])
+    settle(page, 200)
+    page.wait_for_function("$$('.strip-item img[src]').length >= 2")
+
+
+def open_on(page, run_id):
+    spot = page.evaluate("""(id) => { const r = $(`.strip-item[data-run="${id}"] img`).getBoundingClientRect();
+        return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""", run_id)
+    double_tap(page, spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER}")
+    settle(page, 60)
+
+
+def state(page):
+    return page.evaluate(f"""() => {{ const host = {VIEWER}; if (!host) return null;
+        const root = host.shadowRoot; const zones = root.querySelector('.zones');
+        const shows = (node) => !!node && getComputedStyle(node).display !== 'none' && !node.hidden;
+        return {{count: root.querySelector('.count').textContent,
+                kind: root.querySelector('.viewer').dataset.kind,
+                zones: shows(zones), hint: zones.classList.contains('hint'), pad: zones.classList.contains('pad'),
+                side: zones.dataset.side || '',
+                words: [...root.querySelectorAll('.zone')].map((cell) => cell.textContent),
+                lit: [...root.querySelectorAll('.zone.lit')].map((cell) => cell.dataset.zone),
+                refused: [...root.querySelectorAll('.zone.refused')].map((cell) => cell.dataset.zone),
+                moves: shows(root.querySelector('.move.next')), close: shows(root.querySelector('.close')),
+                toast: (root.querySelector('.toast:not([hidden])') || {{}}).textContent || ''}}; }}""")
+
+
+def zone_spot(page, zone):
+    """The middle of a zone: the top half in thirds, the bottom in halves, of the view or
+    of the pad."""
+    return page.evaluate(f"""(zone) => {{ const root = {VIEWER}.shadowRoot;
+        const r = root.querySelector('.z-' + zone).getBoundingClientRect();
+        return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }}""", zone)
+
+
+def tap_zone(page, zone):
+    spot = zone_spot(page, zone)
+    page.mouse.click(spot["x"], spot["y"])
+    settle(page, 60)
+
+
+def test_a_picture_shows_the_five_zones_their_words_for_a_moment_and_no_buttons_of_its_own(page):
+    drawn(page)
+    open_on(page, "j1")
+    found = state(page)
+    assert (found["kind"], found["zones"], found["hint"]) == ("image", True, True)
+    assert found["words"] == ["⬇ Download", "✕ Back", "💾 Save", "◀ Previous", "Next ▶"]
+    # The zones stand in for ‹ › and the ✕; where it is among them still shows.
+    assert (found["moves"], found["close"], found["count"]) == (False, False, "2 of 4")
+    page.wait_for_timeout(600)
+    assert state(page)["hint"] is False
+
+
+def test_the_bottom_zones_move_and_stop_at_either_end(page):
+    drawn(page)
+    open_on(page, "j1")
+    tap_zone(page, "br")
+    found = state(page)
+    assert (found["count"], found["lit"]) == ("3 of 4", ["br"])
+    tap_zone(page, "bl")
+    tap_zone(page, "bl")
+    assert state(page)["count"] == "1 of 4"
+    # Past the first, nothing, and the zone says so in red.
+    tap_zone(page, "bl")
+    found = state(page)
+    assert (found["count"], found["refused"]) == ("1 of 4", ["bl"])
+
+
+def test_two_quick_taps_on_next_move_twice(page):
+    drawn(page)
+    open_on(page, "j1")
+    spot = zone_spot(page, "br")
+    page.mouse.click(spot["x"], spot["y"])
+    page.mouse.click(spot["x"], spot["y"])
+    settle(page, 80)
+    assert state(page)["count"] == "4 of 4"
+
+
+def test_the_middle_top_zone_goes_back_to_the_conversation(page):
+    drawn(page)
+    open_on(page, "j1")
+    tap_zone(page, "tm")
+    page.wait_for_function(f"!{VIEWER}")
+
+
+def test_a_swipe_moves_and_presses_no_zone(page):
+    drawn(page)
+    open_on(page, "j1")
+    # Begun over 💾 Save and ended over ⬇ Download: a swipe to the left, the next one.
+    start = zone_spot(page, "tr")
+    page.mouse.move(start["x"], start["y"])
+    page.mouse.down()
+    page.mouse.move(start["x"] - 500, start["y"] + 10, steps=8)
+    page.mouse.up()
+    settle(page, 120)
+    found = state(page)
+    assert found["count"] == "3 of 4"
+    assert found["lit"] == [] and found["refused"] == []
+    saved = page.evaluate("calls.filter((c) => c[0] === 'request' && /\\/save$/.test(c[2]) "
+                          "|| c[0] === 'downloaded')")
+    assert saved == []
+    # And back, begun over the middle: still open.
+    start = zone_spot(page, "tm")
+    page.mouse.move(start["x"], start["y"])
+    page.mouse.down()
+    page.mouse.move(start["x"] + 400, start["y"], steps=8)
+    page.mouse.up()
+    settle(page, 120)
+    assert state(page)["count"] == "2 of 4"
+
+
+def test_the_top_corners_save_what_a_macro_made(page):
+    drawn(page)
+    open_on(page, "j1")
+    tap_zone(page, "tr")
+    page.wait_for_function("requests('POST', '/plus/output/').length >= 1")
+    assert page.evaluate("requests('POST', '/plus/output/').map((c) => [c[2], c[3]])") == [
+        ["/plus/output/j1/1/save", {"to": "forge"}]]
+    tap_zone(page, "tl")
+    page.wait_for_function("calls.some((c) => c[0] === 'downloaded')")
+    downloaded = page.evaluate("calls.filter((c) => c[0] === 'downloaded').map((c) => c[1])")
+    assert downloaded == ["krea.cat-j1-1.png"]
+    assert state(page)["refused"] == []
+
+
+def test_with_the_gallery_saving_to_a_folder_the_top_left_zone_saves_there(page):
+    drawn(page, destination="A folder on this machine")
+    open_on(page, "j5")
+    assert state(page)["words"][0] == "⬇ Folder"
+    tap_zone(page, "tl")
+    page.wait_for_function("requests('POST', '/plus/output/').length >= 1")
+    assert page.evaluate("requests('POST', '/plus/output/').map((c) => [c[2], c[3]])") == [
+        ["/plus/output/j5/1/save", {"to": "folder"}]]
+
+
+def test_a_picture_of_yours_downloads_and_forges_save_says_why_not(page):
+    drawn(page)
+    open_on(page, "j1")
+    tap_zone(page, "bl")
+    assert state(page)["count"] == "1 of 4"
+    tap_zone(page, "tr")
+    found = state(page)
+    assert found["refused"] == ["tr"]
+    assert "Forge's Save keeps what a macro made" in found["toast"]
+    assert page.evaluate("requests('POST', '/plus/output/')") == []
+    tap_zone(page, "tl")
+    page.wait_for_function("calls.some((c) => c[0] === 'downloaded')")
+    assert page.evaluate("calls.filter((c) => c[0] === 'downloaded').map((c) => c[1])") == ["picture.png"]
+
+
+def test_a_video_has_no_zones_and_a_tap_pauses_it(page):
+    drawn(page)
+    open_on(page, "j5")
+    tap_zone(page, "br")
+    page.wait_for_function(f"{VIEWER}.shadowRoot.querySelector('.media').getAttribute('src') === window.clip")
+    page.wait_for_function(f"!{VIEWER}.shadowRoot.querySelector('.media').paused")
+    found = state(page)
+    assert (found["kind"], found["zones"], found["moves"], found["close"]) == ("video", False, True, True)
+    # Where 💾 Save is over a picture, a tap on a video is a tap: it pauses.
+    x, y = page.viewport_size["width"] - 120, 140
+    page.mouse.click(x, y)
+    page.wait_for_function(f"{VIEWER}.shadowRoot.querySelector('.media').paused", timeout=2000)
+    assert page.evaluate("requests('POST', '/plus/output/')") == []
+    # A double tap still leaves a video.
+    double_tap(page, x, y)
+    page.wait_for_function(f"!{VIEWER}")
+
+
+def test_on_a_wide_window_with_a_mouse_the_zones_are_a_pad_at_one_side(page):
+    page.set_viewport_size({"width": 1400, "height": 760})
+    drawn(page, video=False)
+    open_on(page, "j1")
+    found = state(page)
+    assert (found["pad"], found["side"]) == (True, "right")
+    pad = page.evaluate(f"""() => {{ const r = {VIEWER}.shadowRoot.querySelector('.zones').getBoundingClientRect();
+        return {{left: r.left, right: r.right, width: r.width}}; }}""")
+    assert pad["width"] == 240 and pad["right"] > 1300
+    # Its Next moves; a tap outside it does nothing.
+    tap_zone(page, "br")
+    assert state(page)["count"] == "3 of 3"
+    page.mouse.click(300, 400)
+    page.wait_for_timeout(400)
+    assert state(page) is not None and state(page)["count"] == "3 of 3"
+    # A click on its grip sends it to the other side, kept where the quadrant keeps its own.
+    grip = page.evaluate(f"""() => {{ const r = {VIEWER}.shadowRoot.querySelector('.grip').getBoundingClientRect();
+        return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }}""")
+    page.mouse.click(grip["x"], grip["y"])
+    settle(page, 80)
+    assert state(page)["side"] == "left"
+    assert page.evaluate("localStorage.getItem('mc-gallery-quadrant:pad-side')") == "left"
+    # Outside the pad a double tap still leaves.
+    double_tap(page, 900, 400)
+    page.wait_for_function(f"!{VIEWER}")
+
+
+def test_the_pad_follows_the_quadrants_own_setting(page):
+    page.set_viewport_size({"width": 1400, "height": 760})
+    drawn(page, video=False)
+    page.evaluate("opts = Object.assign({}, opts, {model_chain_gallery_quadrant_pad: false})")
+    open_on(page, "j1")
+    assert state(page)["pad"] is False

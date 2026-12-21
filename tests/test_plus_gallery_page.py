@@ -367,12 +367,32 @@ def test_escape_leaves_the_full_view_and_the_gallery_stays_open_under_it(page):
     page.wait_for_function(f"!{LAYER}")
 
 
+def zone(page, name):
+    """The middle of one of the full view's zones over a picture (docs/28 §91.5)."""
+    return in_view(page, f"""(() => {{ const r = root.querySelector('.z-{name}').getBoundingClientRect();
+        return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }})()""")
+
+
 def test_a_double_tap_leaves_the_full_view_too(page):
+    """Over a picture a tap is its zone's at once, never the first of a double tap, and
+    ✕ Back in the top middle leaves (2026-12-21: "the middle top row should return to
+    conversation view"); over a video a double tap still leaves (docs/28 §91.5). The
+    Gallery stays under it either way."""
     serve_gallery(page)
     gallery(page)
     spot = tile(page, 2)
     page.mouse.click(spot["x"], spot["y"])
     page.wait_for_function(f"!!{VIEWER}")
+    back = zone(page, "tm")
+    page.mouse.click(back["x"], back["y"])
+    page.wait_for_function(f"!{VIEWER}")
+    assert page.evaluate(f"!!{LAYER}") is True
+    # The video before it, full screen: a double tap.
+    spot = tile(page, 2)
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER}")
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_function(f"{VIEWER}.shadowRoot.querySelector('.viewer').dataset.kind === 'video'")
     x, y = viewer_centre(page)
     double_tap(page, x, y)
     page.wait_for_function(f"!{VIEWER}")

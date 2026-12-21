@@ -4,10 +4,15 @@
 2026-12-11: "lets make the gallery of reponse media in conversation default to
 gallery view. right now it defaults to single and i dont like that." A card whose
 call has run more than once -- Again, a count -- lays every run out in its row
-with nothing pressed, and ▦ turns it to one run at a time. What one run at a time
-gave on its own is kept in the row: it opens on the card's run, it keeps the run
-being made in view until the reader moves the row by hand, and the run being
-made shows Forge's live preview in its own place.
+with nothing pressed. What one run at a time gave on its own is kept in the row: it
+opens on the card's run, it keeps the run being made in view until the reader moves
+the row by hand, and the run being made shows Forge's live preview in its own place.
+
+Since 2026-12-21 the row is the reply's one gallery (docs/28 §91.4): every picture
+of every run of every call, always shown, the card under it the run selected -- the
+one tapped, else the one being made, followed as each starts, else the newest made.
+The ▦ that turned a card to one run at a time is gone, and with it the pager's
+turns: a tap on a tile is the reader's way to another run.
 
 The room of ``tests/test_plus_page.py`` and the cards of
 ``tests/test_plus_versions_page.py``.
@@ -20,13 +25,14 @@ import json
 
 import pytest
 
-from test_plus_attach_page import at_start, press_gallery, runs
+from test_plus_attach_page import at_start, runs
 from test_plus_batch_page import batch, with_pictures
 from test_plus_page import browser, job, page, settle  # noqa: F401
-from test_plus_versions_page import counted, press_turn, run, shown
+from test_plus_versions_page import counted, run, shown, tap_run
 
 # A card's row as it stands: its runs, the card's own, where it is scrolled to, and
-# whether the card's run is in view -- every picture of it, within a pixel.
+# whether the card's run is in view -- every picture of it, within a pixel. A tile
+# with nothing to show says why: waiting for its picture, or nothing made.
 ROW = """(at) => { const card = $$('.job')[at || 0]; const strip = card.querySelector('.job-strip');
     if (!strip) return null;
     const row = strip.querySelector('.strip-row');
@@ -41,9 +47,9 @@ ROW = """(at) => { const card = $$('.job')[at || 0]; const strip = card.querySel
             seen: !!first && first.offsetLeft >= row.scrollLeft - 1 && right <= row.scrollLeft + row.clientWidth + 1,
             edge: Math.max(0, Math.round(right - row.clientWidth)),
             mark: !strip.querySelector('.strip-mark').hidden,
-            notes: items.map((item) => (item.querySelector('.strip-note') || {}).textContent || ''),
-            media: !card.querySelector('.job-media').hidden,
-            pressed: card.querySelector('.job-gallery').getAttribute('aria-pressed')}; }"""
+            notes: items.map((item) => (item.querySelector('.strip-note, .strip-wait-words') || {})
+                .textContent || ''),
+            media: !card.querySelector('.job-media').hidden}; }"""
 
 
 # A picture twice as wide as it is tall: Forge's preview of a wide picture.
@@ -128,19 +134,29 @@ def by_hand(page, how):
 # -- the row from the first ------------------------------------------------------- #
 
 
-def test_again_lays_a_card_out_as_its_row_at_once(page):
+def test_again_lays_its_run_out_in_the_row_at_once(page):
     shown(page, ["j1"], {"j1": run("j1", 1)})
-    # A call that ran once has nothing to lay out.
-    assert page.evaluate("$('.job-strip')") is None
+    # A call that ran once is its gallery's one picture: the row from the first, the
+    # card's own picture hidden under it (docs/28 §91.4).
+    found = page.evaluate(ROW, 0)
+    assert (found["runs"], found["current"], found["media"]) == (["j1"], ["j1"], False)
     page.evaluate("""() => { answers.act = {ok: true, job: {id: "j7", call: "j1", macro: "krea.cat",
         family: "krea2", kind: "image", state: "queued", state_text: "Queued", seq: 1, over: false,
         outputs: []}}; }""")
     page.evaluate("$('[data-job-act=again]').click()")
     settle(page, 150)
     found = page.evaluate(ROW, 0)
-    assert found["runs"] == ["j1", "j7"] and found["current"] == ["j7"]
-    assert found["notes"] == ["", "Not yet made"]
-    assert found["media"] is False and found["pressed"] == "true"
+    assert found["runs"] == ["j1", "j7"]
+    assert found["notes"] == ["", "Waiting for image"]
+    assert found["media"] is False
+    # Once it is being made, the card follows it.
+    page.evaluate("""(j7) => { const plus = fake.view.conversation.plus; plus.jobs.j7 = j7;
+        const rows = fake.view.conversation.messages; rows[1].plus_jobs = ["j1", "j7"];
+        setPlus(plus, rows); }""", job(id="j7", call="j1", seq=7, state="running", state_text="Running",
+                                       over=False, outputs=[]))
+    settle(page, 150)
+    found = page.evaluate(ROW, 0)
+    assert found["runs"] == ["j1", "j7"] and found["current"] == ["j7"] and found["seen"]
 
 
 def test_the_row_opens_on_the_cards_run(page):
@@ -195,45 +211,40 @@ def test_a_row_moved_by_hand_stays_where_the_reader_put_it_until_the_mark(page, 
     assert found["current"] == ["j6"] and found["seen"] and found["scroll"] == found["room"]
 
 
-def test_a_turn_brings_its_run_into_view_wherever_the_hand_left_the_row(page):
-    runs(page, 6)
-    by_hand(page, "wheel")
-    assert page.evaluate(ROW, 0)["scroll"] == 0
-    press_turn(page, "-1")
-    found = page.evaluate(ROW, 0)
-    assert found["current"] == ["j5"] and found["seen"] and found["scroll"] == found["edge"] > 0
+def cut_spot(page, run_id):
+    """The middle of the part of a run's tile the row shows: a tile its edge cuts."""
+    return page.evaluate("""(id) => { const row = $('.strip-row').getBoundingClientRect();
+        const r = $$('.strip-item').find((item) => item.dataset.run === id)
+            .querySelector('.job-frame').getBoundingClientRect();
+        const left = Math.max(r.left, row.left); const right = Math.min(r.right, row.right);
+        return {x: (left + right) / 2, y: r.top + r.height / 2, shown: right - left}; }""", run_id)
 
 
-def test_a_turn_made_in_the_hands_moment_keeps_its_run_in_view_through_a_redraw(page):
-    runs(page, 6)
-    by_hand(page, "wheel")
-    settle(page, 100)
-    assert page.evaluate(ROW, 0)["scroll"] == 0
-    # The reader's hand on the row, a turn, and the reply drawn again for a new
-    # revision, with no frame between: the row the turn moved, moved in the page,
-    # goes back to where the turn put it -- the turn ended the hand's moment.
-    page.evaluate("""() => { const row = $('.strip-row');
-        row.dispatchEvent(new WheelEvent('wheel', {deltaX: 1, bubbles: true}));
-        $('.job-pager .job-turn[data-turn="-1"]').click();
-        setPlus(fake.view.conversation.plus); }""")
-    settle(page, 150)
-    found = page.evaluate(ROW, 0)
-    assert found["current"] == ["j5"] and found["seen"] and found["scroll"] == found["edge"] > 0
-
-
-def test_a_turn_to_a_run_before_the_view_brings_it_in_from_the_left(page):
+def test_a_tap_on_a_run_the_row_cuts_brings_it_in_by_as_little_as_it_takes(page):
+    """Was a turn of the pager to a run before the view, which brought it in from the
+    left: a tap on a tile is how the reader turns the card now (docs/28 §91.4), and a
+    tile the row's edge cuts is brought into view as a turn's run was."""
     runs(page, 6)
     found = page.evaluate(ROW, 0)
     assert found["scroll"] == found["room"] > 0
-    # The runs in view at the far end need no move; the one before them does.
-    turns = []
-    for _ in range(3):
-        press_turn(page, "-1")
-        turns.append(page.evaluate(ROW, 0))
-    assert [turn["current"] for turn in turns] == [["j5"], ["j4"], ["j3"]]
-    assert turns[0]["scroll"] == turns[1]["scroll"] == found["room"]
+    # Put, as a script does, so the row's left edge cuts the third through its middle.
     left = page.evaluate("$$('.strip-item').find((item) => item.dataset.run === 'j3').offsetLeft")
-    assert turns[2]["seen"] and turns[2]["scroll"] == left < found["room"]
+    wide = page.evaluate("$$('.strip-item').find((item) => item.dataset.run === 'j3').offsetWidth")
+    page.evaluate("(to) => { $('.strip-row').scrollLeft = to; }", left + wide // 2)
+    settle(page, 80)
+    placed = page.evaluate(ROW, 0)["scroll"]
+    assert placed == left + wide // 2
+    # A run in view needs no move.
+    tap_run(page, "j4")
+    found = page.evaluate(ROW, 0)
+    assert found["current"] == ["j4"] and found["scroll"] == placed
+    # The cut one comes in from the left, and no further.
+    spot = cut_spot(page, "j3")
+    assert spot["shown"] > 20
+    page.mouse.click(spot["x"], spot["y"])
+    settle(page, 450)
+    found = page.evaluate(ROW, 0)
+    assert found["current"] == ["j3"] and found["seen"] and found["scroll"] == left
 
 
 # -- the run being made ------------------------------------------------------------ #
@@ -255,53 +266,33 @@ def test_the_run_being_made_shows_forges_live_preview_in_its_place(page):
     found = page.evaluate("""() => { const tile = $$('.strip-item').find((item) => item.dataset.run === 'j3');
         const shot = tile.querySelector('.job-preview');
         return {src: shot ? shot.getAttribute('src') : null,
-                note: getComputedStyle(tile.querySelector('.strip-note')).display,
+                frame: getComputedStyle(tile.querySelector('.strip-wait')).display,
                 inMedia: !!$('.job-media .job-preview'),
                 tall: shot ? Math.round(shot.getBoundingClientRect().height) : 0,
                 wide: Math.round(tile.getBoundingClientRect().width)}; }""")
+    # In its run's place in the gallery, never in the card's own picture, hidden under it.
     assert found["src"] == WIDE and found["inMedia"] is False
-    # The words under it give way, and it fills its run's place, wide as it is; the
-    # place holds it -- and nothing else, its run said by its title (docs/28 §35).
-    assert found["note"] == "none" and abs(found["tall"] - found["wide"]) <= 2
+    # The frame waiting for it gives way, and it fills its run's place, wide as it is;
+    # the place holds it -- and nothing else, its run said by its title (docs/28 §35).
+    assert found["frame"] == "none" and abs(found["tall"] - found["wide"]) <= 2
     assert page.evaluate("""() => { const tile = $$('.strip-item').find((item) => item.dataset.run === 'j3');
         return [tile.querySelector('.job-preview').getBoundingClientRect().bottom
                     <= tile.getBoundingClientRect().bottom + 1,
-                !tile.querySelector('.strip-label'), tile.title]; }""") == [True, True, "Run 3 · Not yet made"]
-    # One run at a time, it is the card's own picture again -- and back in the row.
-    press_gallery(page)
-    assert page.evaluate("$('.job-media .job-preview').getAttribute('src')") == WIDE
-    press_gallery(page)
-    assert page.evaluate("""() => $$('.strip-item').find((item) => item.dataset.run === 'j3')
-        .querySelector('.job-preview').getAttribute('src')""") == WIDE
+                !tile.querySelector('.strip-label'), tile.title]; }""") == [
+        True, True, "Picture 3 · Waiting for image"]
     assert page.evaluate("$$('.job-preview').length") == 1
     # It made its picture: the picture takes its place, and the preview is gone.
     jobs_now(page, j3=counted("j3", 3, True))
     found = page.evaluate(ROW, 0)
     assert page.evaluate("$$('.job-preview').length") == 0
-    assert found["notes"] == ["", "Nothing made", "", "Not yet made"]
-
-
-def test_a_preview_that_came_while_one_run_at_a_time_showed_goes_into_the_row(page):
-    count_of(page, made=1, now=3, size=4, ended=(2,))
-    # One run at a time before Forge has shown anything: the preview is the card's own.
-    press_gallery(page)
-    assert page.evaluate(ROW, 0) is None
-    live_preview(page)
-    page.wait_for_function("!!$('.job-media .job-preview')", timeout=8000)
-    # The row again: the preview leaves the card's hidden picture for its run's place.
-    press_gallery(page)
-    assert page.evaluate("""() => {
-        const tile = $$('.strip-item').find((item) => item.dataset.run === 'j3');
-        const shot = tile.querySelector('.job-preview');
-        return [shot ? shot.getAttribute('src') : null, !!$('.job-media .job-preview'),
-                $$('.job-preview').length]; }""") == [WIDE, False, 1]
+    assert found["notes"] == ["", "Nothing made", "", "Waiting for image"]
 
 
 def test_a_run_that_ends_with_nothing_says_so_in_the_row(page):
     count_of(page, made=1, now=2, size=3)
-    assert page.evaluate(ROW, 0)["notes"] == ["", "Not yet made", "Not yet made"]
+    assert page.evaluate(ROW, 0)["notes"] == ["", "Waiting for image", "Waiting for image"]
     jobs_now(page, j2=dict(making("j2", 2), state="failed", state_text="Failed", over=True))
-    assert page.evaluate(ROW, 0)["notes"] == ["", "Nothing made", "Not yet made"]
+    assert page.evaluate(ROW, 0)["notes"] == ["", "Nothing made", "Waiting for image"]
     # A run with nothing to show keeps a place as tall as a picture's -- the picture and
     # the 5 px its bar is drawn in, no more, so the row is no taller than its pictures --
     # and says which run it is by its title, to a pointer and to a screen reader alike
@@ -311,42 +302,20 @@ def test_a_run_that_ends_with_nothing_says_so_in_the_row(page):
         return [...card.querySelectorAll('.strip-item')].map((item) =>
             [item.getBoundingClientRect().height - frame, item.title, item.getAttribute('aria-label')]); }""")
     assert all(4 <= tile[0] <= 6 for tile in tiles), tiles
-    assert [tile[1:] for tile in tiles[1:]] == [["Run 2 · Nothing made", "Run 2 · Nothing made"],
-                                                ["Run 3 · Not yet made", "Run 3 · Not yet made"]]
+    assert [tile[1:] for tile in tiles[1:]] == [["Picture 2 · Nothing made", "Picture 2 · Nothing made"],
+                                                ["Picture 3 · Waiting for image", "Picture 3 · Waiting for image"]]
 
 
-# -- one run at a time ------------------------------------------------------------- #
-
-
-def test_one_run_at_a_time_is_kept_for_that_card_alone(page):
-    shown(page, ["j1", "j2", "j5", "j6"],
-          {"j1": run("j1", 1), "j2": run("j2", 2), "j5": run("j5", 3, call="j5"), "j6": run("j6", 4, call="j5")},
-          '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
-    assert [page.evaluate(ROW, at)["current"] for at in (0, 1)] == [["j2"], ["j6"]]
-    page.evaluate("$$('.job-gallery')[0].click()")
-    settle(page, 150)
-    assert page.evaluate(ROW, 0) is None
-    assert page.evaluate("[!$$('.job')[0].querySelector('.job-media').hidden, "
-                         "$$('.job-gallery')[0].getAttribute('aria-pressed')]") == [True, "false"]
-    assert page.evaluate(ROW, 1)["current"] == ["j6"]
-    # Another run of that card's call: still one at a time, showing the new run.
-    page.evaluate("""() => { answers.act = {ok: true, job: {id: "j7", call: "j1", macro: "krea.cat",
-        family: "krea2", kind: "image", state: "queued", state_text: "Queued", seq: 1, over: false,
-        outputs: []}}; }""")
-    page.evaluate("$$('[data-job-act=again]')[0].click()")
-    settle(page, 150)
-    assert page.evaluate(ROW, 0) is None
-    assert page.evaluate("[$$('.job')[0].dataset.job, $$('.job')[0].querySelector('.job-run').textContent]") \
-        == ["j7", "Run 3 of 3"]
-    assert page.evaluate(ROW, 1)["current"] == ["j6"]
+# -- the row in the page ----------------------------------------------------------- #
 
 
 def test_a_run_that_starts_while_the_row_is_out_of_sight_is_in_view_once_it_shows(page):
     count_of(page, made=3, now=4)
     assert page.evaluate(ROW, 0)["seen"] is True
-    # Out of sight -- the room put away -- the fifth starts.
+    # Out of sight -- the room put away -- the fourth ends and the fifth starts (one
+    # lane: one run of a count is made at a time, and the card follows it).
     page.evaluate("document.getElementById('mc-plus-room').style.display = 'none'")
-    jobs_now(page, j5=making("j5", 5))
+    jobs_now(page, j4=counted("j4", 4, True), j5=making("j5", 5))
     page.evaluate("document.getElementById('mc-plus-room').style.display = ''")
     jobs_now(page)
     found = page.evaluate(ROW, 0)
@@ -386,15 +355,17 @@ def test_a_runs_whole_batch_is_brought_into_view(page):
 
 def test_where_the_row_is_moved_to_holds_through_a_redraw_in_the_same_moment(page):
     count_of(page, made=3, now=4)
-    # The fifth starts and a new revision draws the reply again, with no frame between.
-    page.evaluate("""(j5) => { const plus = fake.view.conversation.plus; plus.jobs.j5 = j5;
-        setPlus(plus); setPlus(plus); }""", making("j5", 5))
+    # The fourth ends, the fifth starts and a new revision draws the reply again, with no
+    # frame between.
+    page.evaluate("""([j4, j5]) => { const plus = fake.view.conversation.plus; plus.jobs.j4 = j4;
+        plus.jobs.j5 = j5; setPlus(plus); setPlus(plus); }""", [counted("j4", 4, True), making("j5", 5)])
     settle(page, 150)
     found = page.evaluate(ROW, 0)
     assert found["current"] == ["j5"] and found["seen"] and found["scroll"] == found["edge"]
     # The same for the mark's: moved by hand, the sixth started, then the mark and a revision.
     by_hand(page, "wheel")
-    jobs_now(page, j6=making("j6", 6))
+    jobs_now(page, j5=counted("j5", 5, True), j6=making("j6", 6))
+    assert page.evaluate(ROW, 0)["current"] == ["j6"]
     assert page.evaluate(ROW, 0)["mark"] is True
     page.evaluate("""() => { $('.strip-mark').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true,
         composed: true, pointerId: 1, pointerType: 'mouse', button: 0})); setPlus(fake.view.conversation.plus); }""")

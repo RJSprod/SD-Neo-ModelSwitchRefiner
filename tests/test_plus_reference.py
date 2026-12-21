@@ -136,8 +136,9 @@ def test_it_stays_within_its_words():
     added pose and depth, its one-click Set up and the Spatial view, 2026-12-18; 23,800
     until pictures named in words, and what a message that names none works from,
     2026-12-19; 24,300 until the lines of what follows a reply, the line to wait in, the
-    read-ahead and Ready, 2026-12-20.)"""
-    assert len(text().split()) <= 24_400
+    read-ahead and Ready, 2026-12-20; 24,400 until one gallery a reply, full screen's zones
+    and another thread's work waiting for yours, 2026-12-21.)"""
+    assert len(text().split()) <= 25_000
 
 
 def test_it_names_nothing_of_the_code():

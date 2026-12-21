@@ -204,7 +204,8 @@ class TestWhatTheGuideSays:
     def test_each_part_of_conversation_plus_is_in_it(self):
         for words in ("Snapshot as macro", "reference to image", "ImageStitch", "MOSS-Image", "Krea 2",
                       "MiniMax H3", "LTX 2.3", "LTX 2.5", "__wildcard__", "`1;0.5`", "`1,0.8,0.6`",
-                      "`1,0.8;0.7,0.5`", "as many as you ask for", "how many replies you get", "▦", "Double tap", "Escape",
+                      "`1,0.8;0.7,0.5`", "as many as you ask for", "how many replies you get", "five tap zones",
+                      "never presses a zone", "Double tap", "Escape",
                       "up to 8", "@image", "@video", "@media", "`@image.3`", "`@video.2.again`",
                       "trimmer", "1 second to 1 minute", "first 20 seconds", "frames as pictures",
                       "What Ada saw", "brings its prompt along", "Tap a message", "second press",
@@ -256,7 +257,9 @@ class TestWhatTheGuideSays:
         # And for Enhanced deep vision's pose and depth, and its one-click Set up
         # (2026-12-18). And for the notes of what macros make (2026-12-19). And for
         # pictures named in words, and what a message that names none works from (the same day).
-        assert len(GUIDE.split()) < 6400
+        # And for one gallery a reply, full screen's zones and a thread that waits for
+        # yours (2026-12-21).
+        assert len(GUIDE.split()) < 6700
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

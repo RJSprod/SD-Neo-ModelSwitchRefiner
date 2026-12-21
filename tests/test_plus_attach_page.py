@@ -20,7 +20,7 @@ from __future__ import annotations
 import pytest
 
 from test_plus_page import browser, job, page, reply_with, settle  # noqa: F401
-from test_plus_versions_page import CARDS, OUT, run, shown, three_runs
+from test_plus_versions_page import OUT, run, shown, three_runs
 
 ATTACH_FAKES = r"""
 // The store's attachments, as forge_assistant_store.js keeps them: the first, then
@@ -64,7 +64,11 @@ window.attachedNow = () => {
 };
 // Everything the next message carries, by its number or its upload's token.
 window.attachedAll = () => window.heldNow().map((one) => one.ref || one.token || null);
-window.marked = () => $$('[data-media].is-attached').map((node) => node.dataset.media);
+// What is marked where the reader sees it. The card's own `.job-media` is still drawn
+// under its gallery and always hidden (docs/28 §91.4): what it holds is marked too, out
+// of sight, and is not counted.
+window.marked = () => $$('[data-media].is-attached').filter((node) => node.getClientRects().length > 0)
+    .map((node) => node.dataset.media);
 window.played = 0;
 HTMLMediaElement.prototype.play = function () { window.played += 1; return Promise.resolve(); };
 HTMLMediaElement.prototype.pause = function () { window.played += 1; };
@@ -96,7 +100,21 @@ def hold(page, selector, index=0, ms=650, move=0, at=None):
     settle(page, 80)
 
 
+def on_the_video(page, index=0):
+    """A spot on a shown video's tap that its saves are not over: in a tile of the
+    gallery (docs/28 §91.4) a video's ⬇ Download takes its tap's top, and its own
+    controls its foot."""
+    return page.evaluate("""(index) => { const out = $$('.job-out.video').filter((node) =>
+            node.getClientRects().length > 0)[index];
+        const tap = out.querySelector('.job-tap').getBoundingClientRect();
+        const saves = out.querySelector('.job-saves');
+        const top = saves ? Math.max(tap.top, saves.getBoundingClientRect().bottom) : tap.top;
+        return {x: tap.left + tap.width / 2, y: (top + tap.bottom) / 2}; }""", index)
+
+
 def two_cards(page):
+    """Two calls' pictures: since 2026-12-21 one card, its gallery's two tiles first among
+    the `.job-frame`s (docs/28 §91.4)."""
     shown(page, ["j1", "j5"], {"j1": run("j1", 1), "j5": run("j5", 2, call="j5")},
           '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
 
@@ -183,7 +201,7 @@ def test_a_hold_is_never_a_tap(room):
     assert room.evaluate("forgeAssistant.plus.viewing()") is None
     # A hold on a video neither plays nor pauses it.
     room.evaluate("window.played = 0")
-    hold(room, ".job-out.video .job-tap", 0)
+    hold(room, None, at=on_the_video(room))
     settle(room, 380)
     assert room.evaluate("played") == 0
     assert room.evaluate("attachedNow()")["ref"] == {"kind": "video", "number": 1}
@@ -267,14 +285,14 @@ def test_a_video_takes_the_place_of_what_is_attached_only_when_you_say_so(room):
         state: "ready", token: "tok-1", name: "photo.png", preview: GIF}]); window.confirmAnswer = false;
         fake.announce(); }""")
     # The upload's chip grows the composer, and the room keeps the conversation at its end
-    # a frame later, 34 pixels up. A hold is made on what the page shows: since a lone video
-    # is as tall as a picture of the row of runs (docs/28 §44), its tap is 48 pixels here,
-    # and a hold begun in that frame would end under it.
+    # a frame later, 34 pixels up. A hold is made on what the page shows: the video is a
+    # tile of the gallery (docs/28 §91.4), its tap a few pixels between its saves and its
+    # controls, and a hold begun in that frame would end under it.
     settle(room, 80)
-    hold(room, ".job-out.video .job-tap", 0)
+    hold(room, None, at=on_the_video(room))
     assert room.evaluate("attachedAll()") == [{"kind": "image", "number": 1}, "tok-1"]
     room.evaluate("window.confirmAnswer = true")
-    hold(room, ".job-out.video .job-tap", 0)
+    hold(room, None, at=on_the_video(room))
     calls = room.evaluate("calls")
     assert [c[1] for c in calls if c[0] == "confirm"] == [
         "Replace what is already attached to this message?"] * 2
@@ -347,10 +365,15 @@ def test_a_picture_of_yours_is_attached_by_its_number_and_says_what_made_it(room
     assert "outline" not in (room.evaluate(f"{other}.getAttribute('style')") or "")
 
 
-# -- Again's runs in one row ------------------------------------------------------------ #
+# -- the reply's gallery: every run in one row ---------------------------------------- #
+#
+# Since 2026-12-21 a reply has one card and one gallery: every picture of every run of
+# every call in one row at the card's top, and the card under it the selected run's
+# (docs/28 §91.4). The ▦ that turned a card to one run at a time, and the pager that said
+# "Run 2 of 3", are gone.
 
 
-STRIP = """() => { const strip = $('.job-strip'); if (!strip) return null;
+STRIP = """(at) => { const strip = $$('.job-strip').at(at || 0); if (!strip) return null;
     const row = strip.querySelector('.strip-row');
     const items = [...row.querySelectorAll('.strip-item')];
     const size = strip.querySelector('.strip-size-input');
@@ -367,10 +390,10 @@ STRIP = """() => { const strip = $('.job-strip'); if (!strip) return null;
             current: items.filter((item) => item.classList.contains('current')).map((item) => item.dataset.run),
             tile: items.length ? Math.round(items[0].getBoundingClientRect().width) : 0,
             width: row.clientWidth, scroll: Math.round(row.scrollLeft), room: row.scrollWidth - row.clientWidth,
-            media: !$('.job-media').hidden, scrubber: !strip.querySelector('.strip-scrubber').hidden,
+            media: !strip.closest('.job').querySelector('.job-media').hidden,
+            scrubber: !strip.querySelector('.strip-scrubber').hidden,
             mark: !strip.querySelector('.strip-mark').hidden,
-            count: size.value, most: size.max,
-            pressed: $('.job-gallery').getAttribute('aria-pressed')}; }"""
+            count: size.value, most: size.max}; }"""
 
 
 KEPT = "Object.keys(localStorage).filter((k) => k.endsWith(':plus-gallery-in-view')).map((k) => localStorage.getItem(k))"
@@ -379,6 +402,26 @@ KEPT = "Object.keys(localStorage).filter((k) => k.endsWith(':plus-gallery-in-vie
 def runs(page, count, call="j1"):
     ids = [f"j{n}" for n in range(1, count + 1)]
     shown(page, ids, {identifier: run(identifier, n, call=call) for n, identifier in enumerate(ids, start=1)})
+
+
+def card_run(page):
+    """The run the card under the gallery is: the selected one."""
+    return page.evaluate("$('.job').dataset.job")
+
+
+def another_reply(page, first=11, count=2):
+    """Another message and its reply, with a call of its own that ran `count` times: a
+    gallery drawn now, from what this browser keeps."""
+    ids = [f"j{n}" for n in range(first, first + count)]
+    page.evaluate("""([ids, jobs]) => { const plus = fake.view.conversation.plus;
+        Object.assign(plus.jobs, jobs);
+        const rows = fake.view.conversation.messages.slice();
+        rows.push({index: rows.length, role: "user", text: "Another."},
+                  {index: rows.length + 1, role: "assistant", text: '<macro name="krea.cat">A dog</macro>',
+                   plus_jobs: ids});
+        setPlus(plus, rows); }""",
+                  [ids, {identifier: run(identifier, n, call=ids[0]) for n, identifier in enumerate(ids, start=first)}])
+    settle(page, 200)
 
 
 def press_gallery(page):
@@ -393,16 +436,22 @@ def at_start(page):
     settle(page, 60)
 
 
-def test_a_call_that_ran_once_has_no_gallery(room):
+def test_a_call_that_ran_once_has_nothing_to_move_through(room):
+    """A reply of one picture: its gallery is that picture, with no In view and no
+    scrubber, which show once it has more than one (docs/28 §91.4); and no pager."""
     shown(room, ["j1"], {"j1": run("j1", 1)})
-    assert room.evaluate("!$('.job-pager') || $('.job-pager').hidden") is True
+    found = room.evaluate("""() => ({tiles: $$('.strip-item').length,
+        shown: ['.strip-head', '.strip-scrubber'].map((one) => getComputedStyle($(one)).display !== 'none'),
+        pager: !!$('.job-pager')})""")
+    assert found == {"tiles": 1, "shown": [False, False], "pager": False}
 
 
-def test_the_gallery_lays_every_run_out_in_one_row_and_puts_it_away_again(room):
+def test_the_gallery_lays_every_run_out_in_one_row(room):
     three_runs(room)
     # From the first (2026-12-11): every run in one row, nothing pressed.
     found = room.evaluate(STRIP)
-    assert found["labels"] == found["titles"] == ["Run 1 · @image.1", "Run 2 · @image.2", "Run 3 · @image.3"]
+    assert found["labels"] == found["titles"] == [
+        "Picture 1 · @image.1", "Picture 2 · @image.2", "Picture 3 · @image.3"]
     assert found["current"] == ["j3"]
     # No words under a tile: the room under each picture is the card's own run's bar alone,
     # drawn under that run only, in the accent.
@@ -410,18 +459,12 @@ def test_the_gallery_lays_every_run_out_in_one_row_and_puts_it_away_again(room):
     assert found["bars"] == ["", "", "rgb(37, 99, 235)"]
     # The bar is its tile's, under the picture and narrower than it.
     assert 0 < found["barWidths"][2] < found["tile"] and found["barWidths"][:2] == [0, 0], found
-    assert found["media"] is False and found["pressed"] == "true"
+    # The gallery is in the card's lone picture's place, always: there is no ▦ to put it away.
+    assert found["media"] is False and room.evaluate("$('.job-gallery')") is None
     # Three in view of three: nothing to move through, so no scrubber.
     assert found["scrubber"] is False and found["room"] <= 2
-    # The pager still says which run the card's words are.
-    assert room.evaluate(CARDS)[0]["run"] == "Run 3 of 3"
-    press_gallery(room)
-    assert room.evaluate("$('.job-strip')") is None
-    assert room.evaluate("!$('.job-media').hidden") is True
-    assert room.evaluate("$('.job-gallery').getAttribute('aria-pressed')") == "false"
-    # And back again.
-    press_gallery(room)
-    assert room.evaluate(STRIP)["labels"] == ["Run 1 · @image.1", "Run 2 · @image.2", "Run 3 · @image.3"]
+    # The card under the gallery is the run its bar is under.
+    assert card_run(room) == "j3"
 
 
 def test_pictures_in_view_sizes_the_row_and_this_browser_keeps_it(room):
@@ -435,15 +478,14 @@ def test_pictures_in_view_sizes_the_row_and_this_browser_keeps_it(room):
     found = room.evaluate(STRIP)
     assert abs(found["tile"] - (found["width"] - 6) / 2) <= 1.5
     assert room.evaluate(KEPT) == ["2"]
-    press_gallery(room)
-    press_gallery(room)
-    assert room.evaluate(STRIP)["count"] == "2"
+    # A gallery drawn after it shows as many.
+    another_reply(room)
+    assert room.evaluate(STRIP, -1)["count"] == "2"
     # A count kept beyond what the row can show is held to what it can.
     room.evaluate("""() => Object.keys(localStorage).filter((k) => k.endsWith(':plus-gallery-in-view'))
         .forEach((k) => localStorage.setItem(k, '50'))""")
-    press_gallery(room)
-    press_gallery(room)
-    held = room.evaluate(STRIP)
+    another_reply(room, first=21)
+    held = room.evaluate(STRIP, -1)
     assert held["count"] == held["most"] and int(held["most"]) < 50
     assert held["tile"] >= 72
     # No more than its width holds at the least size: the slider says so.
@@ -464,7 +506,8 @@ def test_the_scrubber_moves_the_row_and_says_where_it_is_while_held(room):
     held = room.evaluate("() => { const bubble = $('.strip-bubble'); return [bubble.hidden, bubble.textContent]; }")
     room.mouse.up()
     settle(room, 60)
-    assert held == [False, "Run 6 of 6"]
+    # Which picture is in the middle, counted along the gallery.
+    assert held == [False, "Picture 6 of 6"]
     found = room.evaluate(STRIP)
     assert found["scroll"] >= found["room"] - 1
     assert room.evaluate("$('.strip-bubble').hidden") is True
@@ -503,7 +546,7 @@ def test_a_tap_in_the_row_makes_its_run_the_cards_and_the_row_stays_where_it_was
     settle(room, 420)
     found = room.evaluate(STRIP)
     assert found["current"] == ["j2"]
-    assert room.evaluate(CARDS)[0]["run"] == "Run 2 of 6"
+    assert card_run(room) == "j2"
     assert found["scroll"] == 120
 
 
@@ -515,7 +558,7 @@ def test_a_new_run_while_it_is_open_is_shown_at_the_end(room):
         setPlus(plus, rows); }""", run("j7", 7))
     settle(room, 200)
     found = room.evaluate(STRIP)
-    assert found["labels"][-1] == "Run 7 · @image.7"
+    assert found["labels"][-1] == "Picture 7 · @image.7"
     assert found["current"] == ["j7"]
     assert found["scroll"] >= found["room"] - 1
 

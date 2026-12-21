@@ -741,6 +741,9 @@
                 rows.push({index: rows.length, role: "assistant", text, thinking, provisional: true});
             }
         }
+        // The rows as drawn, the reply being written among them, for its gallery's frames
+        // (`cardBubbles`).
+        this.drawnRows = rows;
         // The reply whose actions show: the newest finished reply, and an
         // older one the reader tapped.
         let newest = -1;
@@ -960,10 +963,14 @@
     Studio.prototype.cardBubbles = function () {
         const transcript = this.nodes.transcript;
         if (!transcript) return [];
-        return Array.prototype.map.call(transcript.children, (node) => ({
-            node,
-            row: node.classList.contains("provisional") ? null : this.rowAt(Number(node.dataset.index)),
-        }));
+        // The reply being written is its row as drawn, `provisional`: its gallery's
+        // frames are painted from its words while they come (Cards' `provisional`).
+        const written = (index) => (this.drawnRows || []).find((row) =>
+            row.provisional && row.index === index) || null;
+        return Array.prototype.map.call(transcript.children, (node) => {
+            const index = Number(node.dataset.index);
+            return {node, row: node.classList.contains("provisional") ? written(index) : this.rowAt(index)};
+        });
     };
 
     /** A bubble's box for its cards, after its words and before its actions. */

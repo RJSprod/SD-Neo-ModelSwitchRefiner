@@ -5785,3 +5785,160 @@ their lane*.
 `tests/test_plus_chosen_guides.py`; the shared fake model of `tests/test_plus_conversation.py`
 goes on from a prefill as llama-server does (`rest_of`), reading a guide on the wire as
 words the model never wrote.
+
+## 91. One gallery a reply, the thread on screen first, and a picture set up as its call opens (2026-12-21)
+
+The user, after §90: "the images are now generating faster than UI loads ... Sometimes they
+show up and disappear as marcos load ... if i submit a prompt, as soon as the structure of the
+reply is known, the UI should be painted on display and filled with waiting state for missing
+content ... an always keep rule"; "If i switch conversations, I expect only the conversation in
+view to take up memory ... switching back to that thread should continue what was queued for
+generation, or text that being written"; "I have only one sub component "in reply card"
+gallery. Just stack them all left to right, tapping one loads its prompt ... The content should
+reflect the selected card"; "when I'm in full screen media view of images and video from
+gallery, I want the gallery buttons there ... Basically the same transparent button overlay as
+text to image tab!". Then: "Let's develop all that in one pr but skip #3. And also, don't apply
+the gallery tap areas to videos. Ohh, and swipe should still work ... I would like that gesture
+to not trigger the buttons." Five parts; #3 of the recommendations (the next picture set up
+while one draws) is not built.
+
+### 91.1 A picture set up as its call opens
+
+§90.3 started a call's job once the call was closed. Now the job is made as soon as the call's
+opening is written up to its name (`ops._EarlyCalls._opened`): the reply so far, the opening
+and a stand-in prompt (`OPENING_STAND_IN`, one ellipsis) closed are settled as the saved reply
+will be, and when the stand-in is the last call's prompt and nothing before it is unstarted,
+the job starts with `awaiting=True` (`mc_plus_jobs.start_early`): queued, `refine` off, its
+words empty, marked `AWAITING`. A job that would not run as written -- a refine pass, a fixed
+prompt, `@step.N` or `@output` -- is refused, as §90.3's are, and the reply goes on as before.
+
+The lane takes it as any job: its macro, its pictures and its size are read and the size shown
+on its card (*Its prompt is being written…*, `WAITING_FOR_WORDS`), and it waits for its words
+(`_await_words`: `Refused` after `AWAIT_SECONDS`, 600, a stop or an ended job ending the wait).
+When the call closes, `_EarlyCalls._saw` finds the call at that place with the same opening
+(`_opening`) and gives it its words (`fill_early`: the job `_job_for_call` makes of the real
+call, refused when that one would need a pass, has a fixed prompt or another macro); the lane
+goes on at once. A call that closed otherwise is dropped and started as §90.3 starts one. A
+reply paused (§91.3) drops its waiting call (`drop_awaiting`), so the lane is not held for it.
+
+### 91.2 The jobs file off the lane
+
+Every change of a job wrote the whole jobs file, with an fsync, on the thread that made it --
+the lane's own, about five times a job: on Windows the seconds between one picture and the
+next. Now `_save_locked` asks and a writer thread (`_store_writer`) writes: 50 ms after the
+first ask (`STORE_SETTLE_SECONDS`), every ask since then in one write, compact JSON, a temporary
+file, fsync and a rename as before. `flush` waits for it (10 s, `FLUSH_SECONDS`), as does
+`reset` and the end of the process (`atexit`); a writer thread that is gone is written for at
+once. A change of file with a write pending writes the old one first.
+
+### 91.3 The thread on screen first
+
+A message sent in one thread holds every other Conversation+ thread's work
+(`ops.hold_others`, from `begin`): its reply stops where it is and keeps its words (docs/07
+§92), and its pictures wait (`mc_plus_jobs.hold_except`: the threads with work not over are
+held, `_held`). A picture being drawn finishes; one waiting is not taken (`_next` leaves a held
+thread's jobs), and says *Waiting: a message in another conversation goes first*
+(`HELD_STATUS`, `held` in `describe`). Its write-ahead (§90.4) and its Count's next reply wait
+too (`_wait_unheld`; `_conversation_busy`; `ops._held_counts`). Of the threads not held, the
+picture queue takes the thread on screen first (`_screen`, set by `on_screen`), then the oldest
+job, as before.
+
+Opening the thread again lets it all go (`ops.resume`: `on_screen`, `release`, the held replies
+woken, the Count begun). The room's opening is POST `/ready` (`get_ready` resumes first); the
+panel and the WanGP studio post `/resume` when they open a thread whose reply says it is paused
+or whose jobs are held (`Cards.resumeHeld`), once at the opening: a thread left on screen while
+a message is sent in another stays held until it is opened again. Only looking at a thread
+holds nothing.
+
+### 91.4 One gallery a reply
+
+Each reply has one card (`groupsOf`: one group of every run of every call, in the order its
+calls were written, then Again's, Re-roll prompt's and the Reroll's runs at the right end). Its
+gallery is the row at the card's top: a frame for each picture each run is to make, at the
+picture's shape -- *Waiting for image…* or *Waiting for video…* with dots (`waitingFrame`) --
+filled in place with the picture, Forge's live preview, or *Cancelled* (`fillStrip`,
+`fillTile`). Frames are only added and filled, never made again or taken out (a reply still
+being written keeps even a frame its saved card does not use until it is saved), so nothing
+under it moves as pictures come. Tiles are keyed by their call's place for a call's first run
+(`c<n>:<i>`), so the frame a call being written was given is the one its picture fills, and by
+run otherwise.
+
+The card under the gallery -- its heading, status, *Its prompt*, the specs line, its buttons --
+is the selected run's (`versionOf`): the run the reader tapped, kept until they press Again or
+Re-roll prompt; else the one being made, the one that started last of two; else a run the
+reader's Again or Re-roll prompt made, queued, at once; else the newest. A tap selects, a double
+tap is full screen. **Stop all images** and **Stop all videos** stay on the card while a run of
+the reply is still to be made in that queue, whichever is selected, both for a reply with
+pictures and videos still to come (`paintStopAll`). The reply's calls are not written in its
+words any more: no "`@name`" lines (`shownText`).
+
+A frame is at its picture's shape from the first -- the job's size, else its macro's
+(`plannedSize`) -- and a run that ends with nothing keeps that frame, its stop mark or *Nothing
+made* in it (`shapedFrame`). Each tile says its place in the gallery, *Picture 3 · @image.7*, a
+batch's pictures each their own (`relabel` when one is put in before it), and the scrubber
+*Picture 3 of 9*. A reply's lone picture is shown whole, a gallery's tiles as small copies. The
+gallery is as wide as the bubble may be (`.job-strip`), so the tiles' size never follows the
+card's buttons as another run is selected. The card's own place for what a run made is empty and
+hidden: nothing is drawn or fetched twice. A card held at its height while a run is made keeps
+its height unrounded (`cardShape`), so nothing under it moves by a pixel.
+
+A reply being written is drawn from its words as they come (`Cards.provisional`): a frame for
+each call whose name is written -- the job started for it where there is one, else a stand-in
+(`slot:N`, *Its call is being written…*) -- and the saved reply's card takes it over in place
+(`takeOver`). The panel and the WanGP studio draw the same card.
+
+Gone: a card a call, a call's row of runs and its ▦, the pager ‹ ›, and the swipe on a card
+(`paintPager`, `turn`, `toggleGallery`, the card's `wireSwipe`). The row's **In view** slider and
+its scrubber stay, shown once the gallery has more than one picture.
+
+### 91.5 Full screen: the gallery's zones over a picture
+
+Over a picture the full-screen view has the Gallery Quadrant's five zones (`ZONES`, the view's
+`.zones`): ⬇ Download or ⬇ Folder at the top left, as its setting says (§19); ✕ Back in the top
+middle; 💾 Save, Forge's Save, at the top right; ◀ Previous and Next ▶ along the bottom. They
+are clear but for their words when the first picture shows (500 ms, `ZONE_HINT_MS`), a zone lit
+for 250 ms when it is tapped or the mouse comes into it, and red for 600 ms when it cannot do
+it -- the first or the last, Forge's Save of a picture of yours (said, a picture of yours goes
+to the downloads). A tap is the zone's at once, never the first of a double tap
+(`onTaps`' `now`), so two quick taps on Next move twice. A press that moves is a swipe or
+nothing, never a tap, so a swipe moves and presses no zone. A hold still attaches. Over a
+picture ‹ › and the ✕ give way to the zones; the count stays, and the keys stay the view's
+(`keepFocus`: the hidden ✕ had them, and Escape went on to the Gallery under the view too).
+
+On a window at least 900 pixels wide and 1.5 times as wide as tall, with a mouse, and the
+quadrant's own pad setting on, the zones are its pad at one side (`.zones.pad`), its grip
+dragged or clicked to the other side, the side kept where the quadrant keeps its own
+(`mc-gallery-quadrant:pad-side`). Outside the pad a tap does nothing and a double tap leaves.
+
+A video has no zones: a tap plays or pauses it, a double tap leaves, ‹ › and the ✕ stay.
+Full screen also moves through the pictures of a reply still being written (`mediaList`).
+
+### 91.6 Logs
+
+Counts, tags and seconds: *reply opened a call of @macro-3f2a: its picture is got ready while
+its words are written*; *macro @macro-3f2a was ready 2.4 s before its words were written*;
+*a message goes first -- 1 reply(ies) and the work of 2 other thread(s) wait until each is
+opened*; *a reply waits, its words kept, while another conversation's message goes first*;
+*a held reply goes on after 41.0 s*; *a thread was opened -- 1 reply(ies) go on, its Count goes
+on*; *Conversation+'s Count waits until its thread is opened*.
+
+### 91.7 A size written as the model was shown it
+
+The user, the same day, with a card saying *size is two numbers, as 1024x768, not "1920x1088
+(16:9)". It ran as the macro has it.*: "the macro are not able to properly grab what the LLM
+wants for resolution. Is LLM doing it wrong?" The model was shown each macro's sizes with their
+shape after them (`mc_plus_size.model_line`: *1080p: 1920x1088 (16:9)*; WanGP's
+*1920x1088 (1080p (16:9))*) and wrote one back as it read it; the call's size was refused and
+it ran at the macro's own. Now a size is two numbers with what came after them passed over: a
+shape in brackets, one bracket inside it at most, a bare *16:9*, or *px* after a number
+(`mc_plus_size.SIZE`, read by `parse` and by `mc_plus_macros`' check of a call's settings);
+anything else after the numbers is still refused, in the same sentence. The line that tells
+the model how to write a size says *the two numbers alone*. The size is then held to what the
+generator takes as before (§49).
+
+### 91.8 Tests
+
+`tests/test_plus_sizes.py` (a size written with its shape), `tests/test_plus_opening_start.py` (the set-up at the call's opening and the jobs file's
+writer), `tests/test_plus_on_screen_first.py` (holding and going on, the queue's order),
+`tests/test_plus_reply_gallery_page.py` (the gallery) and
+`tests/test_plus_viewer_zones_page.py` (the zones).

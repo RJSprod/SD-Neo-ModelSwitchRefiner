@@ -9720,3 +9720,48 @@ Counts and seconds alone:
 - an opened thread stopping the others, one overtaken while the model loaded, and a stopped thread read again when it is opened again;
 - the new thread's system prompt read ahead;
 - the pause's log line.
+
+## 92. A reply paused for another conversation's message, and going on from its words (21 December 2026)
+
+The user: "If i switch conversations, I expect only the conversation in view to take up
+memory. In those scenarios, I'm okay with a write to disk, the main thing is that when I
+return, any work that was in progress and abandoned should continue. Let's say ten images
+are being created and we were on number three when I abandoned by starting a new prop in a
+new thread, switching back to that thread should continue what was queued for generation,
+or text that being written." Conversation+ alone; the pictures' side is docs/28 §91.3.
+
+### 92.1 Held
+
+A message sent in a Conversation+ thread (`ops.begin`, but for a Count's own next reply)
+first lets its own thread go on (`resume`), then holds every other Conversation+ operation
+not yet ended (`hold_others`): `held` set, the thread's id in `_held`, and the reply's stream
+stopped where it is (`operation.link.token.pause(PAUSED_FOR_OTHER)`: a pause, not a cancel,
+§91.4). `_with_lookups` keeps what the part had written (`done_raw`, `done_wire`), then waits
+(`_wait_while_held`): the reply's status *Paused: a message in another conversation goes
+first. It goes on when you open this one.* (`HELD_TEXT`), the card given back with the
+stream's close, the call it was opening dropped (docs/28 §91.1). `replying()` leaves a held
+reply out, so the message's cache updates are not held behind it (§91.2). A Count's next
+reply of a held thread waits too (`_held_counts`).
+
+### 92.2 Going on
+
+Opening the thread again (`resume`, from the room's `/ready` or the panel's and studio's
+`/resume`) wakes it: *Going on from where it stopped…* (`GOES_ON_TEXT`), and the next part is
+asked from a prefill of the words it had (`_continued`, as a lookup's is, thinking off), so the
+saved reply is the words before the pause and after, once, read from the stream (`went_on`).
+A Stop while it waits ends it as a Stop does. The paused reply's slot is not saved by
+llama-server when its stream stops early; the conversation's cache saved after its last
+reply, and the prefix the server still holds, are what the reading starts from.
+
+### 92.3 The RAM disk's room
+
+A conversation's cache is saved to the RAM disk after its reply (§82, §86), never elsewhere.
+When the RAM disk has no room for a save once the budget's removals are made, the caches used
+longest ago are removed until it has (`mc_llm_slot_cache.oldest_for_room`, `Server._short_by`):
+*N of the oldest saved conversation caches make room on the RAM disk for this one*. When even
+all of them would not do, nothing is removed and the save is not made, as before.
+
+### 92.4 Tests
+
+`tests/test_plus_on_screen_first.py` and
+`tests/test_llm_saved_cache_drive.py::test_a_full_ram_disk_gives_up_its_oldest_copies_first`.

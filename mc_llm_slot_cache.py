@@ -1217,6 +1217,19 @@ class Server:
             doomed = (beyond_budget(self.folder, keep=name, budget=budget, incoming=expected,
                                     reserved=reserved)
                       if expected else [])
+            freed = sum(size for _path, size in doomed)
+            short = self._short_by(name, expected, freed)
+            if short > 0:
+                # The RAM disk is full: the conversations used longest ago give up their
+                # copies, each read in full when it is next opened, before this one is
+                # skipped (2026-12-21: "If the 16 GB RAM disk fills, the oldest copy is
+                # dropped").
+                taken = {path for path, _size in doomed}
+                more = oldest_for_room(self.folder, keep=name, need=short, besides=taken)
+                if sum(size for _path, size in more) >= short:
+                    doomed = list(doomed) + more
+                    logger.info("Model Chain: %d of the oldest saved conversation caches "
+                                "make room on the RAM disk for this one", len(more))
             if not self._room_for(name, expected, freed=sum(size for _path, size in doomed)):
                 _recheck("save")
                 return False
@@ -1267,6 +1280,21 @@ class Server:
             if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0:
                 return expected_bytes(tokens, self.per_token, self.fixed)
         return 0
+
+    def _short_by(self, name: str, expected: int, freed: int = 0) -> int:
+        """How many bytes writing ``expected`` as ``name`` is short of the drive's room
+        once ``freed`` bytes are gone: 0 when it fits or the drive does not say."""
+        try:
+            free = free_bytes(self.folder)
+        except DriveStalled:
+            return 0
+        if free is None:
+            return 0
+        try:
+            replaced = (self.folder / name).stat().st_size
+        except OSError:
+            replaced = 0
+        return max(int(expected) + FREE_LEFT_BYTES - free - replaced - int(freed), 0)
 
     def _room_for(self, name: str, expected: int, freed: int = 0) -> bool:
         """Whether writing ``expected`` bytes as ``name`` leaves the drive its room,
@@ -1485,6 +1513,33 @@ def beyond_budget(folder: Path, keep: str = "", budget: int | None = None,
             continue
         doomed.append((path, size))
     return doomed
+
+
+def oldest_for_room(folder: Path, keep: str = "", need: int = 0,
+                    besides=()) -> list[tuple[Path, int]]:
+    """``(path, size)`` of the saved caches used longest ago, other than ``keep`` and
+    ``besides``, that together free ``need`` bytes -- all of them when they cannot."""
+    found = []
+    try:
+        candidates = list(Path(folder).glob(f"*{SUFFIX}"))
+    except OSError:
+        return []
+    for path in candidates:
+        if path.name == keep or path in besides:
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        found.append((stat.st_mtime, stat.st_size, path))
+    found.sort(key=lambda item: item[0])
+    chosen, total = [], 0
+    for _mtime, size, path in found:
+        if total >= need:
+            break
+        chosen.append((path, size))
+        total += size
+    return chosen
 
 
 def _remove(doomed: list[tuple[Path, int]], budget: int) -> int:

@@ -92,7 +92,7 @@ You have no macros. The banner offers **Macros…**.
 > <CHARACTER> writes with the model's defaults again.
 
 - **Reply length** offers 512 to 131,072 tokens, never longer than the context the model runs at. Where nothing names a length, a reply is up to 8,192 tokens.
-- **In view**, under **Pictures**, is the row of runs' **In view**: how many pictures fit across a card. A lone picture or video is as tall as one of them (see *Again's runs: the row and one at a time*).
+- **In view**, under **Pictures**, is the reply gallery's **In view**: how many pictures fit across a card. A lone picture or video is as tall as one of them (see *A reply's gallery*).
 - **Done** closes it.
 
 ### Conversation+ threads are a bank of their own
@@ -345,7 +345,7 @@ A macro has two tables of sizes: the sizes its generator allows, and the recomme
   - A WanGP macro: the sizes WanGP itself recommends for the model, grouped and named as WanGP does, such as 720p and 480p.
 - A Forge macro snapshotted with Hires fix's Resize width to and Resize height to set upscales a run of another size to that run's shape, at the area the snapshot's hires pass reached. Forge upscales to exactly those two sides, so without this a widescreen run of a portrait macro was squeezed into the portrait.
 - Untick a size in **Sizes it may choose** to keep the model off it. With none ticked, the size is the macro's, as with **Size** unticked under **Settings**.
-- The model is told the ticked sizes by area, such as "1 MP: 1024x1024 (1:1), 1152x896 (4:3), …". It writes one in its call: `<macro name="krea.portrait" size="1344x768">a fox</macro>`.
+- The model is told the ticked sizes by area, such as "1 MP: 1024x1024 (1:1), 1152x896 (4:3), …". It writes one in its call: `<macro name="krea.portrait" size="1344x768">a fox</macro>`. A shape written after the numbers, as in "1344x768 (16:9)", is passed over.
 - It picks by what you ask -- bigger or smaller, wider or taller, a shape such as 16:9 or portrait -- from the size it is at now. A message that asks about a size is told it, for that reply alone: a macro it names gives its own and its newest run's; else the newest picture's or video's, or each one the message names:
 
 > [The newest, <MEDIA> by @<MACRO>, was made at <SIZE>.]
@@ -654,7 +654,7 @@ Ask again, or name the macro.
 ### Batch: size × Reroll × Count
 
 - **Batch** has three lists from 1 to 10: Batch size, **Reroll** and **Count**. Batch size is the pictures each Forge run makes together (more VRAM). A WanGP run makes one video, whatever the size.
-- **Reroll** is how many times each call of a reply runs. The reply's words stay as they were. The calls run in passes: every call once with the prompt the reply wrote, then every call once more with its prompt written again, and so on. With three pictures asked for and Reroll 4, that is three pictures, then three more, four times: four in each card's row.
+- **Reroll** is how many times each call of a reply runs. The reply's words stay as they were. The calls run in passes: every call once with the prompt the reply wrote, then every call once more with its prompt written again, and so on. With three pictures asked for and Reroll 4, that is three pictures, then three more, four times: twelve in the reply's gallery.
 - Each pass after the first writes every call's prompt in one go, from the reply's words up to its first call, with a new seed. The conversation is set aside for it and brought back after it, once a pass (see *How a re-roll keeps the conversation*). The next pass is written while the one before it is made.
 - A fixed prompt runs once, and its card says: "Its macro always runs the prompt it was given, so Reroll ran it once."
 - The count is how many replies each message of yours gets. Each reply is written from the conversation as it stood at your message: it never reads the replies before it, and it has a seed of its own, so the prompts it writes are fresh. Each reply runs its own calls, with **Reroll**'s passes. Count 3 and Reroll 2 is three replies, each with two runs of every call.
@@ -728,7 +728,7 @@ Every card being made or waiting has its queue's breaker beside **Cancel**: **St
 
 > The <QUEUE> queue could not be stopped.
 
-A run stopped before it made anything leaves a soft tile where its picture would have been, the shape that picture would have had, with a quiet stop mark. It says "Cancelled" only to a pointer resting on it; in a row of runs, "Run 2 · Cancelled".
+A run stopped before it made anything leaves a soft tile where its picture would have been, the shape that picture would have had, with a quiet stop mark. It says "Cancelled" only to a pointer resting on it; in the gallery, "Run 2 · Cancelled".
 
 ### Progress
 
@@ -851,16 +851,24 @@ WanGP's own check may refuse the job in its own words instead.
 
 > Its prompt could not be re-rolled: the model wrote nothing.
 
-### Again's runs: the row and one at a time
+### A reply's gallery
 
-A card whose call ran more than once (**Again**, **Re-roll prompt**, a count) shows every run in one row, from the first.
+A reply has one card, whatever its macros made. Along its top is its gallery: every picture and video of every call, in the order the reply wrote its calls, then the runs made after -- **Again**, **Re-roll prompt**, the Reroll's passes -- at the right end.
 
-- **In view** sets how many pictures the row shows at once, from 1 to as many as fit at 72 pixels each, 3 to start. It is kept by this browser.
-- A scrubber on the row's side moves along it. A swipe or the wheel moves it too.
-- The run the card is on has a short bar under its tiles. A tap on a run's tile makes it the card's run.
-- A run that made nothing says "Nothing made". One not made yet says "Not yet made".
-- The row opens on the card's run and follows the run being made, with Forge's live preview in its place, until you move the row by hand. It then stays where you left it.
-- **▦** turns the card to one run at a time, and back. It lasts while the page lives. One at a time, the card shows "‹ Run 2 of 3 ›": **‹** and **›**, or a swipe, move between the runs.
+- As soon as the reply names a macro, the gallery has a frame for each picture that call will make, at the picture's shape, saying "Waiting for image…" or "Waiting for video…". Forge's live preview and then the picture fill the same frame. Frames are only added and filled, never drawn again or taken out.
+- A tap on a picture selects it. The card under the gallery is the selected picture's run: its macro, its status, **Its prompt**, its size and seed line, and its buttons. Until you tap one, the selection follows the run being made. Again and Re-roll prompt hand it back to the run being made.
+- **Stop all images** (or videos) stays on the card while any run of the reply is still to be made, whichever is selected.
+- **In view** sets how many pictures the gallery shows at once, from 1 to as many as fit at 72 pixels each, 3 to start. It is kept by this browser. With more than one picture, a scrubber on the gallery's side moves along it; a swipe or the wheel moves it too.
+- The selected picture has a short bar under it. A run that made nothing says "Nothing made".
+- The gallery follows the run being made until you move it by hand.
+- A call is set up as soon as its macro is named: its place in the queue taken, its pictures and size read. It says "Its prompt is being written…" until its call closes, then starts.
+
+### Another thread's work waits
+
+- A message sent in one Conversation+ thread pauses every other one. A reply being written there stops where it is and keeps its words: "Paused: a message in another conversation goes first. It goes on when you open this one." Its pictures waiting in the queue wait: "Waiting: a message in another conversation goes first". The picture being drawn finishes. Its Count, its prompts written ahead and its Reroll's passes wait too.
+- Opening that thread again, in the room, the Forge Assistant's panel or the WanGP studio, lets it all go on: the reply from the words it had ("Going on from where it stopped…"), the pictures where the queue left them.
+- Of what is not paused, the queue makes the thread on screen's pictures first.
+- Only looking at another thread pauses nothing.
 
 ### The two saves
 
@@ -885,15 +893,18 @@ Forge also saves every picture a Forge macro makes, as Generate does.
 
 ### Full screen
 
-- Double tap a picture or a video to see it full screen: two taps within 300 milliseconds and 32 pixels. Double tap again, press **✕**, or press Escape to leave.
-- The ← and → keys (a remote's Left and Right), **‹** and **›** on the screen, or a swipe of 48 pixels move through every picture and video of the conversation, in order. The corner says where you are, such as "3 of 17".
+- Double tap a picture or a video to see it full screen: two taps within 300 milliseconds and 32 pixels. Escape leaves.
+- Over a picture are the Gallery Quadrant's five tap zones, as over Txt2Img's gallery: the top half in thirds -- **⬇ Download** (or **⬇ Folder**, as its setting says), **✕ Back** to the conversation, **💾 Save** (Forge's Save) -- and the bottom in halves, **◀ Previous** and **Next ▶**. Their words show for half a second when the first picture shows; a zone darkens for a quarter of a second when tapped or when the mouse comes into it, and goes red for a moment when it cannot -- at either end, or Forge's Save of a picture of yours, which **⬇** downloads instead. A tap acts at once. ‹ › and ✕ are not shown over a picture.
+- On a window at least 900 pixels wide and one and a half times as wide as tall, with a mouse, and the Gallery Quadrant's pad setting on, the zones are a pad at one side. Drag its grip, or click it, to move it to the other side; the side is the one the Gallery Quadrant keeps. Outside the pad a tap does nothing and a double tap leaves.
+- The ← and → keys (a remote's Left and Right), or a swipe of 48 pixels, move through every picture and video of the conversation, in order, the reply being written included. A swipe never presses a zone. The corner says where you are, such as "3 of 17".
+- A video has no zones: a tap plays or pauses it, a double tap or **✕** leaves, and **‹** and **›** on the screen move.
 - On a video: a tap plays or pauses, Space or K plays or pauses, M mutes, and Shift with ← or → jumps five seconds. The bar has play, the time, a scrubber and the sound. The scrubber shows a near frame while held and lands exactly where let go.
 - **Hide controls** puts the video's bar away, and **Show controls** brings it back. The choice is kept by this browser.
 - Full screen stacks over focus mode's full screen and leaves only its own.
 
 ### Hold to attach
 
-- Hold a picture or a video for half a second, or right-click it, to attach it to your next message. This works on a card, in the row of runs, in full screen and on a picture of yours. It gets an outline, and the line says:
+- Hold a picture or a video for half a second, or right-click it, to attach it to your next message. This works on a card, in the reply's gallery, in full screen and on a picture of yours. It gets an outline, and the line says:
 
 > <REFERENCE> is attached to your next message.
 

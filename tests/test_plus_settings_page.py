@@ -203,25 +203,34 @@ def run(identifier, seq, call):
                          "url": OUT.format(identifier)}])
 
 
+# Words enough to make a reply as wide as a reply is: one with no words is only as wide
+# as its card's lines and buttons, and the two cards would be two widths.
+WORDS = ("Here it is: the grey cat asleep on the sill in the morning light, curled up beside the "
+         "window with the garden behind it. ")
+
+
 def a_lone_picture_and_a_row(page):
-    """Two cards in one reply: one call that ran once, one that ran three times."""
+    """Two replies, each one card with its gallery (one gallery a reply, docs/28 §91.4):
+    one whose call ran once -- a lone picture -- and one whose call ran three times."""
     opened(page)
     jobs = {"j1": run("j1", 1, "j1"), "k1": run("k1", 2, "k1"), "k2": run("k2", 3, "k1"),
             "k3": run("k3", 4, "k1")}
+    later = [{"index": 2, "role": "user", "text": "Again, three times."},
+             {"index": 3, "role": "assistant", "text": WORDS + '<macro name="krea.cat">b</macro>',
+              "plus_jobs": ["k1", "k2", "k3"]}]
     page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
-        {"on": True, "jobs": jobs},
-        reply_with('<macro name="krea.cat">a</macro> <macro name="krea.cat">b</macro>', ["j1", "k1", "k2", "k3"])])
+        {"on": True, "jobs": jobs}, reply_with(WORDS + '<macro name="krea.cat">a</macro>', ["j1"], later)])
     settle(page, 250)
 
 
 SIZES = """() => { const [lone, row] = $$('.job');
-    const picture = lone.querySelector('.job-media img');
+    const picture = lone.querySelector('.job-strip .strip-item img');
     const items = row.querySelectorAll('.strip-row .strip-item');
     return {lone: Math.round(picture.getBoundingClientRect().height),
             wide: Math.round(picture.getBoundingClientRect().width),
             tile: Math.round(items[0].getBoundingClientRect().width),
             count: row.querySelector('.strip-size-input').value,
-            compact: lone.classList.contains('compact-media')}; }"""
+            tiles: lone.querySelectorAll('.strip-item').length}; }"""
 
 
 def test_a_lone_picture_is_as_tall_as_a_picture_of_a_row_of_runs(page):
@@ -229,9 +238,9 @@ def test_a_lone_picture_is_as_tall_as_a_picture_of_a_row_of_runs(page):
 
     found = page.evaluate(SIZES)
 
-    assert found["count"] == "3"
+    assert found["tiles"] == 1 and found["count"] == "3"
     assert abs(found["lone"] - found["tile"]) <= 1
-    assert abs(found["wide"] - found["lone"]) <= 1, "its own shape: the test's picture is square"
+    assert abs(found["wide"] - found["lone"]) <= 1, "a tile of its gallery: as wide as it is tall"
 
 
 def test_in_view_in_settings_sizes_every_row_and_lone_picture_at_once(page):
@@ -274,10 +283,11 @@ def test_the_rows_own_slider_sizes_the_lone_picture_too(page):
 
     # At once, in the same moment as the row: never after a later resize happens to.
     before, at_once = page.evaluate("""() => { const [lone, row] = $$('.job');
-        const before = lone.style.getPropertyValue('--job-tile');
+        const gallery = lone.querySelector('.job-strip');
+        const before = gallery.style.getPropertyValue('--strip-tile');
         const size = row.querySelector('.strip-size-input');
         size.value = '1'; size.dispatchEvent(new Event('input'));
-        return [before, lone.style.getPropertyValue('--job-tile')]; }""")
+        return [before, gallery.style.getPropertyValue('--strip-tile')]; }""")
     settle(page, 150)
 
     assert float(at_once[:-2]) > float(before[:-2])
@@ -298,24 +308,17 @@ def test_a_card_is_drawn_at_its_size_from_its_first_frame(page):
 
 
 def test_a_lone_picture_under_240_pixels_keeps_its_saves_to_glyphs(page):
+    """A lone picture is a tile of its reply's gallery now (docs/28 §91.4), and keeps its
+    saves to their glyphs as a tile does. The card's own picture, which showed their words
+    from 240 pixels (`compact-media`), is gone with one gallery a reply."""
     a_lone_picture_and_a_row(page)
     found = page.evaluate("""() => { const card = $$('.job')[0];
-        const save = card.querySelector('.job-save');
-        return {compact: card.classList.contains('compact-media'),
-                tile: parseFloat(card.style.getPropertyValue('--job-tile')),
+        const save = card.querySelector('.job-strip .strip-item .job-save');
+        return {tile: parseFloat(card.querySelector('.job-strip').style.getPropertyValue('--strip-tile')),
                 size: getComputedStyle(save).fontSize,
                 glyph: getComputedStyle(save, '::before').content}; }""")
-    assert found["tile"] < 240 and found["compact"] is True
+    assert found["tile"] < 240
     assert found["size"] == "0px" and found["glyph"] not in ("none", "normal", "")
-
-    page.evaluate("forgeAssistant.plus.setInView(1)")
-    settle(page, 150)
-
-    found = page.evaluate("""() => { const card = $$('.job')[0];
-        return {compact: card.classList.contains('compact-media'),
-                tile: parseFloat(card.style.getPropertyValue('--job-tile')),
-                size: getComputedStyle(card.querySelector('.job-save')).fontSize}; }""")
-    assert found["tile"] >= 240 and found["compact"] is False and found["size"] != "0px"
 
 
 def test_a_narrower_card_is_sized_again_when_it_narrows(page):

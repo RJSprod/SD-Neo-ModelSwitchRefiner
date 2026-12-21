@@ -14,8 +14,14 @@ store and of Conversation+'s routes -- with Forge's settings as Forge's
 ``script.js`` declares them: a ``let`` every classic script shares, never a
 property of ``window``.
 
-A card shows its runs in one row from the first (docs/28 §32); the checks of
-one run at a time turn its ▦ off first (``one_at_a_time``), as the reader does.
+Since 2026-12-21 a reply has one card (docs/28 §91.4): "I have only one sub component
+"in reply card" gallery. Just stack them all left to right, tapping one loads its prompt
+... The content should reflect the selected card". Its gallery at the top holds every
+picture of every run of every call; the card under it is the run selected -- the one
+tapped, else the one being made, else the newest made. The pager, the ▦ and the swipe
+on a card are gone with one run at a time (``one_at_a_time`` is kept for its callers,
+and finds no ▦ to press), and over a picture full screen has the gallery's zones
+(docs/28 §91.5).
 """
 
 from __future__ import annotations
@@ -37,7 +43,8 @@ def shown(page, ids, jobs, text='<macro name="krea.cat">A cat</macro>', one_at_a
     page.evaluate("([plus, rows]) => setPlus(plus, rows)", [{"on": True, "jobs": jobs}, reply_with(text, ids)])
     settle(page, 150)
     if one_at_a_time:
-        # Every card whose runs show as the row, turned to one run at a time by its ▦.
+        # Every card whose runs show as the row, turned to one run at a time by its ▦:
+        # none since the reply's one gallery (docs/28 §91.4), which has no ▦.
         page.evaluate("$$('.job-gallery[aria-pressed=\"true\"]').forEach((button) => button.click())")
         settle(page, 150)
 
@@ -57,13 +64,42 @@ CARDS = """() => $$('.job').map((card) => { const pager = card.querySelector('.j
             picture: (card.querySelector('.job-media .job-out') || {}).title || '',
             caption: !!card.querySelector('.job-out figcaption')}; })"""
 
+# The reply's one card and its gallery (docs/28 §91.4): the run the card under the
+# gallery is, every tile's run in its order, the tile selected and its number -- said
+# by its title, no words under it -- and the card's status.
+GALLERY = """() => $$('.job').map((card) => {
+    const tiles = [...card.querySelectorAll('.job-strip .strip-item')];
+    const current = tiles.filter((tile) => tile.classList.contains('current'));
+    const out = current.length ? current[0].querySelector('.job-out') : null;
+    return {job: card.dataset.job, runs: tiles.map((tile) => tile.dataset.run),
+            current: current.map((tile) => tile.dataset.run), picture: out ? out.title : '',
+            state: (card.querySelector('.job-state') || {}).textContent || '',
+            caption: !!card.querySelector('.job-out figcaption')}; })"""
 
-def press_turn(page, which):
-    page.evaluate("(which) => $('.job-pager .job-turn[data-turn=\"' + which + '\"]').click()", which)
-    settle(page, 80)
+
+def tile_spot(page, run_id, at=0):
+    """The middle of what takes a tap on a run's tile in the gallery: its picture, a
+    video's tap layer over its controls, or the frame it waits in."""
+    return page.evaluate("""([id, at]) => { const tile = $$('.strip-item').filter((item) =>
+            item.dataset.run === id)[at];
+        const face = tile.querySelector('.job-tap') || tile.querySelector('.job-frame')
+            || tile.querySelector('.strip-face') || tile;
+        const r = face.getBoundingClientRect();
+        return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""", [run_id, at])
+
+
+def tap_run(page, run_id, at=0):
+    """A tap on a run's tile: the run selected, once no second tap has followed."""
+    spot = tile_spot(page, run_id, at)
+    page.mouse.click(spot["x"], spot["y"])
+    settle(page, 450)
 
 
 # -- a macro set up with ImageStitch, said on its cards ---------------------------- #
+
+
+def labels(page):
+    return page.evaluate("() => $$('.job .job-what').map((node) => node.textContent)")
 
 
 def test_a_card_of_an_imagestitch_macro_says_it_is_a_reference_to_image_through_imagestitch(page):
@@ -73,70 +109,104 @@ def test_a_card_of_an_imagestitch_macro_says_it_is_a_reference_to_image_through_
     shown(page, ["j1", "j2"], {"j1": run("j1", 1, macro="krea.fix", kind="edit"),
                                "j2": run("j2", 1, call="j2")},
           '<macro name="krea.fix">A hat</macro><macro name="krea.cat">A cat</macro>')
-    labels = page.evaluate("() => $$('.job .job-what').map((node) => node.textContent)")
-    assert labels == ["Krea 2 · Reference to image · ImageStitch", "Krea 2 · New picture"]
+    # One card a reply (docs/28 §91.4): what the macro is, said for the run selected --
+    # the newest made, then the one tapped.
+    assert labels(page) == ["Krea 2 · New picture"]
+    tap_run(page, "j1")
+    assert labels(page) == ["Krea 2 · Reference to image · ImageStitch"]
 
 
 # -- Again's runs, one card ------------------------------------------------------- #
 
 
 def test_the_runs_of_one_call_are_one_card_showing_the_newest(page):
-    three_runs(page, one_at_a_time=True)
-    assert page.evaluate(CARDS) == [{"job": "j3", "pager": True, "run": "Run 3 of 3", "back": True,
-                                     "next": False, "picture": "@image.3",
-                                     "caption": False}]
+    three_runs(page)
+    assert page.evaluate(GALLERY) == [{"job": "j3", "runs": ["j1", "j2", "j3"], "current": ["j3"],
+                                       "picture": "Picture 3 · @image.3", "state": "Done",
+                                       "caption": False}]
+    # No pager and no ▦: the gallery is how the runs are seen.
+    assert page.evaluate("$$('.job-pager, .job-gallery, .job-turn').length") == 0
 
 
-def test_the_pager_turns_to_each_run_and_stops_at_either_end(page):
-    three_runs(page, one_at_a_time=True)
-    press_turn(page, "-1")
-    assert page.evaluate(CARDS)[0] == {"job": "j2", "pager": True, "run": "Run 2 of 3", "back": True,
-                                       "next": True, "picture": "@image.2", "caption": False}
-    press_turn(page, "-1")
-    assert page.evaluate(CARDS)[0]["run"] == "Run 1 of 3"
-    assert page.evaluate(CARDS)[0]["back"] is False
-    press_turn(page, "1")
-    assert page.evaluate(CARDS)[0]["job"] == "j2"
+def test_a_tap_turns_the_card_to_each_run(page):
+    """Was the pager's ‹ ›, which stopped at either end: a tap on a run's tile in the
+    gallery turns the card to it (docs/28 §91.4)."""
+    three_runs(page)
+    tap_run(page, "j2")
+    assert page.evaluate(GALLERY)[0] == {"job": "j2", "runs": ["j1", "j2", "j3"], "current": ["j2"],
+                                         "picture": "Picture 2 · @image.2", "state": "Done",
+                                         "caption": False}
+    tap_run(page, "j1")
+    assert page.evaluate(GALLERY)[0]["job"] == "j1"
+    tap_run(page, "j2")
+    assert page.evaluate(GALLERY)[0]["job"] == "j2"
     # One card all along: the reply is not made longer by its runs.
-    assert len(page.evaluate(CARDS)) == 1
+    assert len(page.evaluate(GALLERY)) == 1
 
 
-def test_a_run_turned_to_is_kept_until_a_new_run_comes(page):
-    three_runs(page, one_at_a_time=True)
-    press_turn(page, "-1")
-    # Drawn again with nothing new: the run turned to stays.
+def test_a_run_tapped_is_kept_until_again_is_pressed(page):
+    """A run the reader chose stays the card's until they press Again or Re-roll prompt
+    (docs/28 §91.4); before, a new run that came took its place."""
+    three_runs(page)
+    tap_run(page, "j2")
+    # Drawn again with nothing new: the run tapped stays.
     page.evaluate("setPlus(fake.view.conversation.plus)")
     settle(page, 120)
-    assert page.evaluate(CARDS)[0]["job"] == "j2"
+    assert page.evaluate(GALLERY)[0]["job"] == "j2"
+    # A new run comes: at the gallery's right end, and the reader's choice stays.
     page.evaluate("""(j4) => { const plus = fake.view.conversation.plus; plus.jobs.j4 = j4;
         const rows = fake.view.conversation.messages; rows[1].plus_jobs = ["j1", "j2", "j3", "j4"];
         setPlus(plus, rows); }""", run("j4", 4))
     settle(page, 150)
-    assert page.evaluate(CARDS)[0] == {"job": "j4", "pager": True, "run": "Run 4 of 4", "back": True,
-                                       "next": False, "picture": "@image.4", "caption": False}
-
-
-def test_each_call_keeps_a_card_of_its_own(page):
-    shown(page, ["j1", "j5", "j3"], {"j1": run("j1", 1), "j5": run("j5", 2, call="j5"), "j3": run("j3", 3)},
-          '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
-    found = page.evaluate(CARDS)
-    assert [card["job"] for card in found] == ["j3", "j5"]
-    assert found[0]["run"] == "Run 2 of 2"
-    # A call that ran once has no pager.
-    assert found[1]["pager"] is False
-
-
-def test_again_shows_its_run_on_the_card_at_once(page):
-    shown(page, ["j1"], {"j1": run("j1", 1)})
-    assert page.evaluate(CARDS)[0]["pager"] is False
+    found = page.evaluate(GALLERY)[0]
+    assert (found["job"], found["runs"], found["current"]) == ("j2", ["j1", "j2", "j3", "j4"], ["j2"])
+    # Again pressed: the choice is let go, and the card follows the run Again made once
+    # it is being made.
     page.evaluate("""() => { answers.act = {ok: true, job: {id: "j7", call: "j1", macro: "krea.cat",
         family: "krea2", kind: "image", state: "queued", state_text: "Queued", seq: 1, over: false,
         outputs: []}}; }""")
     page.evaluate("$('[data-job-act=again]').click()")
     settle(page, 150)
-    found = page.evaluate(CARDS)
-    # Before the reply is read again with it: the new run, on the same card.
-    assert [(card["job"], card["run"]) for card in found] == [("j7", "Run 2 of 2")]
+    assert page.evaluate(GALLERY)[0]["job"] != "j2"
+    page.evaluate("""(j7) => { const plus = fake.view.conversation.plus; plus.jobs.j7 = j7;
+        const rows = fake.view.conversation.messages; rows[1].plus_jobs = ["j1", "j2", "j3", "j4", "j7"];
+        setPlus(plus, rows); }""", job(id="j7", call="j1", seq=7, state="running", state_text="Running",
+                                       over=False, outputs=[]))
+    settle(page, 150)
+    found = page.evaluate(GALLERY)[0]
+    assert (found["job"], found["current"], found["runs"][-1]) == ("j7", ["j7"], "j7")
+
+
+def test_every_call_and_run_of_a_reply_is_one_gallery_in_the_order_written(page):
+    """Was a card a call (docs/28 §19.1): one gallery a reply, its calls in the order
+    the reply wrote them and a later run of a call -- Again's -- at the right end
+    (docs/28 §91.4)."""
+    shown(page, ["j1", "j5", "j3"], {"j1": run("j1", 1), "j5": run("j5", 2, call="j5"), "j3": run("j3", 3)},
+          '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
+    found = page.evaluate(GALLERY)
+    assert [(card["job"], card["runs"], card["current"]) for card in found] == [
+        ("j3", ["j1", "j5", "j3"], ["j3"])]
+    # A call's first run is keyed by its place among the calls, a later run by its own.
+    assert page.evaluate("$$('.strip-item').map((tile) => tile.dataset.key)") == ["c0:1", "c1:1", "r:j3:1"]
+
+
+def test_again_shows_its_run_in_the_gallery_at_once(page):
+    shown(page, ["j1"], {"j1": run("j1", 1)})
+    assert page.evaluate(GALLERY)[0]["runs"] == ["j1"]
+    page.evaluate("""() => { answers.act = {ok: true, job: {id: "j7", call: "j1", macro: "krea.cat",
+        family: "krea2", kind: "image", state: "queued", state_text: "Queued", seq: 1, over: false,
+        outputs: []}}; }""")
+    page.evaluate("$('[data-job-act=again]').click()")
+    settle(page, 150)
+    found = page.evaluate(GALLERY)
+    # Before the reply is read again with it: the new run, a frame waiting at the right
+    # end of the same card's gallery.
+    assert [card["runs"] for card in found] == [["j1", "j7"]]
+    assert page.evaluate("""() => { const tile = $('.strip-item[data-run="j7"]');
+        return [tile.classList.contains('waiting'), tile.textContent.trim()]; }""") == [True, "Waiting for image"]
+    # Its frame turns the card to it, queued.
+    tap_run(page, "j7")
+    assert page.evaluate(GALLERY)[0]["job"] == "j7"
     assert page.evaluate("$('.job-state').textContent") == "Queued"
 
 
@@ -149,19 +219,19 @@ def counted(identifier, at, started):
 
 
 def test_a_counts_card_shows_its_newest_run_that_has_started(page):
-    # A count of four (docs/28 §27): every run on one card, waiting ones turned to by ‹ ›.
+    # A count of four (docs/28 §27): every run in the one gallery, waiting ones tapped to.
     jobs = {"j1": run("j1", 1, started=100.0), "j2": counted("j2", 2, False),
             "j3": counted("j3", 3, False), "j4": counted("j4", 4, False)}
     shown(page, ["j1", "j2", "j3", "j4"], jobs)
-    assert [(card["job"], card["run"]) for card in page.evaluate(CARDS)] == [("j1", "Run 1 of 4")]
+    assert [(card["job"], card["runs"]) for card in page.evaluate(GALLERY)] == [("j1", ["j1", "j2", "j3", "j4"])]
     # The second starts: the card shows it, the two after it still waiting.
     page.evaluate("""(j2) => { const plus = fake.view.conversation.plus; plus.jobs.j2 = j2;
         setPlus(plus); }""", counted("j2", 2, True))
     settle(page, 150)
-    assert [(card["job"], card["run"]) for card in page.evaluate(CARDS)] == [("j2", "Run 2 of 4")]
+    assert [(card["job"], card["current"]) for card in page.evaluate(GALLERY)] == [("j2", ["j2"])]
     # A waiting run is there to turn to.
-    press_turn(page, "1")
-    assert page.evaluate(CARDS)[0]["job"] == "j3"
+    tap_run(page, "j3")
+    assert page.evaluate(GALLERY)[0]["job"] == "j3"
     assert page.evaluate("$('.job-state').textContent") == "Queued"
 
 
@@ -170,79 +240,22 @@ def test_a_count_cancelled_before_its_runs_started_shows_the_one_that_ran(page):
     jobs = {"j1": run("j1", 1, started=100.0),
             "j2": dict(counted("j2", 2, False), **ended), "j3": dict(counted("j3", 3, False), **ended)}
     shown(page, ["j1", "j2", "j3"], jobs)
-
-    assert [(card["job"], card["run"]) for card in page.evaluate(CARDS)] == [("j1", "Run 1 of 3")]
-
-
-def media_box(page):
-    return page.evaluate("""() => { const r = $('.job-media').getBoundingClientRect();
-        return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""")
-
-
-def drag(page, dx, dy=0, steps=8, check_midway=False):
-    box = media_box(page)
-    page.mouse.move(box["x"], box["y"])
-    page.mouse.down()
-    page.mouse.move(box["x"] + dx / 2, box["y"] + dy / 2, steps=steps)
-    midway = page.evaluate("$('.job-media').style.transform") if check_midway else None
-    page.mouse.move(box["x"] + dx, box["y"] + dy, steps=steps)
-    page.mouse.up()
-    settle(page, 100)
-    return midway
-
-
-def test_a_swipe_right_shows_the_run_before_and_left_the_next(page):
-    three_runs(page, one_at_a_time=True)
-    # Following the finger while it goes.
-    assert drag(page, 120, check_midway=True) == "translateX(60px)"
-    assert page.evaluate(CARDS)[0]["job"] == "j2"
-    assert page.evaluate("$('.job-media').style.transform") == ""
-    drag(page, 120)
-    assert page.evaluate(CARDS)[0]["job"] == "j1"
-    # Before the first, a swipe has nowhere to go.
-    drag(page, 120)
-    assert page.evaluate(CARDS)[0]["job"] == "j1"
-    drag(page, -120)
-    assert page.evaluate(CARDS)[0]["job"] == "j2"
-
-
-def path(page, points, steps=8):
-    box = media_box(page)
-    page.mouse.move(box["x"], box["y"])
-    page.mouse.down()
-    for dx, dy in points:
-        page.mouse.move(box["x"] + dx, box["y"] + dy, steps=steps)
-    page.mouse.up()
-    settle(page, 100)
-
-
-def test_a_short_or_upright_swipe_turns_nothing(page):
-    three_runs(page, one_at_a_time=True)
-    drag(page, 30)
-    assert page.evaluate(CARDS)[0]["job"] == "j3"
-    # Up or down is the page's scroll, however far.
-    drag(page, 40, dy=160)
-    assert page.evaluate(CARDS)[0]["job"] == "j3"
-    # A press that began as a scroll stays one, wherever it goes after.
-    path(page, [(0, 30), (150, 30)])
-    assert page.evaluate(CARDS)[0]["job"] == "j3"
-    # Along by less than half as much again as across is no swipe either.
-    drag(page, 90, dy=70)
-    assert page.evaluate(CARDS)[0]["job"] == "j3"
-    # At the newest, a swipe to the next has nowhere to go.
-    drag(page, -120)
-    assert page.evaluate(CARDS)[0]["job"] == "j3"
+    assert [(card["job"], card["current"]) for card in page.evaluate(GALLERY)] == [("j1", ["j1"])]
+    # The two that never ran keep their places, marked as stopped.
+    assert page.evaluate("$$('.strip-item').map((tile) => tile.classList.contains('cancelled'))") == [
+        False, True, True]
 
 
 DRAGGED = """() => { const event = new DragEvent('dragstart', {bubbles: true, cancelable: true,
     composed: true}); $('.job-out img').dispatchEvent(event); return event.defaultPrevented; }"""
 
 
-def test_a_card_with_runs_to_turn_keeps_a_press_on_its_picture_for_the_swipe(page):
-    """A mouse pressed on a picture and moved is the browser's drag of it, which
-    takes the pointer away before a swipe is known: the swipe above failed so."""
-    three_runs(page, one_at_a_time=True)
-    assert page.evaluate(DRAGGED) is True
+def test_a_gallery_of_several_runs_leaves_its_pictures_to_the_browsers_drag(page):
+    """A card with runs to turn kept a press on its picture for its swipe; the swipe on
+    a card is gone with one run at a time (docs/28 §91.4), and a picture of the
+    gallery is the browser's to drag, as a lone one's always was."""
+    three_runs(page)
+    assert page.evaluate(DRAGGED) is False
 
 
 def test_a_card_of_one_run_leaves_its_picture_to_the_browsers_drag(page):
@@ -275,7 +288,9 @@ def with_forge(page, destination="Your browser's downloads"):
 
 
 def saves(page):
-    return page.evaluate("$$('.job-out .job-save').map((b) => b.textContent)")
+    """The saves over what the reply's gallery shows (its card's own picture is the
+    gallery's tile now, and drawn hidden: docs/28 §91.4)."""
+    return page.evaluate("$$('.strip-item .job-out .job-save').map((b) => b.textContent)")
 
 
 def test_a_picture_has_the_gallerys_two_saves_and_a_video_the_first(page):
@@ -287,8 +302,10 @@ def test_a_picture_has_the_gallerys_two_saves_and_a_video_the_first(page):
                                "j2": job(id="j2", call="j2", seq=2, outputs=[
                                    {"kind": "video", "number": 1, "type": "mp4", "url": OUT.format("j2")}])},
           '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
-    per_card = page.evaluate("$$('.job').map((c) => [...c.querySelectorAll('.job-save')].map((b) => b.textContent))")
-    assert per_card == [["⬇ Download", "💾 Save"], ["⬇ Download"]]
+    # One card a reply: each picture of its gallery has its own saves.
+    per_tile = page.evaluate("$$('.strip-item').map((t) => [...t.querySelectorAll('.job-save')]"
+                             ".map((b) => b.textContent))")
+    assert per_tile == [["⬇ Download", "💾 Save"], ["⬇ Download"]]
 
 
 def test_download_takes_what_the_card_shows_under_the_macros_name(page):
@@ -383,11 +400,18 @@ def viewer_centre(page):
     return size["width"] / 2, size["height"] / 2
 
 
-def test_a_double_tap_shows_a_picture_full_screen_and_another_leaves(page):
+def zone_centre(page, zone):
+    """The middle of one of the five zones over a picture full screen (docs/28 §91.5):
+    "tl" ⬇, "tm" ✕ Back, "tr" 💾, "bl" ◀ and "br" ▶."""
+    return page.evaluate(f"""(zone) => {{ const r = {VIEWER}.shadowRoot.querySelector('.z-' + zone)
+        .getBoundingClientRect(); return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }}""", zone)
+
+
+def test_a_double_tap_shows_a_picture_full_screen_and_its_back_zone_leaves(page):
     shown(page, ["j1"], {"j1": run("j1", 1)})
     page.wait_for_function("!!$('.job-out img[src]')")
     spot = centre_of(page, ".job-frame")
-    # One tap is not two.
+    # One tap is not two: it is the gallery's, and selects.
     page.mouse.click(spot["x"], spot["y"])
     page.wait_for_timeout(400)
     assert page.evaluate(VIEWER) is None
@@ -398,8 +422,10 @@ def test_a_double_tap_shows_a_picture_full_screen_and_another_leaves(page):
                 src: root.querySelector('.media').getAttribute('src'),
                 bar: !!root.querySelector('.bar'), role: {VIEWER}.getAttribute('role')}}; }}""")
     assert found == {"kind": "image", "src": page.evaluate("GIF"), "bar": False, "role": "dialog"}
-    x, y = viewer_centre(page)
-    double_tap(page, x, y)
+    # Over a picture a tap is its zone's at once, so a double tap is two of them (docs/28
+    # §91.5): the top middle's ✕ Back leaves.
+    spot = zone_centre(page, "tm")
+    page.mouse.click(spot["x"], spot["y"])
     page.wait_for_function(f"!{VIEWER} && !document.fullscreenElement")
 
 
@@ -417,8 +443,8 @@ def test_leaving_the_view_keeps_the_pages_own_full_screen(page):
     spot = centre_of(page, ".job-frame")
     double_tap(page, spot["x"], spot["y"])
     page.wait_for_function(f"!!{VIEWER} && document.fullscreenElement === {VIEWER}")
-    close = page.evaluate(f"""() => {{ const r = {VIEWER}.shadowRoot.querySelector('.close').getBoundingClientRect();
-        return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }}""")
+    # Over a picture the ✕ gives way to the zones' ✕ Back (docs/28 §91.5).
+    close = zone_centre(page, "tm")
     page.mouse.click(close["x"], close["y"])
     page.wait_for_function(f"!{VIEWER}")
     page.wait_for_timeout(200)
@@ -480,23 +506,27 @@ def in_view(page, expression):
     return page.evaluate(f"(() => {{ const root = {VIEWER}.shadowRoot; return {expression}; }})()")
 
 
-def test_a_cards_video_plays_by_a_tap_and_its_own_controls_stay_its_own(page):
+def test_a_gallerys_video_keeps_its_own_controls_and_a_tap_selects_it(page):
+    """Was the card's lone video, which a tap played: the card's own picture is the
+    gallery's tile now (docs/28 §91.4), where a tap selects its run, as a tile of the
+    row of runs always did; the controls along its foot are still its own."""
     with_a_video(page)
-    found = page.evaluate("""() => { const frame = $('.job-frame'); const tap = frame.querySelector('.job-tap');
-        return {controls: $('.job-out video').controls, gap: frame.getBoundingClientRect().bottom
+    found = page.evaluate("""() => { const tile = $('.strip-item'); const frame = tile.querySelector('.job-frame');
+        const tap = frame.querySelector('.job-tap');
+        return {controls: tile.querySelector('video').controls, gap: frame.getBoundingClientRect().bottom
                 - tap.getBoundingClientRect().bottom,
-                named: [$('.job-out').title, $('.job-out video').getAttribute('aria-label'),
+                named: [tile.querySelector('.job-out').title, tile.querySelector('video').getAttribute('aria-label'),
                         $$('.job-out figcaption').length]}; }""")
     # No words under it: its number is its title, and what a screen reader says (docs/28 §35).
-    assert found["named"] == ["@video.1", "@video.1", 0]
+    assert found["named"] == ["Picture 1 · @video.1", "@video.1", 0]
     # The video's own controls along its foot are left uncovered.
     assert found["controls"] is True
     assert found["gap"] == 48
-    spot = centre_of(page, ".job-tap")
+    spot = centre_of(page, ".strip-item .job-tap")
     page.mouse.click(spot["x"], spot["y"])
-    page.wait_for_function("!$('.job-out video').paused")
-    page.mouse.click(spot["x"], spot["y"])
-    page.wait_for_function("$('.job-out video').paused")
+    settle(page, 450)
+    assert page.evaluate("""() => [$('.strip-item').classList.contains('current'),
+        $('.strip-item video').paused]""") == [True, True]
 
 
 def test_a_double_tap_shows_a_video_full_screen_playing_and_a_tap_pauses_it(page):
@@ -597,8 +627,8 @@ def test_the_view_goes_on_from_where_the_cards_video_was_and_hands_its_place_bac
 def test_a_second_view_takes_the_place_of_the_first(page):
     shown(page, ["j1", "j2"], {"j1": run("j1", 1), "j2": run("j2", 1, call="j2")},
           '<macro name="krea.cat">A cat</macro><macro name="krea.cat">A dog</macro>')
-    page.wait_for_function("$$('.job-out img[src]').length === 2")
-    page.evaluate("""() => { const pictures = $$('.job-out img');
+    page.wait_for_function("$$('.strip-item .job-out img[src]').length === 2")
+    page.evaluate("""() => { const pictures = $$('.strip-item .job-out img');
         forgeAssistant.plus.fullScreen(pictures[0]); forgeAssistant.plus.fullScreen(pictures[1]); }""")
     settle(page, 100)
     assert page.evaluate("document.querySelectorAll('.mc-plus-viewer').length") == 1

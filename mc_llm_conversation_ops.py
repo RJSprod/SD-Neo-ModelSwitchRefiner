@@ -366,7 +366,7 @@ def replying(besides: str = "") -> bool:
 
     with _guard:
         keys = [operation.key for operation in _operations.values()
-                if operation.phase not in TERMINAL]
+                if operation.phase not in TERMINAL and not getattr(operation, "held", False)]
     return any(service.conversation_name(key) != str(besides or "") for key in keys)
 
 
@@ -631,6 +631,11 @@ def begin(envelope, scope: str) -> dict:
     # at once (2026-12-21: a message waited 3.5 minutes behind two others'); one asked for
     # from now on waits for it (replying), so nothing gets in front of it.
     _others_give_way(operation.key, SENT_WORDS)
+    if COUNT_SEEDED not in (envelope.payload or {}):
+        # Your message: the thread it is in is the one on screen, and every other
+        # Conversation+ thread's work waits until you open it again (hold_others).
+        resume(operation.key)
+        hold_others(operation.key)
     _publish(operation, service.OPERATION_ACCEPTED, force=True, phase=ACCEPTED,
              status=operation.status_text, revision=plan["result_revision"] or None,
              target_index=operation.target_index, target_kind=operation.target_kind)
@@ -711,6 +716,117 @@ def _made_notes_give_way() -> None:
     except Exception:
         logger.debug("Model Chain: could not stop the notes of what macros made",
                      exc_info=True)
+
+
+# -- the thread on screen goes first ------------------------------------------ #
+
+HELD_TEXT = "Paused: a message in another conversation goes first. It goes on when you open this one."
+"""A held reply's status line (:func:`hold_others`)."""
+PAUSED_FOR_OTHER = "a message in another conversation goes first, and it goes on when its own is opened"
+
+_held: set = set()
+"""The Conversation+ threads whose work waits (:func:`_ready_id`), until each is opened."""
+_held_counts: dict = {}
+"""A held thread's Count: the reply whose next one is begun when it is opened."""
+
+
+def hold_others(key: Key) -> int:
+    """Your message in ``key``'s thread goes first (2026-12-21, the user's: "if i switch
+    conversations ... when I return, any work that was in progress and abandoned should
+    continue"): every other Conversation+ thread's reply being written stops where it is,
+    its words kept, and waits; their pictures not yet started wait in their lane, their
+    Count's next reply and their prompts' passes too (:func:`mc_plus_jobs.hold_except`).
+    The picture being drawn finishes. Each goes on when its thread is opened again
+    (:func:`resume`). Only a message does this: looking at a thread holds nothing.
+    How many replies were held. Never raises."""
+    held = 0
+    try:
+        with _guard:
+            others = [operation for operation in _operations.values()
+                      if operation.key != key and operation.phase not in TERMINAL
+                      and _plus_key(operation.key) and not getattr(operation, "held", False)]
+            for operation in others:
+                operation.held = True
+                _held.add(_ready_id(operation.key))
+            _guard.notify_all()
+        for operation in others:
+            link = getattr(operation, "link", None)
+            if link is not None:
+                link.token.pause(PAUSED_FOR_OTHER)
+            held += 1
+        import mc_plus_jobs
+
+        threads = mc_plus_jobs.hold_except(key)
+        with _guard:
+            _held.update(threads)
+        if held or threads:
+            logger.info("Model Chain: Conversation+: a message goes first -- %d reply(ies) and "
+                        "the work of %d other thread(s) wait until each is opened", held,
+                        len(threads))
+    except Exception:
+        logger.warning("Model Chain: other conversations' work could not be held", exc_info=True)
+    return held
+
+
+def resume(key: Key) -> bool:
+    """``key``'s thread is on screen: its held reply goes on from its words, its pictures
+    are taken again, first, and its Count's next reply is begun. Whether anything was
+    held. Never raises."""
+    ident = _ready_id(key)
+    try:
+        import mc_plus_jobs
+
+        mc_plus_jobs.on_screen(key)
+        released = mc_plus_jobs.release(key)
+        with _guard:
+            was = ident in _held
+            _held.discard(ident)
+            woken = [operation for operation in _operations.values()
+                     if operation.key == key and getattr(operation, "held", False)]
+            for operation in woken:
+                operation.held = False
+            count = _held_counts.pop(ident, None)
+            _guard.notify_all()
+        if count is not None:
+            threading.Thread(target=_next_of_count, args=(count,),
+                             name="mc-conversation-count", daemon=True).start()
+        if was or woken or released or count is not None:
+            logger.info("Model Chain: Conversation+: a thread was opened -- %d reply(ies) go "
+                        "on%s", len(woken), ", its Count goes on" if count is not None else "")
+        return bool(was or woken or released or count is not None)
+    except Exception:
+        logger.warning("Model Chain: a thread's held work could not go on", exc_info=True)
+        return False
+
+
+def is_held(key: Key) -> bool:
+    with _guard:
+        return _ready_id(key) in _held
+
+
+def _wait_while_held(operation: Operation) -> bool:
+    """Hold a reply until its thread is opened (:func:`resume`) or it is stopped:
+    whether it goes on. Its lane is not held for a call it was opening, which starts
+    again as it is written again (:meth:`_EarlyCalls.drop_awaiting`)."""
+    early = getattr(operation, "early", None)
+    if early is not None:
+        early.drop_awaiting("the reply waits for another conversation's message")
+    _advance(operation, WAITING, status=HELD_TEXT)
+    logger.info("Model Chain: Conversation+: a reply waits, its words kept, while another "
+                "conversation's message goes first")
+    began = time.monotonic()
+    with _guard:
+        while getattr(operation, "held", False) and not operation.cancel.is_set():
+            _guard.wait(timeout=0.5)
+    if operation.cancel.is_set():
+        return False
+    logger.info("Model Chain: Conversation+: a held reply goes on after %.1f s",
+                time.monotonic() - began)
+    _advance(operation, PREPARING, status=GOES_ON_TEXT)
+    return True
+
+
+GOES_ON_TEXT = "Going on from where it stopped…"
 
 
 def _compacting(key: Key) -> bool:
@@ -3163,6 +3279,8 @@ class _EarlyCalls:
         self.length = 0
         self.read = ""
         """The reply up to its last finished call when it was last read."""
+        self.refused = None
+        """The opening of the last call not started at its opening (:meth:`_opened`)."""
         operation.early = self
 
     def _allowed(self) -> bool:
@@ -3194,7 +3312,7 @@ class _EarlyCalls:
             return
         fresh = text[max(self.length - 1, 0):]
         self.length = len(text)
-        # A call ends in ">": a chunk without one finished none.
+        # A call opens and ends in ">": a chunk without one opened or finished none.
         if ">" not in fresh:
             return
         found = mc_plus.calls(text)
@@ -3203,7 +3321,8 @@ class _EarlyCalls:
             if call["form"] == "open":
                 break
             finished += 1
-        if not finished:
+        opened = found[finished] if finished < len(found) else None
+        if not finished and opened is None:
             return
         if self.on is None:
             self.on = self._allowed()
@@ -3216,37 +3335,97 @@ class _EarlyCalls:
             # the calls after it would no longer be where they were read.
             self.halted = True
             return
-        upto = text[:found[finished - 1]["span"][1]]
-        if upto == self.read:
-            return
-        self.read = upto
-        # Each read as the saved reply will read it: written as asked, its settings kept
-        # or refused by its macro, a call of several pictures one call each where the
-        # message asks it (_one_each).
-        _, settled, _ = mc_plus.settle(upto, extra=self.extra, each=self.each)
-        for index, call in enumerate(settled):
-            signature = _call_signature(call)
-            if index < len(self.started):
-                if self.started[index][1] == signature:
-                    continue
-                # Written again otherwise (the reply was written again from a point).
-                self.drop(index, "the reply wrote its call again otherwise")
-            if not self._start(index, call, signature):
-                self.halted = True
-                return
+        if finished:
+            upto = text[:found[finished - 1]["span"][1]]
+            if upto != self.read:
+                self.read = upto
+                # Each read as the saved reply will read it: written as asked, its settings
+                # kept or refused by its macro, a call of several pictures one call each
+                # where the message asks it (_one_each).
+                _, settled, _ = mc_plus.settle(upto, extra=self.extra, each=self.each)
+                for index, call in enumerate(settled):
+                    signature = _call_signature(call)
+                    if index < len(self.started):
+                        job_id, had = self.started[index]
+                        if had == signature:
+                            continue
+                        if had[1] is None and _opening(had) == _opening(signature) \
+                                and self._fill(index, job_id, call, signature):
+                            continue
+                        # Written again otherwise (the reply was written again from a point),
+                        # or its words would not run as written.
+                        self.drop(index, "the reply wrote its call again otherwise")
+                    if not self._start(index, call, signature):
+                        self.halted = True
+                        return
+        if opened is not None:
+            self._opened(text, opened)
 
-    def _start(self, index: int, call: dict, signature: tuple) -> bool:
+    def _opened(self, text: str, call: dict) -> None:
+        """A call whose opening is written and whose words are not: started now, held by
+        its lane for its words (2026-12-21, the user's #2), where it would run as written
+        once they are there -- read as the saved reply will read it, its opening and a
+        stand-in for the words."""
+        import mc_plus
+
+        tag = mc_plus.TAG.match(text, call["span"][0])
+        if tag is None or tag.group("closing"):
+            return
+        probe = text[:tag.end()] + OPENING_STAND_IN + "</macro>"
+        _, settled, _ = mc_plus.settle(probe, extra=self.extra, each=self.each)
+        index = len(settled) - 1
+        if index < 0 or str(settled[-1].get("prompt") or "").strip() != OPENING_STAND_IN:
+            return
+        signature = _call_signature(settled[-1])
+        waiting = (signature[0], None) + signature[2:]
+        if index < len(self.started):
+            if self.started[index][1] == waiting:
+                return
+            self.drop(index, "the reply wrote its call again otherwise")
+        if index != len(self.started) or waiting == self.refused:
+            return
+        if not self._start(index, settled[-1], waiting, awaiting=True):
+            # Started when it is written, if it runs as written then.
+            self.refused = waiting
+
+    def _start(self, index: int, call: dict, signature: tuple, awaiting: bool = False) -> bool:
         import mc_plus_jobs
 
-        if self.context is None:
-            self.context = _jobs_context(self.operation, self.plan)
-        context = {name: value for name, value in self.context.items() if name != "runs"}
         job_id = mc_plus_jobs.new_id()
         ids = [started for started, _ in self.started] + [job_id]
-        if not mc_plus_jobs.start_early(self.operation.key, call, job_id, index + 1, ids, **context):
+        if not mc_plus_jobs.start_early(self.operation.key, call, job_id, index + 1, ids,
+                                        awaiting=awaiting, **self._context()):
             return False
         self.started.append((job_id, signature))
         return True
+
+    def _fill(self, index: int, job_id: str, call: dict, signature: tuple) -> bool:
+        import mc_plus_jobs
+
+        ids = [started for started, _ in self.started[:index + 1]]
+        if not mc_plus_jobs.fill_early(job_id, self.operation.key, call, index + 1, ids,
+                                       **self._context()):
+            return False
+        self.started[index] = (job_id, signature)
+        return True
+
+    def _context(self) -> dict:
+        if self.context is None:
+            self.context = _jobs_context(self.operation, self.plan)
+        return {name: value for name, value in self.context.items() if name != "runs"}
+
+    def awaiting(self) -> list:
+        """The ids of the calls started at their opening whose words are not written."""
+        return [job_id for job_id, signature in self.started if signature[1] is None]
+
+    def drop_awaiting(self, why: str) -> None:
+        """Stop the call started at its opening whose words are not written, if any: the
+        reply stops being written for now, and its lane is not to be held. Never raises."""
+        for index, (job_id, signature) in enumerate(self.started):
+            if signature[1] is None:
+                self.drop(index, why)
+                self.read = ""
+                return
 
     def adopt(self, calls: list, ids: list) -> list:
         """``ids``, the saved reply's calls' ids, with each started call's own where the
@@ -3276,6 +3455,15 @@ class _EarlyCalls:
             mc_plus_jobs.drop_early(dropped, why)
         except Exception:
             logger.debug("Model Chain: calls started early could not be stopped", exc_info=True)
+
+
+OPENING_STAND_IN = "\u2026"
+"""The words a call whose opening alone is written is read with (:meth:`_EarlyCalls._opened`)."""
+
+
+def _opening(signature: tuple) -> tuple:
+    """A call's signature without its words: what its opening says."""
+    return (signature[0],) + tuple(signature[2:])
 
 
 def _call_signature(call: dict) -> tuple:
@@ -3335,6 +3523,8 @@ def _with_lookups(operation: Operation, plan: dict):
     shown = ""
     looked = 0
     given = 0
+    went_on = 0
+    """Parts begun again from the reply's words after it was held (hold_others)."""
     resumed = False
 
     def page_text(text):
@@ -3362,18 +3552,28 @@ def _with_lookups(operation: Operation, plan: dict):
         return None
 
     while True:
+        if getattr(operation, "held", False):
+            # Another conversation's message goes first (hold_others): this reply
+            # waits, off the card, until its thread is opened.
+            if not _wait_while_held(operation):
+                return
         link = _Linked(operation.cancel)
+        operation.link = link
         part = ""
         scanned = 0
         found = None
         opened = None
         ended = None
+        held = False
         # Read to its end, never left: the stream holds the card until it ends
         # (``mc_llm_sessions._Gpu``), and the next part asks for it.
         stream = sessions.conversation(request, link.token)
         try:
             for event in stream:
-                stopped = found is not None or opened is not None
+                if not held and getattr(operation, "held", False):
+                    held = True
+                    link.token.pause(PAUSED_FOR_OTHER)
+                stopped = found is not None or opened is not None or held
                 if ended is not None or event.kind == sessions.THINKING and stopped:
                     continue
                 if event.kind == sessions.RESTART:
@@ -3426,7 +3626,18 @@ def _with_lookups(operation: Operation, plan: dict):
             if callable(close):
                 close()
             link.close()
+            operation.link = None
         going_on = not operation.cancel.is_set() and (ended is None or ended.kind != sessions.FAILED)
+        if held and found is None and opened is None and going_on:
+            # Stopped for another conversation's message: it goes on from its words when
+            # its thread is opened again (the top of the loop waits for that).
+            if part or done_raw:
+                done_raw += part
+                done_wire += part
+                request = _continued(base, done_wire, len(done_raw))
+                resumed = True
+                went_on += 1
+            continue
         if opened is not None and going_on:
             given += 1
             match, guide, name = opened
@@ -3465,9 +3676,9 @@ def _with_lookups(operation: Operation, plan: dict):
         if ended is None:
             return
         if ended.kind == sessions.DONE:
-            # After a lookup or a guide the reply is the parts the page was given, not
+            # After a lookup, a guide or a hold the reply is the parts the page was given, not
             # the last part's own text (_execute reads ``streamed`` for an empty one).
-            text = "" if looked or given else notes.without_lookups(ended.text)
+            text = "" if looked or given or went_on else notes.without_lookups(ended.text)
             yield sessions.Event(sessions.DONE, text, data=ended.data)
             return
         yield ended
@@ -3523,6 +3734,12 @@ def _next_of_count(operation: Operation) -> bool:
     left = operation.count_left
     if not left:
         return False
+    with _guard:
+        if _ready_id(operation.key) in _held:
+            # Its thread waits for another's message: begun when it is opened (resume).
+            _held_counts[_ready_id(operation.key)] = operation
+            logger.info("Model Chain: Conversation+'s Count waits until its thread is opened")
+            return True
     import uuid
 
     import mc_llm_conversation_service as service
@@ -4581,6 +4798,8 @@ def get_ready(key: Key) -> dict:
     with _opened_guard:
         _on_screen = ident
     _others_give_way(key, OPENED_WORDS)
+    # What waited for it while another thread's message went first goes on (hold_others).
+    resume(key)
     if for_conversation(key) is not None or getting_ready(key) \
             or mc_llm_cache_update.pending(service.conversation_name(key)):
         return {"started": False, "why": "busy"}

@@ -34,6 +34,7 @@ user's choices from a list, states and counts.
 
 from __future__ import annotations
 
+import atexit
 import copy
 import logging
 import math
@@ -160,6 +161,12 @@ reply and the moment their runs were made (:func:`_root`)."""
 _ahead: dict = {}
 """The threads writing a reply's refine passes ahead of their lane (:func:`_write_ahead`),
 by reply (:func:`_root`)."""
+_held: set = set()
+"""The threads -- ``(character, thread id)`` -- whose work waits while a message in
+another goes first, each until it is opened (:func:`hold_except`, :func:`release`)."""
+_screen = {"thread": None}
+"""The thread on screen: its queued jobs are taken before any other's (:func:`on_screen`)."""
+HELD_STATUS = "Waiting: a message in another conversation goes first"
 
 
 class Refused(ValueError):
@@ -228,25 +235,145 @@ def _load() -> None:
 
 def reset() -> None:
     """Forget the jobs held in memory, to be read from the file again (the tests')."""
+    flush()
     with _lock:
         _jobs.clear()
         _cancels.clear()
         _loaded["done"] = False
 
 
-def _save_locked() -> None:
-    from prompt_master.core.config import atomic_write_json
+_store = {"asked": 0, "done": 0, "where": None, "thread": None}
+"""The jobs file's writes (:func:`_save_locked`): how many were asked for and how many
+the newest write covers, the file the next goes to, and the thread that writes them."""
+_stored = threading.Condition(_lock)
+STORE_SETTLE_SECONDS = 0.05
+"""How long the writer lets changes gather before it writes them, as one write."""
+FLUSH_SECONDS = 10.0
+"""The longest :func:`flush` waits."""
 
+
+def _save_locked() -> None:
+    """Have the jobs written, soon, by the store's own thread (under the lock).
+
+    2026-12-21 (the user's logs: 1.2 to 1.7 s between one picture done and the next one
+    running, and the same from a call written to its picture running): every change of a
+    job wrote the whole file -- thousands of jobs, with an fsync -- on the thread that
+    made it, five times between a lane taking a job and handing it to Forge. A lane, a
+    reply and a request change the jobs in memory and go on; the writer writes the newest
+    of them once, gathered over :data:`STORE_SETTLE_SECONDS`."""
     ordered = sorted(_jobs.values(), key=lambda job: (job.get("created") or 0.0, job.get("step") or 0))
     if len(ordered) > MAX_KEPT:
         spare = [job for job in ordered if job["state"] in OVER and job.get("written")]
         for job in spare[:len(ordered) - MAX_KEPT]:
             _jobs.pop(job["id"], None)
-        ordered = [job for job in ordered if job["id"] in _jobs]
     try:
-        atomic_write_json(path(), {"jobs": ordered})
+        where = path()
     except Exception:
         logger.warning("Model Chain: Conversation+'s jobs could not be saved")
+        return
+    if _store["where"] is not None and _store["where"] != where and _store["asked"] > _store["done"]:
+        # Another file (a test's folder) while a write to the last is still to be made.
+        _write_store_locked()
+    _store["where"] = where
+    _store["asked"] += 1
+    thread = _store["thread"]
+    if thread is None or not thread.is_alive():
+        thread = threading.Thread(target=_store_writer, name="mc-plus-jobs-store", daemon=True)
+        _store["thread"] = thread
+        thread.start()
+    _stored.notify_all()
+
+
+def _write_store_locked() -> None:
+    """Write the jobs as they are now (under the lock)."""
+    import json
+
+    asked = _store["asked"]
+    ordered = sorted(_jobs.values(), key=lambda job: (job.get("created") or 0.0, job.get("step") or 0))
+    try:
+        _write_text(_store["where"], json.dumps({"jobs": ordered}, ensure_ascii=False,
+                                                separators=(",", ":")))
+    except Exception:
+        logger.warning("Model Chain: Conversation+'s jobs could not be saved")
+    _store["done"] = asked
+    _stored.notify_all()
+
+
+def _store_writer() -> None:
+    import json
+
+    while True:
+        with _lock:
+            while _store["asked"] <= _store["done"]:
+                _stored.wait(timeout=30.0)
+        time.sleep(STORE_SETTLE_SECONDS)
+        with _lock:
+            asked = _store["asked"]
+            where = _store["where"]
+            ordered = sorted(_jobs.values(),
+                             key=lambda job: (job.get("created") or 0.0, job.get("step") or 0))
+            # Read into text under the lock, so no job changes as it is read; written
+            # to the disk outside it.
+            try:
+                text = json.dumps({"jobs": ordered}, ensure_ascii=False, separators=(",", ":"))
+            except Exception:
+                logger.warning("Model Chain: Conversation+'s jobs could not be saved")
+                _store["done"] = asked
+                _stored.notify_all()
+                continue
+        try:
+            _write_text(where, text)
+        except Exception:
+            logger.warning("Model Chain: Conversation+'s jobs could not be saved")
+        with _lock:
+            _store["done"] = max(_store["done"], asked)
+            _stored.notify_all()
+
+
+def _write_text(where: Path, text: str) -> None:
+    """``text`` written whole into ``where``, or ``where`` left as it was."""
+    import tempfile
+
+    where.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{where.name}.", suffix=".tmp", dir=where.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, where)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+@atexit.register
+def _flush_at_exit() -> None:
+    try:
+        flush(2.0)
+    except Exception:
+        pass
+
+
+def flush(timeout: float = FLUSH_SECONDS) -> bool:
+    """Wait until every change asked to be written so far is in the file: whether it is."""
+    deadline = time.monotonic() + max(timeout, 0.0)
+    with _lock:
+        wanted = _store["asked"]
+        while _store["done"] < wanted:
+            thread = _store["thread"]
+            if thread is None or not thread.is_alive():
+                _write_store_locked()
+                break
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            _stored.wait(timeout=min(left, 0.5))
+        return True
 
 
 def _save() -> None:
@@ -297,6 +424,9 @@ def describe(job: dict) -> dict:
     shown["outputs"] = outputs
     if job.get("state") != RUNNING or _lane_of(job) != FORGE:
         shown["task"] = ""
+    if job.get("state") == QUEUED and _thread_of(job) in _held:
+        shown["status"] = HELD_STATUS
+        shown["held"] = True
     return shown
 
 
@@ -747,9 +877,18 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
 
 EARLY = "early"
 """A job's mark: it was started as its reply was written (:func:`start_early`)."""
+AWAITING = "awaiting"
+"""A job's mark: started when its call opened, its words still being written (2026-12-21,
+the user's #2: "start setting up a picture as soon as its call opens"). Its lane takes it
+and gets everything ready that does not need the words, then waits for them
+(:func:`_await_words`); :func:`fill_early` gives them when the call closes."""
+AWAIT_SECONDS = 600.0
+WAITING_FOR_WORDS = "Its prompt is being written…"
+"""The longest a lane holds a job for its words: past it the job ends, not started."""
 
 
-def start_early(key, call: dict, job_id: str, step: int, ids: list, **context) -> bool:
+def start_early(key, call: dict, job_id: str, step: int, ids: list, awaiting: bool = False,
+                **context) -> bool:
     """Start one call of a reply that is still being written (2026-12-20: images start as
     each call is written, so the picture card is drawing while the model writes the next
     call): the job :func:`create` would make for it, made now, when it runs as written --
@@ -761,7 +900,14 @@ def start_early(key, call: dict, job_id: str, step: int, ids: list, **context) -
     try:
         _load()
         job = _job_for_call(key, call, job_id, step, list(ids), _context(**context), time.time())
-        if job["state"] != QUEUED or job.get("refine") or job.get("fixed") and not job.get("prompt"):
+        if awaiting:
+            # Read from its opening alone: whether its words run as written is read
+            # when they are there (fill_early).
+            if job["state"] != QUEUED or job.get("fixed"):
+                return False
+            job.update(refine=False, prompt="", draft="", note="")
+            job[AWAITING] = True
+        elif job["state"] != QUEUED or job.get("refine") or job.get("fixed") and not job.get("prompt"):
             return False
         # Forge's alone: WanGP shares the language model's card, and a run of it can stop
         # the server under the reply (docs/07 §80).
@@ -776,14 +922,81 @@ def start_early(key, call: dict, job_id: str, step: int, ids: list, **context) -
         with _lock:
             _jobs[job_id] = job
             _save_locked()
-        logger.info("Model Chain: Conversation+ reply called @%s (started as the reply was "
-                    "still being written)", _logged(job["macro"]))
+        if awaiting:
+            logger.info("Model Chain: Conversation+ reply opened a call of @%s: its picture is "
+                        "got ready while its words are written", _logged(job["macro"]))
+        else:
+            logger.info("Model Chain: Conversation+ reply called @%s (started as the reply was "
+                        "still being written)", _logged(job["macro"]))
         _wake()
         return True
     except Exception:
         logger.warning("Model Chain: a call could not be started as its reply was written",
                        exc_info=True)
         return False
+
+
+_WORDS_FIELDS = ("draft", "prompt", "refine", "wrote", "note")
+"""What a job takes from its call's words (:func:`_job_for_call`): the rest it took from
+its call's opening, which the words do not change."""
+
+
+def fill_early(job_id: str, key, call: dict, step: int, ids: list, **context) -> bool:
+    """Give a job started when its call opened (:data:`AWAITING`) its words, the call now
+    closed: whether it runs them. One whose words would not run as written -- a pass of
+    the model before them, a picture another call makes -- is left to the caller to stop.
+    Never raises."""
+    try:
+        with _lock:
+            job = _jobs.get(str(job_id or ""))
+            if job is None or not job.get(AWAITING) or job["state"] in OVER:
+                return False
+        fresh = _job_for_call(key, call, job_id, step, list(ids), _context(**context), time.time())
+        if fresh["state"] != QUEUED or fresh.get("refine") or fresh.get("fixed"):
+            return False
+        refs = " ".join(str(value) for value in (fresh.get("inputs") or {}).values()).lower()
+        if "@step" in refs or "@output" in refs or fresh.get("macro_id") != job.get("macro_id"):
+            return False
+        with _lock:
+            if not job.get(AWAITING) or job["state"] in OVER:
+                return False
+            for name in _WORDS_FIELDS:
+                if name in fresh:
+                    job[name] = fresh[name]
+            job["siblings"] = list(ids)
+            job["steps"] = len(ids)
+            job.pop(AWAITING, None)
+            _touch(job)
+            _save_locked()
+            _lanes.notify_all()
+        return True
+    except Exception:
+        logger.warning("Model Chain: a call's words could not be given to its picture",
+                       exc_info=True)
+        return False
+
+
+def _await_words(job: dict, stop) -> None:
+    """Hold the lane until ``job``'s words are there (:func:`fill_early`): raises
+    :class:`_Cancelled` when it is stopped, its reply having stopped or written it again
+    (:func:`drop_early`), and :class:`Refused` past :data:`AWAIT_SECONDS`."""
+    ready = time.monotonic()
+    with _lock:
+        if not job.get(AWAITING):
+            return
+        _touch(job)
+    deadline = ready + AWAIT_SECONDS
+    with _lock:
+        while job.get(AWAITING):
+            if stop is not None and stop.is_set() or job["state"] in OVER:
+                raise _Cancelled()
+            left = deadline - time.monotonic()
+            if left <= 0:
+                job.pop(AWAITING, None)
+                raise Refused("Its words never came.")
+            _lanes.wait(timeout=min(left, 0.25))
+    logger.info("Model Chain: Conversation+ macro @%s was ready %.1f s before its words were "
+                "written", _logged(job.get("macro")), time.monotonic() - ready)
 
 
 AHEAD = "ahead"
@@ -837,6 +1050,8 @@ def _write_ahead(root: tuple) -> None:
     written = 0
     try:
         while True:
+            # Its thread waits for another's message: so does its prompt (hold_except).
+            _wait_unheld(type("Key", (), {"character": root[0], "thread_id": root[1]})())
             with _lock:
                 waiting = sorted((other for other in _jobs.values()
                                   if other.get(AHEAD) and other.get("refine")
@@ -1314,6 +1529,65 @@ def _wake() -> None:
         _writes.notify_all()
 
 
+def _thread_of(job: dict) -> tuple:
+    return (str(job.get("character") or ""), str(job.get("thread_id") or ""))
+
+
+def _ident(key) -> tuple:
+    return (str(getattr(key, "character", "") or ""), str(getattr(key, "thread_id", "") or ""))
+
+
+def on_screen(key) -> None:
+    """``key``'s thread is the one on screen: its queued jobs go first in every lane
+    (2026-12-21: "The picture queue always serves the thread on screen first")."""
+    with _lock:
+        _screen["thread"] = _ident(key)
+        _lanes.notify_all()
+
+
+def hold_except(key) -> set:
+    """A message in ``key``'s thread goes first: every other thread with work still to do
+    -- a picture not started, a prompt pass to write, a Count to go on -- waits until it is
+    opened (:func:`release`). A job running goes on to its end. The threads held."""
+    mine = _ident(key)
+    with _lock:
+        _load()
+        threads = {_thread_of(job) for job in _jobs.values()
+                   if job["state"] not in OVER and _thread_of(job) != mine}
+        _held.update(threads)
+        _screen["thread"] = mine
+        _lanes.notify_all()
+    return threads
+
+
+def release(key) -> bool:
+    """``key``'s thread is opened: its work goes on. Whether it was held."""
+    ident = _ident(key)
+    with _lock:
+        was = ident in _held
+        _held.discard(ident)
+        _lanes.notify_all()
+    if was:
+        _wake()
+    return was
+
+
+def held(key) -> bool:
+    with _lock:
+        return _ident(key) in _held
+
+
+def _wait_unheld(key, stop=None) -> bool:
+    """Wait while ``key``'s thread is held: whether it is let go (False when ``stop``)."""
+    ident = _ident(key)
+    with _lock:
+        while ident in _held:
+            if stop is not None and stop.is_set():
+                return False
+            _lanes.wait(timeout=0.5)
+    return True
+
+
 def _ensure_threads() -> None:
     with _lock:
         for name, target, args in ((FORGE, _lane, (FORGE,)), (WANGP, _lane, (WANGP,)),
@@ -1373,9 +1647,14 @@ def _next(lane: str) -> dict | None:
 
     with _lock:
         _load()
+        # The thread on screen first; a thread whose work waits for another's message
+        # not at all (hold_except).
+        screen = _screen["thread"]
         queued = sorted((job for job in _jobs.values()
-                         if job["state"] == QUEUED and _lane_of(job) == lane),
-                        key=lambda job: (job["created"], int(job.get("run") or 1), job["step"]))
+                         if job["state"] == QUEUED and _lane_of(job) == lane
+                         and _thread_of(job) not in _held),
+                        key=lambda job: (_thread_of(job) != screen, job["created"],
+                                         int(job.get("run") or 1), job["step"]))
         for job in queued:
             if job.get("pass_wait"):
                 roller = _rollers.get(_root(job))
@@ -1620,6 +1899,12 @@ def _work(job: dict) -> None:
             else:
                 _set(job, pass_wait=False)
         pictures = _inputs(job, record)
+        if job.get(AWAITING):
+            # Its call is still being written: what needs no words is ready, its size
+            # shown on its card at once; the lane holds it for its words.
+            _set(job, size=_size_for(record, pictures, changes), status=WAITING_FOR_WORDS)
+            _await_words(job, stop)
+            _set(job, status="")
         prompt = job.get("prompt") or ""
         if job.get("refine") and job.get("reroll"):
             prompt = _reroll(job, record, held.get("model"), stop)
@@ -2473,6 +2758,9 @@ def _conversation_busy(key) -> bool:
     try:
         import mc_llm_conversation_ops as ops
 
+        if held(key):
+            # Its thread waits for another's message (hold_except).
+            return True
         if ops.for_conversation(key) is not None:
             return True
         # What follows the reply -- its notes -- reads from the same cache point, and

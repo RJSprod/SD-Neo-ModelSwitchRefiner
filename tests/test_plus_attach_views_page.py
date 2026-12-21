@@ -11,9 +11,13 @@ from __future__ import annotations
 from test_plus_cards_page import OUTPUT, browser, panel, studio, studio_rows, view  # noqa: F401
 from test_plus_cards_page import job as made_job
 
+# What a card made is held where it shows: its tile in the reply's gallery, at the
+# card's top (docs/28 §91.4); the card's own place for it is kept hidden.
+TILE = ".job-strip .strip-item"
+
 # Low in the picture, under the two saves along its top, as a finger would hold it.
-PANEL_FRAME = """() => { const r = cardsOf(reply())[0].querySelector('.job-frame').getBoundingClientRect();
-    return {x: Math.round(r.left + r.width / 2), y: Math.round(r.bottom - 12)}; }"""
+PANEL_FRAME = """() => { const r = cardsOf(reply())[0].querySelector('__TILE__ .job-frame').getBoundingClientRect();
+    return {x: Math.round(r.left + r.width / 2), y: Math.round(r.bottom - 12)}; }""".replace("__TILE__", TILE)
 
 
 def job(**fields):
@@ -62,7 +66,7 @@ def test_a_hold_in_the_panel_attaches_it_and_the_composer_says_what_made_it(pane
     panel.evaluate(PIN, drawn)
     panel.evaluate("(v) => draw(v)", drawn)
     panel.wait_for_function("cardsOf(reply()).length === 1 && "
-                            "!!cardsOf(reply())[0].querySelector('.job-out img[src]')")
+                            "!!cardsOf(reply())[0].querySelector('%s .job-out img[src]')" % TILE)
     hold_at(panel, steady(panel, PANEL_FRAME))
     found = panel.evaluate("""() => { const shell = forgeAssistant.shell;
         const attachment = shell.store.draft(forgeAssistant.conversationKey('Ada', 't1')).attachment;
@@ -76,10 +80,11 @@ def test_a_hold_in_the_panel_attaches_it_and_the_composer_says_what_made_it(pane
                      "made": {"macro": "moss.image", "prompt": "A red fox asleep in snow"},
                      "state": "@image.1", "summary": "Made by @moss.image from",
                      "prompt": "A red fox asleep in snow"}
-    panel.wait_for_function("cardsOf(reply())[0].querySelector('.job-out').classList.contains('is-attached')")
-    # The composer's ✕ takes it off, and the card's mark with it.
+    attached = "cardsOf(reply())[0].querySelector('%s .job-out').classList.contains('is-attached')" % TILE
+    panel.wait_for_function(attached)
+    # The composer's ✕ takes it off, and the tile's mark with it.
     panel.evaluate("forgeAssistant.shell.store.setAttachment(null, forgeAssistant.conversationKey('Ada', 't1'))")
-    panel.wait_for_function("!cardsOf(reply())[0].querySelector('.job-out').classList.contains('is-attached')")
+    panel.wait_for_function("!" + attached)
 
 
 # The store's attachments, stood in for: a hold adds one to the next message
@@ -95,10 +100,11 @@ def test_a_hold_in_the_studio_attaches_it_and_its_row_says_what_made_it(studio):
     studio.evaluate("openStudio()")
     studio.evaluate("([plus, rows]) => setPlus(plus, rows)",
                     [{"on": True, "jobs": {"j1": job()}, "busy": False}, studio_rows()])
-    studio.wait_for_function("!!root().querySelector('.bubble.reply .job .job-out img[src]')")
-    at = steady(studio, """() => { const r = root().querySelector('.bubble.reply .job-frame').getBoundingClientRect();
-        const f = document.getElementById('wangp').getBoundingClientRect();
-        return {x: Math.round(f.left + r.left + r.width / 2), y: Math.round(f.top + r.bottom - 12)}; }""")
+    studio.wait_for_function("!!root().querySelector('.bubble.reply .job %s .job-out img[src]')" % TILE)
+    at = steady(studio, """() => { const r = root().querySelector('.bubble.reply __TILE__ .job-frame')
+        .getBoundingClientRect(); const f = document.getElementById('wangp').getBoundingClientRect();
+        return {x: Math.round(f.left + r.left + r.width / 2), y: Math.round(f.top + r.bottom - 12)}; }"""
+                .replace("__TILE__", TILE))
     hold_at(studio, at)
     found = studio.evaluate("""() => { const row = root().querySelector('.attached');
         const attachment = fake.view.draft.attachment;
@@ -107,7 +113,8 @@ def test_a_hold_in_the_studio_attaches_it_and_its_row_says_what_made_it(studio):
                 made: row && row.querySelector('.made-from summary') && row.querySelector('.made-from summary').textContent}; }""")
     assert found == {"ref": {"kind": "image", "number": 1}, "shown": True, "words": "Attached: @image.1",
                      "made": "Made by @moss.image from"}
-    assert studio.evaluate("root().querySelector('.bubble.reply .job-out').classList.contains('is-attached')") is True
+    assert studio.evaluate("root().querySelector('.bubble.reply %s .job-out').classList.contains('is-attached')"
+                           % TILE) is True
 
 
 def test_a_video_held_in_the_studio_goes_by_its_name(studio):
@@ -116,18 +123,23 @@ def test_a_video_held_in_the_studio_goes_by_its_name(studio):
     studio.evaluate(ATTACHES)
     # The video's address never answers, so it stays drawn as on its way.
     studio.evaluate("() => { fake.picture = () => new Promise(() => {}); }")
-    # A lone video as tall as a picture of a row of one (docs/28 §44), so the hold
-    # lands on it and not on its saves.
+    # One picture in view, so the gallery's tile is the row's width (docs/28 §44) and
+    # the hold lands on the video, under its saves along the top.
     studio.evaluate("forgeAssistant.plus.setInView(1)")
     studio.evaluate("openStudio()")
     made = made_job(outputs=[{"kind": "video", "number": 1, "width": 320, "height": 240,
                               "url": OUTPUT}])
     studio.evaluate("([plus, rows]) => setPlus(plus, rows)",
                     [{"on": True, "jobs": {"j1": made}, "busy": False}, studio_rows()])
-    studio.wait_for_function("!!root().querySelector('.bubble.reply .job-out.video .job-tap')")
-    at = steady(studio, """() => { const r = root().querySelector('.bubble.reply .job-out.video .job-tap')
-        .getBoundingClientRect(); const f = document.getElementById('wangp').getBoundingClientRect();
-        return {x: Math.round(f.left + r.left + r.width / 2), y: Math.round(f.top + r.top + r.height / 2)}; }""")
+    tap = ".bubble.reply %s .job-out.video .job-tap" % TILE
+    studio.wait_for_function("!!root().querySelector('%s')" % tap)
+    # The gallery heads the card, so with the conversation at its end the tile's top
+    # may be above the view: held low on it, over the video and above its controls
+    # (the tap's own box ends where they begin), as on a picture.
+    at = steady(studio, """() => { const r = root().querySelector('__TAP__').getBoundingClientRect();
+        const f = document.getElementById('wangp').getBoundingClientRect();
+        return {x: Math.round(f.left + r.left + r.width / 2), y: Math.round(f.top + r.bottom - 12)}; }"""
+                .replace("__TAP__", tap))
     hold_at(studio, at)
     found = studio.evaluate("""() => { const row = root().querySelector('.attached');
         return {ref: fake.view.draft.attachment && fake.view.draft.attachment.ref,

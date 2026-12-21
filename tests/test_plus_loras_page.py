@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from test_plus_page import browser, job, page, reply_with, settle  # noqa: F401
+from test_plus_page import browser, job, page, pick_run, reply_with, settle  # noqa: F401
 
 ROOT = Path(__file__).resolve().parent.parent
 STORE = ROOT / "javascript" / "forge_assistant_store.js"
@@ -716,7 +716,12 @@ def test_a_card_says_which_loras_the_conversation_added(room):
             "j21": job(id="j21")}},
         reply_with('<macro name="krea.cat">x</macro> <macro name="krea.cat">y</macro>', ["j20", "j21"])])
     settle(room, 150)
-    lines = room.evaluate("$$('.job').map((c) => [...c.querySelectorAll('.job-loras')].map((n) => n.textContent))")
+    # One card a reply, showing the run tapped in its gallery (docs/28 §91.4).
+    lines = []
+    for run in ("j20", "j21"):
+        pick_run(room, run)
+        lines.extend(room.evaluate("$$('.job').map((c) => [...c.querySelectorAll('.job-loras')]"
+                                   ".map((n) => n.textContent))"))
     assert lines == [["LoRAs from this conversation: realism.safetensors -0.5 · photo real.safetensors 0.8"], []]
 
 

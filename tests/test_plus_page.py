@@ -266,6 +266,18 @@ def reply_with(text, ids, extra=None):
     return rows
 
 
+def pick_run(page, run_id):
+    """A tap on a run's tile in its reply's gallery: the card under the gallery is then
+    that run's (2026-12-21, one card a reply, docs/28 §91.4). A single tap is the tile's
+    once no second follows."""
+    spot = page.evaluate("""(id) => { const tile = $(`.strip-item[data-run="${id}"]`);
+        tile.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        const box = tile.getBoundingClientRect();
+        return {x: box.left + box.width / 2, y: box.top + box.height / 2}; }""", run_id)
+    page.mouse.click(spot["x"], spot["y"])
+    settle(page, 450)
+
+
 def test_the_room_draws_its_own_thread_with_conversation_pluss_controls(page):
     assert page.evaluate("openPlus()")
     settle(page)
@@ -348,7 +360,11 @@ def test_the_room_goes_back_to_the_thread_it_was_left_on(page):
     assert found["opened"] == []
 
 
-def test_a_reply_shows_its_calls_by_name_and_a_card_for_each_job(page):
+def test_a_reply_shows_its_calls_as_its_gallery_and_a_card_for_the_run(page):
+    """A reply's calls are its gallery, never lines of its words (2026-12-21: "I have
+    only one sub component "in reply card" gallery"; docs/28 §91.4): no "@krea.cat" in
+    what it says, a tile in the gallery at the top of its one card for what the call
+    made, and the card under it the run's."""
     page.evaluate("openPlus()")
     text = ('Here is your cat.\n\n<macro name="krea.cat">A grey cat on a sill</macro>\n'
             '[@image.3 made by @krea.cat]\n\nAnything else?')
@@ -361,38 +377,57 @@ def test_a_reply_shows_its_calls_by_name_and_a_card_for_each_job(page):
     settle(page, 150)
     found = page.evaluate("""() => { const reply = $(".bubble.reply");
         const card = reply.querySelector(".job");
+        const tile = card.querySelector(".job-strip .strip-item");
         return {words: reply.querySelector(".text").textContent,
                 html: reply.querySelector(".text").innerHTML,
+                cards: reply.querySelectorAll(".job").length,
+                top: card.firstElementChild.className,
+                tiles: [...card.querySelectorAll(".strip-item")].map((one) => [one.dataset.run, one.dataset.key,
+                                                                             one.classList.contains("current")]),
+                // The card's own picture gives way to the gallery.
+                media: [...card.querySelectorAll(".job-media")].every((node) => node.hidden),
                 name: card.querySelector(".job-name").textContent,
                 what: card.querySelector(".job-what").textContent,
                 state: card.querySelector(".job-state").textContent,
-                src: card.querySelector(".job-out img").getAttribute("src"),
+                src: tile.querySelector(".job-out img").getAttribute("src"),
                 // No words under it (2026-12-11, docs/28 §35): its number is said
                 // where it takes no room.
-                caption: !!card.querySelector(".job-out figcaption"),
-                title: card.querySelector(".job-out").title,
-                alt: card.querySelector(".job-out img").alt,
-                tall: card.querySelector(".job-out").getBoundingClientRect().height
-                    - card.querySelector(".job-frame").getBoundingClientRect().height,
+                caption: !!tile.querySelector(".job-out figcaption"),
+                title: tile.querySelector(".job-out").title,
+                label: tile.getAttribute("aria-label"),
+                alt: tile.querySelector(".job-out img").alt,
+                tall: tile.querySelector(".job-out").getBoundingClientRect().height
+                    - tile.querySelector(".job-frame").getBoundingClientRect().height,
                 acts: [...card.querySelectorAll(".job-act")].map((b) => b.textContent),
                 asked: calls.filter((c) => c[0] === "picture").map((c) => c[1])}; }""")
 
     assert "<macro" not in found["html"] and "&lt;macro" not in found["html"]
-    assert "@krea.cat" in found["words"]
+    # No call lines in the words: the call is the gallery's.
+    assert "@krea.cat" not in found["words"] and "krea.cat" not in found["html"]
     assert "[@image.3" not in found["words"]
-    assert "Anything else?" in found["words"]
+    assert "Here is your cat." in found["words"] and "Anything else?" in found["words"]
+    assert found["cards"] == 1
+    assert found["top"] == "job-strip"
+    assert found["tiles"] == [["j1", "c0:1", True]]
+    assert found["media"] is True
     assert found["name"] == "@krea.cat"
     assert found["what"] == "Krea 2 · New picture"
     assert found["state"] == "Done"
     assert found["src"] == GIF
-    assert found["caption"] is False and found["title"] == found["alt"] == "@image.3"
+    assert found["caption"] is False and found["alt"] == "@image.3"
+    assert found["title"] == found["label"] == "Picture 1 · @image.3"
     assert abs(found["tall"]) < 1, "the picture is all of its figure: nothing under it"
     # A finished card whose prompt the model wrote can re-roll it (docs/28 §24).
     assert found["acts"] == ["Again", "Re-roll prompt"]
+    # A reply's lone picture is asked for whole, once: the card's own hidden place for it
+    # asks for nothing.
     assert found["asked"] == ["/model-chain/conversation/v2/plus/output/j1/1"]
 
 
 def test_a_reply_being_written_never_shows_a_call_still_arriving(page):
+    """No markup of a call flickers through the words of a reply being written, and no
+    call is written in them at all (2026-12-21, docs/28 §91.4): a call is a frame of the
+    reply's gallery, given once its macro's name is written whole."""
     page.evaluate("openPlus()")
     found = page.evaluate("""() => { const shown = forgeAssistant.plus.shownText;
         return [shown('Sure. <macro name="krea.cat">A grey ca', true),
@@ -401,11 +436,30 @@ def test_a_reply_being_written_never_shows_a_call_still_arriving(page):
                 shown('Two: <macro name="a.b"/> and <macro name="c.d">x</macro>', false),
                 shown('done\\n[@krea.cat did not run: no picture]\\nbye', false)]; }""")
 
-    assert found[0] == "Sure. `@krea.cat`…"
-    assert found[1] == "Sure. …"
+    assert found[0] == "Sure."
+    assert found[1] == "Sure."
     assert found[2] == "Sure."
-    assert found[3] == "Two: `@a.b` and `@c.d`"
+    # The words round the calls stay; the calls are not written.
+    assert " ".join(found[3].split()) == "Two: and"
     assert found[4] == "done\n\nbye" or found[4] == "done\nbye"
+    assert not any("@" in text or "<" in text or "krea" in text for text in found)
+
+    def written(text):
+        page.evaluate("""(text) => { fake.view.conversation.messages = [{index: 0, role: 'user', text: 'A cat.'}];
+            fake.view.operation = {id: 'op', terminal: false, targetIndex: 1, thinking: '', text: text};
+            fake.view.conversation.conversation.revision = 'r' + Math.random(); fake.announce(); }""", text)
+        settle(page, 150)
+        return page.evaluate("""() => { const reply = $('.bubble.reply');
+            return {words: reply ? reply.querySelector('.text').textContent : '',
+                    frames: $$('.strip-item').map((tile) => [tile.dataset.key,
+                                                             tile.classList.contains('waiting')])}; }""")
+
+    # A name still arriving: neither in the words nor a frame.
+    arriving = written('Sure. <macro name="kre')
+    assert arriving["words"] == "Sure." and arriving["frames"] == []
+    # Its name written: a frame waiting for its picture, the words as they were.
+    named = written('Sure. <macro name="krea.cat">A grey ca')
+    assert named["words"] == "Sure." and named["frames"] == [["c0:1", True]]
 
 
 def test_ask_first_shows_the_prompt_to_change_and_run(page):
@@ -458,14 +512,25 @@ def test_not_now_and_cancel_and_again_are_the_jobs_own(page):
         reply_with('<macro name="krea.cat">x</macro> <macro name="krea.cat">y</macro> '
                    '<macro name="krea.cat">z</macro>', ["j3", "j4", "j5"])])
     settle(page, 120)
-    states = page.evaluate("$$('.job').map((c) => [c.dataset.state, c.querySelector('.job-state').textContent,"
-                           " [...c.querySelectorAll('.job-act')].map((b) => b.textContent)])")
-    assert states == [["proposed", "Waiting for Run", ["Run", "Not now"]],
-                      ["running", "Running in Forge…", ["Cancel", "Stop all images"]],
-                      ["failed", "Failed", ["Again", "Re-roll prompt"]]]
-    assert page.evaluate("$$('.job')[2].querySelector('.job-error').textContent") == "It needs a picture."
+    card = ("() => $$('.job').map((c) => [c.dataset.job, c.dataset.state, c.querySelector('.job-state').textContent,"
+            " [...c.querySelectorAll('.job-act')].map((b) => b.textContent)])")
+    # One card a reply, the run being made's until a tile is tapped (docs/28 §91.4); each
+    # run's own buttons on it once it is tapped, and Stop all images while one is still
+    # to be made, whichever is shown.
+    assert page.evaluate(card) == [["j4", "running", "Running in Forge…", ["Cancel", "Stop all images"]]]
+    states = []
+    for run in ("j3", "j4", "j5"):
+        pick_run(page, run)
+        states.extend(page.evaluate(card))
+    assert states == [["j3", "proposed", "Waiting for Run", ["Run", "Not now", "Stop all images"]],
+                      ["j4", "running", "Running in Forge…", ["Cancel", "Stop all images"]],
+                      ["j5", "failed", "Failed", ["Again", "Re-roll prompt", "Stop all images"]]]
+    assert page.evaluate("$('.job').querySelector('.job-error').textContent") == "It needs a picture."
+    pick_run(page, "j3")
     page.locator("#mc-plus-room [data-job=j3][data-job-act=dismiss]").click()
+    pick_run(page, "j4")
     page.locator("#mc-plus-room [data-job=j4][data-job-act=cancel]").click()
+    pick_run(page, "j5")
     page.locator("#mc-plus-room [data-job=j5][data-job-act=again]").click()
     settle(page, 150)
     done = page.evaluate("calls.filter((c) => c[0] === 'request' && c[1] === 'POST').map((c) => c[2])")
@@ -779,7 +844,8 @@ def test_copy_copies_a_replys_words_without_markup(page):
     page.evaluate("$('.bubble.reply .actions .copy').click()")
     settle(page, 120)
     copied = page.evaluate("calls.filter((c) => c[0] === 'copied').map((c) => c[1])")
-    assert copied == ["Here.\n`@krea.cat`"]
+    # Its words as shown: its call is its gallery's, not a line of them (docs/28 §91.4).
+    assert copied == ["Here."]
 
 
 def test_continue_carries_the_newest_reply_on_where_it_is(page):
@@ -1135,7 +1201,12 @@ def test_a_card_says_what_its_call_changed_and_the_list_what_may_change(page):
         reply_with('<macro name="krea.cat" steps="40" sampler="DPM++ 2M">x</macro> '
                    '<macro name="krea.cat">y</macro>', ["j10", "j11"])])
     settle(page, 120)
-    changed = page.evaluate("$$('.job').map((c) => [...c.querySelectorAll('.job-changes')].map((n) => n.textContent))")
+    # One card a reply, showing the run tapped in its gallery (docs/28 §91.4).
+    changes = "$$('.job').map((c) => [...c.querySelectorAll('.job-changes')].map((n) => n.textContent))"
+    changed = []
+    for run in ("j10", "j11"):
+        pick_run(page, run)
+        changed.extend(page.evaluate(changes))
     assert changed == [["Changed: steps 40 · sampler DPM++ 2M"], []]
     page.evaluate("() => { window.MACROS[0].editable = ['size', 'steps', 'sampler', 'seed', 'cfg_scale']; }")
     page.evaluate("forgeAssistant.plus.openManager()")
@@ -1263,7 +1334,12 @@ def test_a_jobs_note_says_why_its_draft_ran_as_written(page):
                                          refine=True, over=False, note=note)}},
         reply_with('<macro name="krea.cat">x</macro> <macro name="krea.cat">y</macro>', ["j10", "j11"])])
     settle(page, 120)
-    notes = page.evaluate("$$('.job').map((c) => [...c.querySelectorAll('.job-note')].map((n) => n.textContent))")
+    # One card a reply, showing the run tapped in its gallery (docs/28 §91.4).
+    notes = []
+    for run in ("j10", "j11"):
+        pick_run(page, run)
+        notes.extend(page.evaluate("$$('.job').map((c) => [...c.querySelectorAll('.job-note')]"
+                                   ".map((n) => n.textContent))"))
 
     assert notes[0] == [note]
     # Waiting for Run, the card says what Run will do, never what a run did.
@@ -1556,8 +1632,9 @@ def test_a_thread_no_longer_conversation_pluss_is_left_for_one_that_is(page):
 
 
 def test_a_card_whose_job_did_not_change_is_kept_as_it_was(page):
-    """A reply drawn again -- a new revision makes every bubble again -- keeps
-    each card whose job did not change, and its picture with it."""
+    """A reply drawn again -- a new revision makes every bubble again -- keeps its
+    card while the run it shows did not change, and its gallery's tiles with their
+    pictures: a tile is only added or filled, never made again (docs/28 §91.4)."""
     page.evaluate("openPlus()")
     page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
         {"on": True, "jobs": {"j1": job(outputs=[{"kind": "image", "number": 3, "url": "/out/1"}]),
@@ -1565,17 +1642,31 @@ def test_a_card_whose_job_did_not_change_is_kept_as_it_was(page):
          "busy": False},
         reply_with('<macro name="krea.cat">a</macro> <macro name="krea.cat">b</macro>', ["j1", "j2"])])
     settle(page, 150)
-    page.evaluate("$$('.job').forEach((card) => { card.kept = card.dataset.job; })")
+    # The card shows the run the reader tapped: j1's, which does not change.
+    pick_run(page, "j1")
+    page.evaluate("""() => { $$('.job').forEach((card) => { card.kept = card.dataset.job; });
+        window.keptTiles = $$('.strip-item');
+        window.askedBefore = calls.filter((c) => c[0] === 'picture').length; }""")
     page.evaluate("""() => { const plus = fake.view.conversation.plus;
         plus.jobs.j2 = Object.assign({}, plus.jobs.j2, {state: "done", state_text: "Done", seq: 9, over: true});
         setPlus(plus); }""")
     settle(page, 150)
     found = page.evaluate("""() => ({kept: $$('.job').map((card) => card.kept || ''),
         states: $$('.job').map((card) => card.dataset.state),
-        pictures: calls.filter((c) => c[0] === 'picture').length})""")
-    assert found["kept"] == ["j1", ""]
-    assert found["states"] == ["done", "done"]
-    assert found["pictures"] == 1
+        tiles: $$('.strip-item').length === keptTiles.length
+            && $$('.strip-item').every((tile, at) => tile === keptTiles[at]),
+        asked: calls.filter((c) => c[0] === 'picture').length - askedBefore,
+        j1: !!$('.strip-item[data-run="j1"] img'),
+        j2: ($('.strip-item[data-run="j2"]') || {}).title || ''})""")
+    assert found["kept"] == ["j1"]
+    assert found["states"] == ["done"]
+    assert found["tiles"] is True and found["j1"] is True
+    assert found["asked"] == 0, "its picture is not asked for again"
+    # The run that ended is the card's, drawn again, once it is tapped.
+    assert found["j2"] == "Picture 2 · Nothing made"
+    pick_run(page, "j2")
+    assert page.evaluate("$$('.job').map((card) => [card.dataset.job, card.dataset.state, card.kept || ''])") \
+        == [["j2", "done", ""]]
 
 
 QUOTED = [
@@ -1594,29 +1685,32 @@ def test_calls_are_read_however_a_model_quotes_them(page):
     found = page.evaluate("(cases) => cases.map(([text, open]) => forgeAssistant.plus.shownText(text, open))",
                           QUOTED)
 
-    assert found[0] == "A: `@krea.cat`"
-    assert found[1] == "B: `@krea.cat`"
-    assert found[2] == "C: `@krea.cat`"
-    # A name with no quotes may still be arriving: not taken until its tag ends.
-    assert found[3] == "D: …"
+    # However quoted, a call is taken out of the words: it is its reply's gallery
+    # (2026-12-21, docs/28 §91.4), never a line of them.
+    assert found[0] == "A:"
+    assert found[1] == "B:"
+    assert found[2] == "C:"
+    # A call still arriving is not shown at all.
+    assert found[3] == "D:"
     # A tool call is the server's to write as a call once the reply is saved.
     assert found[4] == "E: …"
     assert found[5] == "F:"
-    # A call left open shows its name and its words; it never swallows the next.
-    assert found[6] == "G: `@a.b` and `@c.d`"
+    # A call left open never swallows the words after it, nor the next call.
+    assert " ".join(found[6].split()) == "G: and"
+    assert not any("macro" in text or "krea" in text or "@" in text for text in found)
     names = page.evaluate("""(text) => forgeAssistant.plus.callNames(text)""",
                           "<macro name='krea.cat'>x</macro><macro name=LTX.move/>")
     assert names == ["krea.cat", "ltx.move"]
     words = page.evaluate("(text) => forgeAssistant.plus.promptText(text)",
                           'Here.\n\n<macro name="krea.cat">A cat</macro>\n[@image.3 made by @krea.cat]')
     assert words == "Here."
-    # A reply that ran a macro shows its call by name in any thread; a call in a
-    # plain thread is only words the model wrote.
+    # A reply that ran a macro has its call taken out of its words in any thread -- its
+    # gallery is the call; a call in a plain thread is only words the model wrote.
     shown = page.evaluate("""() => { const p = forgeAssistant.plus; const off = {conversation: {plus: {on: false}}};
         return [p.wordsOf(off, {text: '<macro name="a.b">x</macro>', plus_jobs: ["j1"]}),
                 p.wordsOf(off, {text: '<macro name="a.b">x</macro>', plus_jobs: []}),
                 p.promptOf(off, {text: 'Yes. <macro name="a.b">x</macro>', plus_jobs: ["j1"]})]; }""")
-    assert shown == ["`@a.b`", '<macro name="a.b">x</macro>', "Yes."]
+    assert shown == ["", '<macro name="a.b">x</macro>', "Yes."]
 
 
 def test_a_reply_in_a_plain_thread_is_shown_as_written_in_the_room(page):
@@ -1724,7 +1818,11 @@ def test_a_card_shows_the_literals_round_its_prompt_and_under_one_still_to_run(p
         reply_with(" ".join(f'<macro name="krea.cat">{word}</macro>' for word in "vwxyz"),
                    ["j20", "j21", "j22", "j23", "j24"])])
     settle(page, 150)
-    found = page.evaluate(CARDS_SHOWN)
+    # One card a reply, showing the run tapped in its gallery (docs/28 §91.4).
+    found = []
+    for run in ("j20", "j21", "j22", "j23", "j24"):
+        pick_run(page, run)
+        found.extend(page.evaluate(CARDS_SHOWN))
     assert found[0]["summary"] == "Its prompt, with its literals"
     assert found[0]["text"] == "ohwx A grey cat on a sill __outfit__"
     assert found[0]["spans"] == [
@@ -1732,6 +1830,7 @@ def test_a_card_shows_the_literals_round_its_prompt_and_under_one_still_to_run(p
         ["job-literal job-literal-negative", "__outfit__", "Its Negative Literal: put after the prompt as written"]]
     assert found[1] == {"summary": "Its prompt", "text": "A grey cat on a sill", "spans": [], "line": None}
     # Told apart from the model's words by an outline of their own.
+    pick_run(page, "j20")
     assert page.evaluate("getComputedStyle($('.job-literal')).boxShadow") != "none"
     assert page.evaluate("getComputedStyle($('.job-words-text')).boxShadow") == "none"
     assert found[2]["line"] == "After: __outfit__"

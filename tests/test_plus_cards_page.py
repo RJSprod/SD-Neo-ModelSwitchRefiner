@@ -111,43 +111,60 @@ def panel(browser):
     page.close()
 
 
-def test_the_panel_shows_a_replys_call_by_name_and_its_card_with_what_it_made(panel):
+# The picture a card shows is its tile in the reply's gallery, at the card's top
+# (docs/28 §91.4): the card's own place for a picture is kept, hidden.
+TILE = ".job-strip .strip-item .job-out"
+
+
+def test_the_panel_shows_a_replys_card_with_what_it_made_and_its_call_by_name_on_it(panel):
+    """2026-12-21: "I have only one sub component "in reply card" gallery". The call
+    goes by its name on the card alone: the reply's words name it no more."""
     panel.evaluate("(v) => draw(v)", view({"on": True, "jobs": {"j1": job()}, "busy": False}))
     panel.wait_for_function("cardsOf(reply()).length === 1 && "
-                            "!!cardsOf(reply())[0].querySelector('.job-out img[src]')")
-    found = panel.evaluate("""() => { const bubble = reply(); const card = cardsOf(bubble)[0];
+                            "!!cardsOf(reply())[0].querySelector('%s img[src]')" % TILE)
+    found = panel.evaluate("""(tile) => { const bubble = reply(); const card = cardsOf(bubble)[0];
         const host = bubble.querySelector(':scope > .forge-assistant-plus');
+        const shown = card.querySelector(tile);
         return {html: bubble.querySelector('.forge-assistant-text').innerHTML,
                 words: bubble.querySelector('.forge-assistant-text').textContent,
                 name: card.querySelector('.job-name').textContent,
                 state: card.querySelector('.job-state').textContent,
-                src: card.querySelector('.job-out img').getAttribute('src'),
-                caption: !!card.querySelector('.job-out figcaption'),
-                title: card.querySelector('.job-out').title,
-                alt: card.querySelector('.job-out img').alt,
+                tiles: card.querySelectorAll('.strip-item').length,
+                src: shown.querySelector('img').getAttribute('src'),
+                caption: !!card.querySelector('.job-out figcaption, .strip-item figcaption'),
+                title: shown.title,
+                alt: shown.querySelector('img').alt,
+                own: card.querySelector('.job-media').hidden,
                 acts: [...card.querySelectorAll('.job-act')].map((b) => b.textContent),
                 // After the words and before the actions.
                 after: host.previousElementSibling.className,
                 before: host.nextElementSibling && host.nextElementSibling.className,
-                asked: calls.filter((c) => c[0] === 'picture').map((c) => c[1])}; }""")
+                asked: calls.filter((c) => c[0] === 'picture').map((c) => c[1])}; }""", TILE)
 
     assert "<macro" not in found["html"] and "&lt;macro" not in found["html"]
-    assert "@moss.image" in found["words"] and "[@image.1" not in found["words"]
+    # The words are the reply's alone: no "@moss.image" line, no result line.
+    assert "Here is your fox." in found["words"]
+    assert "@moss.image" not in found["words"] and "[@image.1" not in found["words"]
     assert found["name"] == "@moss.image"
     assert found["state"] == "Done"
+    # One tile, the picture; the card's own place for it hidden.
+    assert found["tiles"] == 1 and found["own"] is True
     # No words under the picture in the panel either: its number is its title and alt.
     assert found["src"] == GIF and found["caption"] is False
-    assert found["title"] == found["alt"] == "@image.1"
+    assert found["alt"] == "@image.1" and found["title"] == "Picture 1 \u00b7 @image.1"
     # A finished card whose prompt the model wrote can re-roll it (docs/28 §24).
     assert found["acts"] == ["Again", "Re-roll prompt"]
     assert "forge-assistant-text" in found["after"]
     assert found["before"] and "forge-assistant-actions" in found["before"]
+    # A reply's lone picture is asked for whole, once -- the card's own hidden place for it
+    # asks for nothing.
     assert found["asked"] == [OUTPUT]
+    asked = len(found["asked"])
     # What the macro is comes with the macros' list, after the card: written in
     # place, the picture not made again.
     panel.wait_for_function("(cardsOf(reply())[0].querySelector('.job-what') || {}).textContent"
                             " === 'MOSS-Image \u00b7 New picture'")
-    assert panel.evaluate("calls.filter((c) => c[0] === 'picture').length") == 1
+    assert panel.evaluate("calls.filter((c) => c[0] === 'picture').length") == asked
 
 
 def test_the_page_and_the_panel_rules_reach_no_card(panel):
@@ -158,10 +175,10 @@ def test_the_page_and_the_panel_rules_reach_no_card(panel):
     panel.evaluate("(v) => draw(v)", view({"on": True, "jobs": {"j1": job()}, "busy": False}))
     panel.wait_for_function("cardsOf(reply()).length === 1")
     settle(panel)
-    found = panel.evaluate("""() => { const card = cardsOf(reply())[0];
-        const again = card.querySelector('.job-act'); const picture = card.querySelector('.job-out img');
+    found = panel.evaluate("""(tile) => { const card = cardsOf(reply())[0];
+        const again = card.querySelector('.job-act'); const picture = card.querySelector(tile + ' img');
         return {display: getComputedStyle(again).display, background: getComputedStyle(again).backgroundColor,
-                shown: picture.getBoundingClientRect().height > 0}; }""")
+                shown: picture.getBoundingClientRect().height > 0}; }""", TILE)
 
     assert found["display"] != "none"
     assert found["background"] != "rgb(255, 0, 0)"
@@ -387,24 +404,27 @@ def studio_rows(text=REPLY, ids=("j1",)):
             {"index": 1, "role": "assistant", "text": text, "plus_jobs": list(ids)}]
 
 
-def test_the_studio_shows_a_replys_call_by_name_and_its_card_with_what_it_made(studio):
+def test_the_studio_shows_a_replys_card_with_what_it_made_and_its_call_by_name_on_it(studio):
     studio.evaluate("openStudio()")
     studio.evaluate("([plus, rows]) => setPlus(plus, rows)",
                     [{"on": True, "jobs": {"j1": job()}, "busy": False}, studio_rows()])
-    studio.wait_for_function("!!root().querySelector('.bubble.reply .job .job-out img[src]')")
-    found = studio.evaluate("""() => { const reply = root().querySelector('.bubble.reply');
+    studio.wait_for_function("!!root().querySelector('.bubble.reply .job %s img[src]')" % TILE)
+    found = studio.evaluate("""(tile) => { const reply = root().querySelector('.bubble.reply');
         const card = reply.querySelector('.job'); const w = room().ownerDocument.defaultView;
         return {html: reply.querySelector('.text').innerHTML, words: reply.querySelector('.text').textContent,
                 name: card.querySelector('.job-name').textContent,
-                src: card.querySelector('.job-out img').getAttribute('src'),
+                src: card.querySelector(tile + ' img').getAttribute('src'),
+                own: card.querySelector('.job-media').hidden,
                 // WanGP's page paints every button red; the card's is its own.
                 background: w.getComputedStyle(card.querySelector('.job-act')).backgroundColor,
-                order: [...reply.children].map((n) => n.className.split(' ')[0])}; }""")
+                order: [...reply.children].map((n) => n.className.split(' ')[0])}; }""", TILE)
 
     assert "<macro" not in found["html"] and "&lt;macro" not in found["html"]
-    assert "@moss.image" in found["words"] and "[@image.1" not in found["words"]
+    # The words are the reply's alone; the card names the call.
+    assert "Here is your fox." in found["words"]
+    assert "@moss.image" not in found["words"] and "[@image.1" not in found["words"]
     assert found["name"] == "@moss.image"
-    assert found["src"] == GIF
+    assert found["src"] == GIF and found["own"] is True
     assert found["background"] != "rgb(255, 0, 0)"
     assert found["order"].index("jobs") < found["order"].index("actions")
 
@@ -473,15 +493,16 @@ def test_a_jobs_new_state_in_the_snapshot_reaches_its_card_with_the_words_unchan
     assert panel.evaluate("cardsOf(reply())[0].dataset.state") == "done"
 
 
-def test_turning_conversation_plus_on_shows_the_calls_by_name_at_once(panel):
+def test_turning_conversation_plus_on_takes_the_calls_out_of_the_words_at_once(panel):
     """Turning it on moves no revision of the thread: the panel draws the words
-    again all the same."""
+    again all the same, the calls out of them (their cards name them)."""
     panel.evaluate("(v) => draw(v)", view({"on": False, "kept_off": False}, ids=()))
     settle(panel)
     assert '<macro name="moss.image">' in panel.evaluate("reply().querySelector('.forge-assistant-text').textContent")
     panel.evaluate("(v) => draw(v)", view({"on": True, "jobs": {}, "busy": False}, ids=()))
     words = panel.evaluate("reply().querySelector('.forge-assistant-text').textContent")
-    assert "<macro" not in words and "@moss.image" in words
+    assert "<macro" not in words and "@moss.image" not in words
+    assert "Here is your fox." in words
 
 
 def test_the_cards_are_drawn_in_their_own_style(panel):
@@ -526,7 +547,9 @@ def test_the_studio_draws_the_words_again_when_conversation_plus_turns_on(studio
     # The same revision: turning it on is the thread's setting, not its file.
     studio.evaluate("() => { fake.view.conversation.plus = {on: true, jobs: {}, busy: false}; fake.announce(); }")
     words = studio.evaluate("root().querySelector('.bubble.reply .text').textContent")
-    assert "<macro" not in words and "@moss.image" in words
+    # The calls out of the words, not named in them either: their cards name them.
+    assert "<macro" not in words and "@moss.image" not in words
+    assert "Here is your fox." in words
 
 
 MADE_NOTHING = "Nothing was made: none of your macros makes what was asked."
@@ -638,3 +661,67 @@ def test_a_double_tap_on_a_messages_picture_in_the_studio_shows_it_whole(studio)
     studio.mouse.click(400, 300)
     studio.mouse.click(400, 300)
     studio.wait_for_function(f"!{shown}")
+
+
+# -- a reply being written ---------------------------------------------------------- #
+#
+# 2026-12-21: "as soon as the structure of the reply is known, the UI should be painted
+# on display and filled with waiting state for missing content". The panel and the
+# studio draw the reply being written as its row (`drawnRows`), so its gallery has a
+# frame for each call it has opened at once, and the saved reply's card takes those
+# same frames over (docs/28 §91.4, Cards' `provisional` and `takeOver`).
+
+BEING_WRITTEN = 'Two. <macro name="moss.image">A fox</macro><macro name="moss.image">A grey fo'
+WRITTEN = 'Two. <macro name="moss.image">A fox</macro><macro name="moss.image">A grey fox</macro>'
+WAITING = job(id="j2", state="queued", state_text="Waiting", over=False, outputs=[], seq=4)
+
+
+def frames_of(page, tiles):
+    return page.evaluate(f"""() => [...{tiles}].map((tile) => ({{key: tile.dataset.key,
+        waiting: tile.classList.contains('waiting'), filled: !!tile.querySelector('img')}}))""")
+
+
+def test_a_reply_being_written_has_its_frames_in_the_panel_and_its_card_keeps_them(panel):
+    tiles = "cardsOf(reply()).flatMap((card) => [...card.querySelectorAll('.strip-item')])"
+    writing = view({"on": True, "jobs": {}, "busy": True}, ids=())
+    writing["conversation"]["messages"] = writing["conversation"]["messages"][:1]
+    writing["operation"] = {"id": "op", "terminal": False, "targetIndex": 1, "text": BEING_WRITTEN,
+                            "thinking": ""}
+    panel.evaluate("(v) => draw(v)", writing)
+    panel.wait_for_function(f"{tiles}.length === 2")
+    # A frame for each call named, waiting, before any job exists.
+    assert frames_of(panel, tiles) == [{"key": "c0:1", "waiting": True, "filled": False},
+                                       {"key": "c1:1", "waiting": True, "filled": False}]
+    panel.evaluate(f"window.kept = {tiles}")
+    saved = view({"on": True, "jobs": {"j1": job(), "j2": WAITING}, "busy": True}, text=WRITTEN,
+                 ids=("j1", "j2"))
+    saved["conversation"]["conversation"]["revision"] = 5
+    panel.evaluate("(v) => draw(v)", saved)
+    panel.wait_for_function(f"{tiles}.length === 2 && !!{tiles}[0].querySelector('img')")
+    # One card, the same two tiles: the first filled with its picture, the second waiting.
+    assert panel.evaluate("cardsOf(reply()).length") == 1
+    assert panel.evaluate(f"{tiles}.every((tile, at) => tile === kept[at])") is True
+    assert frames_of(panel, tiles) == [{"key": "c0:1", "waiting": False, "filled": True},
+                                       {"key": "c1:1", "waiting": True, "filled": False}]
+
+
+def test_a_reply_being_written_has_its_frames_in_the_studio_and_its_card_keeps_them(studio):
+    tiles = "root().querySelectorAll('.bubble.reply .strip-item')"
+    studio.evaluate("openStudio()")
+    studio.evaluate("""(text) => { fake.view.conversation.plus = {on: true, jobs: {}, busy: true};
+        fake.view.conversation.messages = [{index: 0, role: 'user', text: '@moss.image two foxes'}];
+        fake.view.operation = {id: 'op', terminal: false, status: 'Writing…', text: text, thinking: '',
+                               targetIndex: 1, since: Date.now()};
+        fake.view.conversation.conversation.revision = 'r2'; fake.announce(); }""", BEING_WRITTEN)
+    studio.wait_for_function(f"{tiles}.length === 2")
+    assert frames_of(studio, tiles) == [{"key": "c0:1", "waiting": True, "filled": False},
+                                        {"key": "c1:1", "waiting": True, "filled": False}]
+    studio.evaluate(f"window.kept = [...{tiles}]")
+    studio.evaluate("""([plus, rows]) => { fake.view.operation = null; setPlus(plus, rows); }""",
+                    [{"on": True, "jobs": {"j1": job(), "j2": WAITING}, "busy": True},
+                     studio_rows(text=WRITTEN, ids=("j1", "j2"))])
+    studio.wait_for_function(f"{tiles}.length === 2 && !!{tiles}[0].querySelector('img')")
+    assert studio.evaluate("root().querySelectorAll('.bubble.reply .job').length") == 1
+    assert studio.evaluate(f"[...{tiles}].every((tile, at) => tile === kept[at])") is True
+    assert frames_of(studio, tiles) == [{"key": "c0:1", "waiting": False, "filled": True},
+                                        {"key": "c1:1", "waiting": True, "filled": False}]

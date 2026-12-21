@@ -3,15 +3,17 @@
 2026-12-10: "add batch size and count to this menu as well, i want to be able to get
 lots more results to choose from quickly" -- "batch size and count for forge image
 only, up to a 10 x 10". The bar beside Ask first and Pin keeps the two numbers on
-the thread; a card says what it ran with and lays a batch's pictures out as a grid of
-small copies, each asked for as it comes near the view, the whole picture asked for
-full screen and for a download. The room is ``tests/test_plus_page.py``'s.
+the thread; a card says what it ran with and lays a batch's pictures out as small
+copies, each asked for as it comes near the view, the whole picture asked for full
+screen and for a download. Since one gallery a reply (docs/28 §91.4) the small copies
+are the gallery's tiles, one a picture, in its row; the card says the batch of the run
+selected. The room is ``tests/test_plus_page.py``'s.
 """
 
 from __future__ import annotations
 
 from test_plus_page import browser, job, page, settle  # noqa: F401
-from test_plus_versions_page import CARDS, shown, with_forge
+from test_plus_versions_page import GALLERY, shown, tap_run, with_forge
 
 GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
 WHOLE = GIF + "#whole"
@@ -105,33 +107,46 @@ def test_a_card_says_the_batch_it_ran_with_and_one_picture_says_nothing(page):
           '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
     found = page.evaluate("""() => $$('.job').map((card) => { const tag = card.querySelector('.job-batch');
         return tag ? [tag.textContent, tag.title] : null; })""")
-    assert found == [["4 × 2", "Batch size × batch count: 8 pictures"], None]
+    # One card a reply (docs/28 §91.4): the run selected says its batch -- the newest
+    # made, one picture, nothing -- and the batch of eight once one of its is tapped.
+    assert found == [None]
+    tap_run(page, "j1", at=7)
+    found = page.evaluate("""() => $$('.job').map((card) => { const tag = card.querySelector('.job-batch');
+        return tag ? [tag.textContent, tag.title] : null; })""")
+    assert found == [["4 × 2", "Batch size × batch count: 8 pictures"]]
 
 
-def test_a_batch_is_a_grid_of_small_copies_and_one_picture_is_whole(page):
+def test_a_batch_is_small_copies_in_the_gallery_a_tile_each(page):
+    """Was a grid of small copies in the card, beside a lone picture shown whole: the
+    reply's gallery holds every picture as a small copy in one row, a tile each
+    (docs/28 §91.4); the whole picture is full screen's and a save's (below)."""
     with_pictures(page)
     shown(page, ["j1", "j2"], {"j1": batch("j1", 8, size=(4, 2)), "j2": batch("j2", 1, call="j2", first=9)},
           '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
-    page.wait_for_function("$$('.job-out img[src]').length === 9")
-    found = page.evaluate("""() => { const [grid, one] = $$('.job-media');
-        const tiles = [...grid.querySelectorAll('.job-out')];
+    # The row opens on the card's run, the newest, at its right end: the tiles near it
+    # first, and the rest as the reader's wheel over the row brings them near.
+    page.wait_for_function("$$('.strip-item .job-out img[src]').length >= 3")
+    box = page.evaluate("(() => { const r = $('.strip-row').getBoundingClientRect(); "
+                        "return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
+    page.mouse.move(box["x"], box["y"])
+    page.mouse.wheel(0, -4000)
+    page.wait_for_function("$$('.strip-item .job-out img[src]').length === 9")
+    found = page.evaluate("""() => { const tiles = [...$$('.strip-item .job-out')];
         const boxes = tiles.map((t) => t.getBoundingClientRect());
-        return {many: grid.classList.contains('many'), display: getComputedStyle(grid).display,
+        return {runs: $$('.strip-item').map((item) => item.dataset.run),
                 small: tiles.every((t) => t.classList.contains('small')),
                 rows: new Set(boxes.map((b) => Math.round(b.top))).size,
                 srcs: tiles.map((t) => t.querySelector('img').getAttribute('src')),
-                one: one.classList.contains('many'), whole: one.querySelector('img').getAttribute('src'),
-                glyphs: [...grid.querySelectorAll('.job-out')[0].querySelectorAll('.job-save')]
+                glyphs: [...tiles[0].querySelectorAll('.job-save')]
                     .map((b) => getComputedStyle(b, '::before').content)}; }""")
-    assert found["many"] is True and found["display"] == "grid" and found["small"] is True
-    assert found["rows"] < 8
+    assert found["runs"] == ["j1"] * 8 + ["j2"]
+    assert found["small"] is True and found["rows"] == 1
     assert set(found["srcs"]) == {GIF}
-    assert found["one"] is False and found["whole"] == WHOLE
     # A tile's two saves are their glyphs.
     assert found["glyphs"] == ['"⬇"', '"\U0001f4be"']
     asked = page.evaluate("asked('small')")
-    assert sorted(asked) == sorted(ADDRESS.format("j1", n) + "?small=1" for n in range(1, 9))
-    assert page.evaluate("asked('whole')") == [ADDRESS.format("j2", 1)]
+    assert sorted(asked) == sorted([ADDRESS.format("j1", n) + "?small=1" for n in range(1, 9)]
+                                   + [ADDRESS.format("j2", 1) + "?small=1"])
 
 
 def test_a_tile_asks_for_its_copy_only_as_it_comes_near_the_view(page):
@@ -141,14 +156,13 @@ def test_a_tile_asks_for_its_copy_only_as_it_comes_near_the_view(page):
     settle(page, 200)
     near = len(page.evaluate("asked('small')"))
     assert 0 < near < 100
-    # Scrolled through the whole batch by the reader's wheel (a scroll of the page's own
-    # would be the layout's, and docked, the conversation goes back to its end), every
+    # Moved through the whole batch by the reader's wheel over the gallery's row, every
     # one is asked for, once.
-    box = page.evaluate("(() => { const r = $('.transcript').getBoundingClientRect(); "
+    box = page.evaluate("(() => { const r = $('.strip-row').getBoundingClientRect(); "
                         "return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
     page.mouse.move(box["x"], box["y"])
-    for _ in range(40):
-        page.mouse.wheel(0, -400)
+    for _ in range(60):
+        page.mouse.wheel(0, 400)
         settle(page, 40)
     page.wait_for_function("asked('small').length === 100")
     assert len(set(page.evaluate("asked('small')"))) == 100
@@ -177,11 +191,14 @@ def test_the_row_of_runs_shows_small_copies_of_every_runs_batch(page):
     with_pictures(page)
     shown(page, ["j1", "j2"], {"j1": batch("j1", 3, size=(3, 1)), "j2": batch("j2", 3, seq=2, first=4,
                                                                               size=(3, 1))})
-    assert page.evaluate(CARDS)[0]["run"] == "Run 2 of 2"
-    # The row of runs, as the card shows it from the first.
+    found = page.evaluate(GALLERY)[0]
+    assert (found["job"], found["current"]) == ("j2", ["j2", "j2", "j2"])
+    # The reply's gallery: every picture of every run, a small copy each, its place in the
+    # gallery and its number said by its title.
     found = page.evaluate("""() => [...$('.job-strip').querySelectorAll('.strip-item')].map((item) =>
         [item.querySelector('.job-out').title, item.querySelector('.job-out').classList.contains('small')])""")
-    assert found == [["Run 1 · @image.1", True], ["Run 1 · @image.2", True], ["Run 1 · @image.3", True],
-                     ["Run 2 · @image.4", True], ["Run 2 · @image.5", True], ["Run 2 · @image.6", True]]
+    assert found == [["Picture 1 · @image.1", True], ["Picture 2 · @image.2", True],
+                     ["Picture 3 · @image.3", True], ["Picture 4 · @image.4", True],
+                     ["Picture 5 · @image.5", True], ["Picture 6 · @image.6", True]]
     page.wait_for_function("asked('small').length >= 3")
     assert all("small=1" in address for address in page.evaluate("asked('small')"))

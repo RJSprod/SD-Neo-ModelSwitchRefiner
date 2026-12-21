@@ -70,7 +70,13 @@ VIDEO_GROUPS = ((448 * 256, "256p"), (448 * 448, "320p"), (512 * 512, "384p"),
 """The groups WanGP's list is sorted into, by pixels: each the largest size it holds."""
 
 MAX_SIZES_OFF = 200
-SIZE = re.compile(r"^\s*(\d{2,5})\s*[x×*,]\s*(\d{2,5})\s*$", re.IGNORECASE)
+SIZE = re.compile(r"^\s*(\d{2,5})\s*(?:px)?\s*[x×*,]\s*(\d{2,5})\s*(?:px)?\s*"
+                  r"(?:\((?:[^()\n]|\([^()\n]{0,20}\)){1,40}\)|\d{1,2}\s*:\s*\d{1,2})?\s*$", re.IGNORECASE)
+"""A size as a call may write it: two numbers, and the shape the model was shown it with
+after them, which is passed over -- ``1920x1088 (16:9)`` and ``1920x1088 (1080p (16:9))``
+are ``1920x1088`` (2026-12-21: "the macro are not able to properly grab what the LLM wants
+for resolution": the sizes are listed to the model as ``1920x1088 (16:9)``, and a call that
+copied one was refused and ran at the macro's own size)."""
 WANGP = "wangp"
 
 
@@ -84,7 +90,8 @@ UNKNOWN = ("WanGP has not said which sizes @{name} can make: reinstall the bridg
 
 
 def parse(value) -> tuple | None:
-    """``(width, height)`` of a size written ``WxH`` (``1344x768``, ``1344×768``), or None."""
+    """``(width, height)`` of a size written ``WxH`` (``1344x768``, ``1344×768``, ``1344x768
+    (16:9)``), or None."""
     found = SIZE.match(str(value if value is not None else ""))
     if not found:
         return None
