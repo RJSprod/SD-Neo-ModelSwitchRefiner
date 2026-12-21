@@ -46,6 +46,8 @@ def drawn(page, destination="Your browser's downloads", video=True):
     if video:
         jobs["j6"] = job(id="j6", call="j6", macro="ltx.move", kind="video", seq=3, outputs=[VIDEO])
     page.evaluate("openPlus()")
+    # Short enough for three across: every tile there to be opened (docs/28 §97).
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(120)")
     page.evaluate("([plus, rows]) => setPlus(plus, rows)", [{"on": True, "jobs": jobs}, rows()])
     settle(page, 200)
     page.wait_for_function("$$('.strip-item img[src]').length >= 2")

@@ -131,6 +131,8 @@ def test_the_runs_of_one_call_are_one_card_showing_the_newest(page):
 def test_a_tap_turns_the_card_to_each_run(page):
     """Was the pager's ‹ ›, which stopped at either end: a tap on a run's tile in the
     gallery turns the card to it (docs/28 §91.4)."""
+    # Short enough for three across: every tile there to be tapped (§97).
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(120)")
     three_runs(page)
     tap_run(page, "j2")
     assert page.evaluate(GALLERY)[0] == {"job": "j2", "runs": ["j1", "j2", "j3"], "current": ["j2"],
@@ -222,6 +224,8 @@ def test_a_counts_card_shows_its_newest_run_that_has_started(page):
     # A count of four (docs/28 §27): every run in the one gallery, waiting ones tapped to.
     jobs = {"j1": run("j1", 1, started=100.0), "j2": counted("j2", 2, False),
             "j3": counted("j3", 3, False), "j4": counted("j4", 4, False)}
+    # Short enough for four across: every tile there to be tapped (§97).
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(100)")
     shown(page, ["j1", "j2", "j3", "j4"], jobs)
     assert [(card["job"], card["runs"]) for card in page.evaluate(GALLERY)] == [("j1", ["j1", "j2", "j3", "j4"])]
     # The second starts: the card shows it, the two after it still waiting.
@@ -494,10 +498,10 @@ window.makeClip = async (ms) => {
 """
 
 
-# A lone video is as tall as a picture of the row of runs would be at its card's width
-# (docs/28 §44): one to a row, so the test page's narrow card leaves the tap its room
-# under the saves and over the video's own controls.
-ONE_IN_VIEW = "localStorage.setItem('forge-assistant:/:plus-gallery-in-view', '1')"
+# A lone video as tall as the window allows (docs/28 §97): as wide as its row, so the
+# test page's narrow card leaves the tap its room under the saves and over the video's
+# own controls.
+ONE_IN_VIEW = "localStorage.setItem('forge-assistant:/:plus-gallery-height', '720')"
 
 
 def with_a_video(page):

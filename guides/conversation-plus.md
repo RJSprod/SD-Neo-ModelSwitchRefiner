@@ -166,9 +166,10 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 - The conversation fills the room. Its buttons, switches, LLM Studio's **☰** and
   model chip sit in one top bar.
-- To show the top bar, drag the conversation down and hold your finger there
-  for a second. With a mouse, keep the wheel turning back for a second.
-- Drag the conversation up, or turn the wheel forward, and it hides.
+- To show it, keep scrolling for a second: a finger held after a pull down,
+  the wheel either way, or an arrow key. A flick shows nothing.
+- A new scroll forward hides it. Shown at the newest message, it stays until
+  you scroll again.
 - The status line always stays over the box you write in.
 
 ## The switches on the bar
@@ -226,6 +227,8 @@ its macros make, left to right.
 - **Tap** a picture to select it. The card under the gallery is the selected
   one's: its status, *Its prompt*, its size and seed, and its buttons. Until you
   tap one, it follows the picture being made.
+- A card's name, status, prompt and buttons are hidden. **Tap the empty
+  space** around its pictures to show or hide them.
 - **Progress:** Forge shows how far it has got. WanGP shows the
   step, what it is doing and the time.
 - **Cancel** stops a run. New runs go at the gallery's right end.
@@ -236,12 +239,12 @@ its macros make, left to right.
   never a picture made since.
 - Pictures and videos on a card have no names under them. Point at one to see
   its number, like `@image.3`, or open the **@image** list.
-- With more than one picture, swipe the gallery, or drag the scrubber under it,
-  to move along it. **In view** sets how many show at once. A short bar under a
-  picture marks the selected one.
+- Swipe the gallery, drag its scrubber or turn the wheel sideways to move
+  along it. A short bar marks the selected picture.
+- **Picture height**, the slider under the gallery, sizes its pictures, each
+  keeping its shape.
 - The gallery follows the picture being made until you move it yourself.
-- A single picture or video is as tall as one picture of the gallery, so **In
-  view** sizes it too. **Settings** has the same slider.
+- A single picture or video is that tall too. **Settings** has the same slider.
 - **Stop all images** stays on the card while any picture of the reply is still
   to be made.
 - The reply's words do not name its macros: the gallery shows what they make.

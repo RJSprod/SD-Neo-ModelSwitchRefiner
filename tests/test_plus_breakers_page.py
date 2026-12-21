@@ -349,9 +349,9 @@ def test_a_run_stopped_before_it_made_anything_leaves_a_soft_tile(page):
 
     assert found["label"] == found["title"] == "Picture 1 · Cancelled"
     assert found["words"] == "" and found["mark"] is True
-    # A picture's tile is the gallery's tile wide, and as tall with the room under it
-    # for the bar that marks the card's run.
-    assert abs(found["width"] - found["tile"]) <= 1, "as wide as a picture of its gallery"
+    # A picture's tile is the gallery's height tall, at the shape it was to make (two
+    # by one), with the room under it for the bar that marks the card's run (§97).
+    assert abs(found["width"] - 2 * found["tile"]) <= 1, "as wide as its picture would be"
     assert abs(found["height"] - (found["tile"] + 5)) <= 1, "as tall as a picture of its gallery"
 
 

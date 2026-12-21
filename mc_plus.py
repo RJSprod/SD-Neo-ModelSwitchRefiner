@@ -2149,9 +2149,78 @@ def chosen_guide(key, name, history=None, bbox: bool = False) -> str:
     asked = (asked_in(getattr(last, "text", "") or "")
              if last is not None and getattr(last, "role", "") == "user" else frozenset())
     block = guide_block(record, key=key, asked=asked, history=history)
+    # Its call follows at once: the line that says how to write one is the call itself.
+    block = block.rsplit("\n", 1)[0]
     if bbox and mc_plus_layout.takes_layout(record):
         block += "\n" + mc_plus_layout.LAYOUT_REMINDER
-    return block
+    return wire_guide(record["name"], block)
+
+
+GUIDE_SAID = ("This is put here for you as you begin its call. It is not part of your reply, "
+              "and you never write a guide yourself: go on with the call.")
+"""The first line of a chosen macro's guide on a reply's wire (:func:`wire_guide`)."""
+
+
+def wire_guide(name: str, block: str) -> str:
+    """A chosen macro's guide as it goes in the reply's own words, in a tag of its own
+    that says it is not theirs.
+
+    2026-12-21: "i am seeing my "how to prompt" system prompt show up in replies more
+    often!" -- put in the reply's words as they were, the guide was a thing the reply had
+    written, and the model wrote one of its own before its next call, which the page
+    showed. In the tag, with :data:`GUIDE_SAID`, it is not; and one the model writes all
+    the same is never shown or kept (:func:`without_guides`)."""
+    return f'<guide of="@{name}">\n{GUIDE_SAID}\n{str(block or "").strip()}\n</guide>'
+
+
+_GUIDE_BLOCK = re.compile(r"<guide\b[^<>\n]{0,200}>[\s\S]*?(?:</guide[ \t]*>[ \t]*\n{0,2}|\Z)",
+                          re.IGNORECASE)
+"""A guide in its tag (:func:`wire_guide`) that the model wrote itself, to its close or to
+the end of what it has written."""
+
+_GUIDE_CLOSE = re.compile(r"</guide[ \t]*>[ \t]*\n{0,2}", re.IGNORECASE)
+
+_HOW_TO = re.compile(r"\[How to prompt @[^\]\n]{1,200}\][\s\S]*?"
+                     r"(?:^[ \t]*Call it in your reply as <macro\b[^\n]*(?:\n{1,2}|\Z)"
+                     r"|(?=^[ \t]*<macro\b)|\Z)", re.IGNORECASE | re.MULTILINE)
+"""A guide as a message brings one (:func:`guide_block`), written by the model in its
+reply: from its heading to the line that says how to call the macro, to a call that
+starts a line, or to the end of what it has written."""
+
+
+def without_guides(text: str) -> str:
+    """``text``, a reply, without any guide the model wrote in it itself -- in a tag of
+    :func:`wire_guide`'s or as a message brings one -- which it was given, never asked
+    to write: what the page shows and the thread keeps."""
+    text = _GUIDE_BLOCK.sub("", str(text or ""))
+    return _GUIDE_CLOSE.sub("", _HOW_TO.sub("", text))
+
+
+def guides_held(text: str) -> str:
+    """A reply being written as the page is given it: :func:`without_guides`, and without
+    an end that may still become the start of one, so the text shown only ever grows."""
+    text = without_guides(text)
+    for mark, word in (("[", "[how to prompt @"), ("<", "<guide")):
+        at = text.rfind(mark)
+        if at < 0:
+            continue
+        tail = text[at:].lower()
+        if "\n" in tail:
+            continue
+        if word.startswith(tail) or (tail.startswith(word) and (mark == "<" or "]" not in tail)):
+            text = text[:at]
+    return text
+
+
+def in_guide(text: str, at: int) -> bool:
+    """Whether ``at`` in ``text`` is inside a guide the model wrote itself: a call opened
+    there is the guide's example, never one to give a guide to."""
+    text = str(text or "")
+    for pattern in (_GUIDE_BLOCK, _HOW_TO):
+        for match in pattern.finditer(text):
+            if match.start() <= at < match.end():
+                return True
+    return False
 
 
 def guided_prefill(key, prefill, named=(), history=None, bbox: bool = False, calling=()) -> str:

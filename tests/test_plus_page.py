@@ -278,6 +278,18 @@ def pick_run(page, run_id):
     settle(page, 450)
 
 
+def show_details(page, card=".job"):
+    """A tap on the space around a reply's pictures, at its card's edge: the card's details
+    -- its heading, status, prompt and buttons -- shown, which are hidden until then
+    (2026-12-21, docs/28 §97). A proposed card shows them always."""
+    spot = page.evaluate("""(selector) => { const card = $(selector);
+        card.scrollIntoView({block: 'nearest'});
+        const box = card.getBoundingClientRect();
+        return {x: box.left + 4, y: box.top + Math.min(box.height / 2, 60)}; }""", card)
+    page.mouse.click(spot["x"], spot["y"])
+    settle(page, 150)
+
+
 def test_the_room_draws_its_own_thread_with_conversation_pluss_controls(page):
     assert page.evaluate("openPlus()")
     settle(page)
@@ -529,6 +541,7 @@ def test_not_now_and_cancel_and_again_are_the_jobs_own(page):
     pick_run(page, "j3")
     page.locator("#mc-plus-room [data-job=j3][data-job-act=dismiss]").click()
     pick_run(page, "j4")
+    show_details(page)
     page.locator("#mc-plus-room [data-job=j4][data-job-act=cancel]").click()
     pick_run(page, "j5")
     page.locator("#mc-plus-room [data-job=j5][data-job-act=again]").click()

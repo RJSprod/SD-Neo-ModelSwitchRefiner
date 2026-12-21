@@ -135,6 +135,8 @@ def test_a_press_holds_the_row_and_it_goes_to_the_new_run_once_let_go(page):
 def test_a_single_tap_on_a_run_leaves_a_docked_room_where_it_is(page):
     """Run 4's prompt was not re-rolled: its card has a line fewer than the run shown,
     and the room docked at its end moved down by it."""
+    # Three across, as In view's 3 drew it before the height slider (docs/28 §97).
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(120)")
     opened(page, noted(6, 0, plain=(4,)), thread(after=0))
     before = page.evaluate(SPOT, "image.5")
     assert before["end"] == 0
