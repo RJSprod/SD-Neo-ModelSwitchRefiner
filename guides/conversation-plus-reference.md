@@ -901,6 +901,7 @@ Forge also saves every picture a Forge macro makes, as Generate does.
 - The ← and → keys (a remote's Left and Right), or a swipe of 48 pixels, move through every picture and video of the conversation, in order, the reply being written included. A swipe never presses a zone. The corner says where you are, such as "3 of 17".
 - A video has no zones: a tap plays or pauses it, a double tap or **✕** leaves, and **‹** and **›** on the screen move.
 - The mouse wheel, a pinch or a remote desktop's two fingers zoom a picture or a video, up to eight times, around where they begin, and it holds where they stop. Zoomed in, drag or flick it around; a drag then never moves to another. The next one shows whole. The wheel over a video's bar zooms nothing.
+- A tap, then straight away a drag down zooms in and a drag up zooms out, by the drag's length, around where it was pressed; it holds where it is let go. The tap before it presses no zone and pauses no video, and it is no double tap.
 - On a video: a tap plays or pauses, Space or K plays or pauses, M mutes, and Shift with ← or → jumps five seconds. The bar has play, the time, a scrubber and the sound. The scrubber shows a near frame while held and lands exactly where let go.
 - **Hide controls** puts the video's bar away, and **Show controls** brings it back. The choice is kept by this browser.
 - Full screen stacks over focus mode's full screen and leaves only its own.

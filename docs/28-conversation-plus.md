@@ -6513,3 +6513,47 @@ share and the video's name; a prompt being re-rolled 0%; a made picture loading 
 bar gone once it is there; every run's frame its own run's whichever the card shows).
 Translated: `tests/test_plus_versions_page.py` reads the frame's words and its 0%, not its
 whole text.
+
+## 100. Tap, then drag, to zoom full screen (2026-12-21)
+
+The user, the next round: "Let's also add the tap and drag to zoom in and out to the full
+screen media gallery. So single tap and follow by a drag up or down. the length of drag is the
+zoom amount. Down is zoom in, up is zoom out."
+
+### 100.1 The gesture
+
+As a map zooms under one finger: a tap, and then a press within `DOUBLE_TAP_MS` (300 ms) of it
+and `DOUBLE_TAP_PX` (32 px) from where it landed (`tapFollowed`, the tap `onTaps` keeps), over a
+picture or a video.
+
+- **Nothing yet** while the press is within `TAP_SLOP_PX` (10 px): not a pan, not a swipe
+  following the finger (`dragZoom` answers false).
+- **Down or up** -- more down or up than across once past it -- the press is the zoom's for the
+  rest of the drag: the zoom when it began times e to the pixels gone down since times
+  `ZOOM_DRAG_PER_PX` (0.01), so 100 px down is about 2.7 times and 100 px up about a third;
+  from its own size up to `ZOOM_MOST` (8) and never under its own size; around the point it was
+  pressed at, kept there as far as the edges allow (`zoomAround`, worked out from that point
+  each time, as the wheel's gesture is, §98.3). Let go of, it holds; it never glides.
+- **Along** instead, it is the drag it would have been: a swipe to another, or zoomed in, a
+  drag that moves it (from where it was pressed).
+
+### 100.2 The tap before it, and the release
+
+- The tap's own answer is given up as the second press goes down (`tapFollowed` clears its
+  timer): no zone is pressed and no video paused or played by it, whatever the press turns
+  out to be. A quick release is still the double tap that leaves; a press held still
+  `HOLD_MS` still attaches; a release after the double tap's time with no drag is a tap of its
+  own, which acts once the window has gone.
+- The zoom's release is no tap (`heldPresses`, as a hold's): a drag brought back to where it
+  began inside the double tap's time does not leave.
+- While it zooms the tap layer says `data-zooming`, and the pointer is `ns-resize`.
+
+### 100.3 Tests
+
+`tests/test_plus_viewer_zones_page.py`: a tap then a drag down zooms in around the press, by
+the drag's length (80 px more is e^0.8 times), up zooms back out to its own size, and let go
+it holds with no zone pressed and the view open; zoomed in by the wheel, a tap then a drag up
+zooms out around the press and a drag alone still pans; a drag down that follows no tap
+zooms nothing; a tap then a drag along is one swipe; a drag after a tap brought back to where
+it began does not leave, and a double tap still does; a video zooms the same way and the tap
+does not pause it.

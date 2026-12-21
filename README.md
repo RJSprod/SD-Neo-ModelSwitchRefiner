@@ -6481,6 +6481,15 @@ press the wheel turned under is no swipe, tap or hold. Zoomed in, a drag let go 
 moving glides on and slows ("some momentum so I can flick drag the full screen image when
 zoomed in"; [docs/28 §98.3, §98.4](docs/28-conversation-plus.md)).
 
+**Tap, then drag, to zoom** (2026-12-21: "single tap and follow by a drag up or down. the
+length of drag is the zoom amount. Down is zoom in, up is zoom out"). A tap and, straight
+after it, a press at the same place dragged down zooms what full screen shows in, dragged up
+out, by the drag's length -- 100 px about 2.7 times -- around where it was pressed, up to
+eight times and back to its own size, and it holds where it is let go. The tap before it
+presses no zone and pauses no video, and the drag's release is no double tap, wherever it
+ends; dragged along instead it is a swipe, or zoomed in a drag that moves it
+([docs/28 §100](docs/28-conversation-plus.md)).
+
 **Where you are stays where you are** (2026-12-13). Leaving full screen puts the room
 back on the picture or video you opened, where it was on screen, whatever you moved
 to in the view and whatever came meanwhile -- runs of a count made, messages added,

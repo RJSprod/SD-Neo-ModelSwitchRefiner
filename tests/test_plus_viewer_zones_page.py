@@ -11,13 +11,16 @@ buttons"; and later the same day "do not render those semi transparent overlay w
 a tap area in full screen gallery" and "give the conversation + full screen gallery some
 scroll wheel zoom support when in full screen" (docs/28 §92.1, §92.2); and "every time I'm
 in full screen, the button should be in full screen. There should be no ability to drag a
-smaller touch area" (docs/28 §95).
+smaller touch area" (docs/28 §95); and "add the tap and drag to zoom in and out to the full
+screen media gallery. So single tap and follow by a drag up or down. the length of drag is
+the zoom amount. Down is zoom in, up is zoom out" (docs/28 §100).
 
 The room is drawn as ``test_plus_page`` draws it, with Forge's settings as
 ``test_plus_versions_page`` declares them.
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from test_plus_page import browser, job, page, reply_with, settle  # noqa: F401
@@ -531,3 +534,135 @@ def test_a_video_zooms_too_but_not_from_its_bar(page):
     assert zoom(page)["zoomed"] is False
     wheel_at(page, 500, 300, 3)
     assert zoom(page)["zoomed"] is True
+
+
+# -- a tap, then a drag down or up (docs/28 §100) --------------------------------------- #
+
+
+def tap_then_press(page, x, y):
+    """A tap, and straight after it a press at the same place, still down."""
+    page.mouse.click(x, y)
+    page.mouse.move(x, y)
+    page.mouse.down()
+
+
+def open_now(page):
+    return page.evaluate(f"!!{VIEWER}")
+
+
+def test_a_tap_then_a_drag_down_zooms_in_by_its_length_and_up_zooms_out(page):
+    """2026-12-21: "single tap and follow by a drag up or down. the length of drag is the
+    zoom amount. Down is zoom in, up is zoom out"."""
+    drawn(page)
+    open_on(page, "j1")
+    # Where ▶ is: the tap before the drag moves to no other.
+    tap_then_press(page, 500, 400)
+    # Nothing within its first 10 px; from 415 on, 65 px down.
+    page.mouse.move(500, 480, steps=16)
+    first = zoom(page)
+    assert first["zoomed"] and 1.8 < first["scale"] < 2.3
+    # Around the point it was pressed at.
+    assert all(abs(a - b) < 0.5 for a, b in zip(under(first, 500, 400), (500, 400)))
+    # The longer the drag, the more: 80 px more is e^0.8 times.
+    page.mouse.move(500, 560, steps=16)
+    second = zoom(page)
+    assert abs(math.log(second["scale"] / first["scale"]) - 0.8) < 0.02
+    assert all(abs(a - b) < 0.5 for a, b in zip(under(second, 500, 400), (500, 400)))
+    # Up again, out: past where it began, back to its own size.
+    page.mouse.move(500, 520, steps=8)
+    assert first["scale"] < zoom(page)["scale"] < second["scale"]
+    page.mouse.move(500, 330, steps=16)
+    found = zoom(page)
+    assert (found["zoomed"], found["transform"]) == (False, "")
+    # Down once more, and let go: held where it is, no zone pressed, the view still open.
+    page.mouse.move(500, 420, steps=8)
+    held = zoom(page)
+    page.mouse.up()
+    page.wait_for_timeout(PAST_DOUBLE_MS)
+    settle(page, 60)
+    assert held["zoomed"] and zoom(page) == held
+    assert open_now(page)
+    assert (state(page)["count"], state(page)["toast"]) == ("2 of 4", "")
+
+
+def test_zoomed_in_a_tap_then_a_drag_up_zooms_out_from_where_it_is(page):
+    drawn(page)
+    open_on(page, "j1")
+    wheel_at(page, 500, 380, 8)
+    page.wait_for_timeout(QUIET_OVER_MS)
+    found = zoom(page)
+    point = under(found, 600, 300)
+    tap_then_press(page, 600, 300)
+    page.mouse.move(600, 230, steps=14)
+    page.mouse.up()
+    settle(page, 60)
+    out = zoom(page)
+    # Not moved as a drag would: out, around the point it was pressed at.
+    assert out["zoomed"] and out["scale"] < found["scale"] / 1.5
+    assert all(abs(a - b) < 0.5 for a, b in zip(under(out, 600, 300), point))
+    # A drag on its own still moves it.
+    page.mouse.move(500, 380)
+    page.mouse.down()
+    page.mouse.move(540, 380, steps=4)
+    page.wait_for_timeout(150)
+    page.mouse.up()
+    settle(page, 60)
+    moved = zoom(page)
+    assert moved["scale"] == out["scale"] and abs(moved["x"] - (out["x"] + 40)) < 0.5
+    assert state(page)["count"] == "2 of 4"
+
+
+def test_a_drag_down_that_follows_no_tap_zooms_nothing(page):
+    drawn(page)
+    open_on(page, "j1")
+    page.mouse.move(500, 300)
+    page.mouse.down()
+    page.mouse.move(500, 500, steps=10)
+    page.mouse.up()
+    page.wait_for_timeout(PAST_DOUBLE_MS)
+    assert zoom(page)["zoomed"] is False
+    assert (open_now(page), state(page)["count"]) == (True, "2 of 4")
+
+
+def test_a_tap_then_a_drag_along_is_a_swipe_and_the_tap_presses_no_zone(page):
+    drawn(page)
+    open_on(page, "j1")
+    tap_then_press(page, 700, 400)
+    page.mouse.move(400, 410, steps=10)
+    page.mouse.up()
+    page.wait_for_timeout(PAST_DOUBLE_MS)
+    settle(page, 60)
+    # One on, by the swipe alone: ▶ under the tap would have been a second.
+    assert (state(page)["count"], zoom(page)["zoomed"]) == ("3 of 4", False)
+
+
+def test_a_drag_after_a_tap_brought_back_to_where_it_began_is_no_double_tap(page):
+    """Its release lands where the press did, inside the double tap's time: still the
+    zoom's, so the view stays."""
+    drawn(page)
+    open_on(page, "j1")
+    tap_then_press(page, 500, 400)
+    page.mouse.move(500, 470, steps=4)
+    page.mouse.move(500, 400, steps=4)
+    page.mouse.up()
+    page.wait_for_timeout(PAST_DOUBLE_MS)
+    settle(page, 60)
+    assert open_now(page)
+    assert (state(page)["count"], zoom(page)["zoomed"]) == ("2 of 4", False)
+    # A double tap still leaves.
+    double_tap(page, 500, 400)
+    page.wait_for_function(f"!{VIEWER}")
+
+
+def test_a_tap_then_a_drag_down_zooms_a_video_and_the_tap_does_not_pause_it(page):
+    drawn(page)
+    open_on(page, "j5")
+    tap_zone(page, "br")
+    page.wait_for_function(f"{VIEWER}.shadowRoot.querySelector('.media').getAttribute('src') === window.clip")
+    page.wait_for_function(f"!{VIEWER}.shadowRoot.querySelector('.media').paused")
+    tap_then_press(page, 500, 300)
+    page.mouse.move(500, 400, steps=10)
+    page.mouse.up()
+    page.wait_for_timeout(PAST_DOUBLE_MS)
+    assert zoom(page)["zoomed"] is True
+    assert page.evaluate(f"{VIEWER}.shadowRoot.querySelector('.media').paused") is False
