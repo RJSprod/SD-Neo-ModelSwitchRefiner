@@ -11,11 +11,15 @@ And a paused thread opened again in a place that is not the room goes on (docs/2
 "switching back to that thread should continue what was queued for generation, or text that
 being written".
 
+And, the same day: "The content under the image gallery (macro name, status, prompt, etc), i
+would like it to be hidden by default, and only see it when reveal it by tapping on blank
+space in that black gallery background area. Design it nice and compact." (docs/28 §97.1).
+
 The room is drawn as ``test_plus_page`` draws it.
 """
 from __future__ import annotations
 
-from test_plus_page import browser, job, page, reply_with, settle  # noqa: F401
+from test_plus_page import browser, job, page, reply_with, settle, show_details  # noqa: F401
 from test_plus_versions_page import OUT, run
 
 TEXT = ('Here they are. <macro name="krea.cat">A cat</macro><macro name="krea.cat">A dog</macro>'
@@ -28,6 +32,8 @@ HELD_PICTURES = "Waiting: a message in another conversation goes first"
 
 def three(page, jobs=None, ids=("j1", "j5", "j6")):
     page.evaluate("openPlus()")
+    # Short enough for three across: every tile there to be tapped (docs/28 §97).
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(120)")
     jobs = jobs or {"j1": run("j1", 1), "j5": run("j5", 2, call="j5"), "j6": job(**RUNNING_VIDEO)}
     page.evaluate("([plus, rows]) => setPlus(plus, rows)", [{"on": True, "jobs": jobs}, reply_with(TEXT, list(ids))])
     settle(page, 200)
@@ -214,14 +220,14 @@ def test_a_waiting_frame_takes_its_pictures_shape_in_place(page):
     jobs_are(page, {"j1": job(id="j1", call="j1", seq=1, state="queued", state_text="Waiting", over=False,
                                early=True, step=1, for_reply="op")})
     page.evaluate("window.kept = [$('.strip-item'), $('.strip-wait'), $('.strip-wait-words')]")
-    # The macro's size, until the run says its own.
-    assert page.evaluate("$('.strip-wait').style.aspectRatio") == "1024 / 768"
+    # The macro's size, until the run says its own: the tile's shape (docs/28 §97).
+    assert page.evaluate("$('.strip-item').style.getPropertyValue('--ratio')") == "1.3333"
     jobs_are(page, {"j1": job(id="j1", call="j1", seq=2, state="running", state_text="Running", over=False,
                                early=True, step=1, for_reply="op", size={"width": 600, "height": 900})})
     found = page.evaluate("""() => ({same: $('.strip-item') === kept[0] && $('.strip-wait') === kept[1]
             && $('.strip-wait-words') === kept[2],
-        ratio: $('.strip-wait').style.aspectRatio, state: $('.strip-item').dataset.state})""")
-    assert found == {"same": True, "ratio": "600 / 900", "state": "wait|image|600x900"}
+        ratio: $('.strip-item').style.getPropertyValue('--ratio'), state: $('.strip-item').dataset.state})""")
+    assert found == {"same": True, "ratio": "0.6667", "state": "wait|image|600x900"}
 
 
 def test_a_picture_that_came_keeps_its_frame_until_it_has_loaded(page):
@@ -306,3 +312,62 @@ def test_a_paused_reply_opened_goes_on_and_a_thread_left_on_screen_stays_held(pa
     # Opened again: it goes on.
     page.evaluate("""() => { forgeAssistant.plus.current().cards.opened = null; fake.announce(); }""")
     page.wait_for_function("requests('POST', '/plus/resume').length === 1")
+
+
+# -- the details on a tap (docs/28 §97.1) ------------------------------------------ #
+
+DETAILS = """() => $$('.job').map((card) => {
+    const seen = (node) => !!node && node.getClientRects().length > 0;
+    return {shown: card.hasAttribute('data-details'), head: seen(card.querySelector('.job-head')),
+            state: seen(card.querySelector('.job-state')),
+            buttons: [...card.querySelectorAll('.job-act')].filter((b) => b.offsetParent !== null).length > 0,
+            gallery: seen(card.querySelector('.job-strip'))}; })"""
+
+HIDDEN = {"shown": False, "head": False, "state": False, "buttons": False, "gallery": True}
+SHOWN = {"shown": True, "head": True, "state": True, "buttons": True, "gallery": True}
+
+
+def test_a_replys_details_are_hidden_until_a_tap_on_the_space_around_its_pictures(page):
+    three(page)
+    assert page.evaluate(DETAILS) == [HIDDEN]
+    show_details(page)
+    assert page.evaluate(DETAILS) == [SHOWN]
+    # Kept with the gallery through a redraw, and a run tapped.
+    page.evaluate("setPlus(fake.view.conversation.plus)")
+    settle(page, 150)
+    assert page.evaluate(DETAILS) == [SHOWN]
+    tap_tile(page, "j5")
+    assert page.evaluate(DETAILS) == [SHOWN]
+    # The next tap on the space puts them away.
+    show_details(page)
+    assert page.evaluate(DETAILS) == [HIDDEN]
+
+
+def test_a_tap_on_a_tile_or_the_slider_is_theirs_alone(page):
+    three(page)
+    tap_tile(page, "j5")
+    assert page.evaluate(DETAILS) == [HIDDEN]
+    assert [one["current"] for one in tiles(page)] == [False, True, False]
+    spot = page.evaluate("""() => { const r = $('.strip-size-input').getBoundingClientRect();
+        return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""")
+    page.mouse.click(spot["x"], spot["y"])
+    settle(page, 400)
+    assert page.evaluate(DETAILS) == [HIDDEN]
+
+
+def test_a_double_tap_on_the_space_is_one_tap(page):
+    three(page)
+    spot = page.evaluate("""() => { const box = $('.job').getBoundingClientRect();
+        return {x: box.left + 4, y: box.top + Math.min(box.height / 2, 60)}; }""")
+    page.mouse.dblclick(spot["x"], spot["y"])
+    settle(page, 400)
+    assert page.evaluate(DETAILS) == [SHOWN]
+
+
+def test_a_card_waiting_for_run_shows_its_details_always(page):
+    three(page, jobs={"j1": job(id="j1", state="proposed", state_text="Waiting for Run", over=False)},
+          ids=("j1",))
+    found = page.evaluate(DETAILS)[0]
+    assert found["head"] and found["state"] and found["buttons"]
+    show_details(page)
+    assert page.evaluate(DETAILS)[0] == found

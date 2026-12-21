@@ -487,14 +487,16 @@ STRIP = """(at) => { const strip = $$('.job-strip').at(at || 0); if (!strip) ret
                 return bar.content === 'none' ? 0 : Math.round(parseFloat(bar.width)); }),
             current: items.filter((item) => item.classList.contains('current')).map((item) => item.dataset.run),
             tile: items.length ? Math.round(items[0].getBoundingClientRect().width) : 0,
+            tall: items.length ? Math.round((items[0].querySelector('.job-frame') || items[0])
+                .getBoundingClientRect().height) : 0,
             width: row.clientWidth, scroll: Math.round(row.scrollLeft), room: row.scrollWidth - row.clientWidth,
             media: !strip.closest('.job').querySelector('.job-media').hidden,
             scrubber: !strip.querySelector('.strip-scrubber').hidden,
             mark: !strip.querySelector('.strip-mark').hidden,
-            count: size.value, most: size.max}; }"""
+            height: size.value, least: size.min, most: size.max}; }"""
 
 
-KEPT = "Object.keys(localStorage).filter((k) => k.endsWith(':plus-gallery-in-view')).map((k) => localStorage.getItem(k))"
+KEPT = "Object.keys(localStorage).filter((k) => k.endsWith(':plus-gallery-height')).map((k) => localStorage.getItem(k))"
 
 
 def runs(page, count, call="j1"):
@@ -535,16 +537,19 @@ def at_start(page):
 
 
 def test_a_call_that_ran_once_has_nothing_to_move_through(room):
-    """A reply of one picture: its gallery is that picture, with no In view and no
-    scrubber, which show once it has more than one (docs/28 §91.4); and no pager."""
+    """A reply of one picture: its gallery is that picture, with no scrubber, which shows
+    once it has more than one (docs/28 §91.4), and no pager; its height's slider is there
+    for every gallery (§97)."""
     shown(room, ["j1"], {"j1": run("j1", 1)})
     found = room.evaluate("""() => ({tiles: $$('.strip-item').length,
-        shown: ['.strip-head', '.strip-scrubber'].map((one) => getComputedStyle($(one)).display !== 'none'),
+        shown: ['.strip-size', '.strip-scrubber'].map((one) => getComputedStyle($(one)).display !== 'none'),
         pager: !!$('.job-pager')})""")
-    assert found == {"tiles": 1, "shown": [False, False], "pager": False}
+    assert found == {"tiles": 1, "shown": [True, False], "pager": False}
 
 
 def test_the_gallery_lays_every_run_out_in_one_row(room):
+    # Short enough for three across.
+    room.evaluate("forgeAssistant.plus.setGalleryHeight(120)")
     three_runs(room)
     # From the first (2026-12-11): every run in one row, nothing pressed.
     found = room.evaluate(STRIP)
@@ -559,35 +564,51 @@ def test_the_gallery_lays_every_run_out_in_one_row(room):
     assert 0 < found["barWidths"][2] < found["tile"] and found["barWidths"][:2] == [0, 0], found
     # The gallery is in the card's lone picture's place, always: there is no ▦ to put it away.
     assert found["media"] is False and room.evaluate("$('.job-gallery')") is None
-    # Three in view of three: nothing to move through, so no scrubber.
+    # Three across in a row that holds them: nothing to move through, so no scrubber.
     assert found["scrubber"] is False and found["room"] <= 2
     # The card under the gallery is the run its bar is under.
     assert card_run(room) == "j3"
 
 
-def test_pictures_in_view_sizes_the_row_and_this_browser_keeps_it(room):
+def test_the_height_slider_sizes_the_row_and_this_browser_keeps_it(room):
+    """2026-12-21: "a smooth size scrubber. It should keep the aspect ratios and grow /
+    shrink the height of that gallery row ... There needs to be a reasonable minimum and
+    max." (docs/28 §97)."""
     runs(room, 6)
     found = room.evaluate(STRIP)
-    assert found["count"] == "3"
-    assert abs(found["tile"] - (found["width"] - 12) / 3) <= 1.5
-    room.evaluate("""() => { const size = $('.strip-size-input'); size.value = '2';
+    assert found["height"] == "240" and found["tall"] == 240
+    # Each at its own shape: four by three.
+    assert abs(found["tile"] - 320) <= 1
+    room.evaluate("""() => { const size = $('.strip-size-input'); size.value = '150';
         size.dispatchEvent(new Event('input', {bubbles: true})); }""")
     settle(room, 80)
     found = room.evaluate(STRIP)
-    assert abs(found["tile"] - (found["width"] - 6) / 2) <= 1.5
-    assert room.evaluate(KEPT) == ["2"]
-    # A gallery drawn after it shows as many.
+    assert found["tall"] == 150 and abs(found["tile"] - 200) <= 1
+    assert room.evaluate(KEPT) == ["150"]
+    # A gallery drawn after it is as tall.
     another_reply(room)
-    assert room.evaluate(STRIP, -1)["count"] == "2"
-    # A count kept beyond what the row can show is held to what it can.
-    room.evaluate("""() => Object.keys(localStorage).filter((k) => k.endsWith(':plus-gallery-in-view'))
-        .forEach((k) => localStorage.setItem(k, '50'))""")
+    assert room.evaluate(STRIP, -1)["height"] == "150"
+    assert room.evaluate(STRIP, -1)["tall"] == 150
+    # Never taller than four fifths of the window, nor shorter than 64 pixels.
+    assert found["least"] == "64" and found["most"] == "608"
+    room.evaluate("""() => Object.keys(localStorage).filter((k) => k.endsWith(':plus-gallery-height'))
+        .forEach((k) => localStorage.setItem(k, '5000'))""")
     another_reply(room, first=21)
     held = room.evaluate(STRIP, -1)
-    assert held["count"] == held["most"] and int(held["most"]) < 50
-    assert held["tile"] >= 72
-    # No more than its width holds at the least size: the slider says so.
-    assert int(found["most"]) == (found["width"] + 6) // 78
+    assert held["height"] == held["most"] == "608"
+
+
+def test_the_row_moves_by_its_handle_and_keeps_its_place_as_it_grows(room):
+    """Taller pictures are wider ones: the row's place along is kept in proportion, so
+    what was in view stays in view as it grows."""
+    runs(room, 6)
+    room.evaluate("$('.strip-row').scrollLeft = 300")
+    settle(room, 60)
+    room.evaluate("""() => { const size = $('.strip-size-input'); size.value = '300';
+        size.dispatchEvent(new Event('input', {bubbles: true})); }""")
+    settle(room, 80)
+    found = room.evaluate(STRIP)
+    assert found["tall"] == 300 and abs(found["scroll"] - 375) <= 2
 
 
 def test_the_scrubber_moves_the_row_and_says_where_it_is_while_held(room):
@@ -635,6 +656,8 @@ def test_the_mark_says_where_the_cards_run_is_and_brings_it_back(room):
 
 
 def test_a_tap_in_the_row_makes_its_run_the_cards_and_the_row_stays_where_it_was(room):
+    # Short enough that the tile tapped is whole in view, and nothing need move (§97).
+    room.evaluate("forgeAssistant.plus.setGalleryHeight(150)")
     runs(room, 6)
     room.evaluate("$('.strip-row').scrollLeft = 120")
     settle(room, 60)
@@ -661,12 +684,17 @@ def test_a_new_run_while_it_is_open_is_shown_at_the_end(room):
     assert found["scroll"] >= found["room"] - 1
 
 
-def test_a_mouse_wheel_moves_the_row_along(room):
+def test_a_sideways_wheel_moves_the_row_along_and_an_upright_one_never_does(room):
+    """2026-12-21: "I want the scroll to only accept left right scroll or drag actions.
+    right now, it is scrolling left and right with up and down scroll events!" """
     runs(room, 6)
     at_start(room)
     at = centre(room, ".strip-row")
     room.mouse.move(at["x"], at["y"])
     room.mouse.wheel(0, 150)
+    settle(room, 120)
+    assert room.evaluate(STRIP)["scroll"] == 0
+    room.mouse.wheel(150, 0)
     settle(room, 120)
     assert room.evaluate(STRIP)["scroll"] == 150
 

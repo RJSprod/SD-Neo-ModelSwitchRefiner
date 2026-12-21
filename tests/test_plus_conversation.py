@@ -141,7 +141,8 @@ class Model:
         return content
 
 
-GUIDE_ON_WIRE = re.compile(r"\[How to prompt @[^\]\n]*\][\s\S]*?\n\n(?=<macro)")
+GUIDE_ON_WIRE = re.compile(r'<guide of="@[^"\n]*">\n' + re.escape(mc_plus.GUIDE_SAID)
+                           + r'[\s\S]*?</guide>\n\n(?=<macro)')
 """A chosen macro's guide as a reply's wire has it, before its call
 (``mc_llm_conversation_ops._with_lookups``)."""
 

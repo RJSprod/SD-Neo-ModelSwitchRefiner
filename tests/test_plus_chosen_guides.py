@@ -16,7 +16,10 @@ is turned, thats when the model should be instructed to build BBOX prompts"; the
   language model is not on Forge's card, and the saved reply keeps that job, or it is
   stopped;
 - write-ahead: a call that still needs the refine pass has it written ahead of its lane;
-- re-rolls: a re-roll reads the guides its reply was written with.
+- re-rolls: a re-roll reads the guides its reply was written with;
+- a guide is in a tag of its own on the wire, and one the model writes itself is never
+  shown or kept, nor its example call run (2026-12-21: "i am seeing my "how to prompt"
+  system prompt show up in replies more often!").
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from test_plus_conversation import (chats, current, key_of, macro, plus, rest_of
                                     snapshot, store, thread)
 
 GUIDE_MARK = "[How to prompt @krea.cat"
+WIRE_MARK = '<guide of="@krea.cat">'
 
 
 class Model:
@@ -119,13 +123,16 @@ class TestTheChosenGuide:
     def test_is_the_macro_s_guide(self, plus):
         macro("krea.cat")
         guide = mc_plus.chosen_guide(key_of(plus), "krea.cat")
-        assert guide.startswith(GUIDE_MARK)
+        # In a tag of its own, which says it is not the reply's: its call follows it.
+        assert guide.startswith(f"{WIRE_MARK}\n{mc_plus.GUIDE_SAID}\n{GUIDE_MARK}")
+        assert guide.endswith("\n</guide>")
+        assert "Call it in your reply" not in guide
         assert mc_plus_layout.LAYOUT_REMINDER not in guide
 
     def test_with_bbox_a_layout_macro_is_reminded_of_its_layout(self, plus):
         macro("krea.cat")
         guide = mc_plus.chosen_guide(key_of(plus), "krea.cat", bbox=True)
-        assert guide.endswith(mc_plus_layout.LAYOUT_REMINDER)
+        assert guide.endswith(mc_plus_layout.LAYOUT_REMINDER + "\n</guide>")
 
     def test_none_for_a_fixed_prompt_or_no_macro(self, plus):
         macro("krea.fixed", prompt={"mode": macros.FIXED, "text": "a red barn"})
@@ -148,9 +155,9 @@ class TestThePause:
         assert then.prefilled and then.thinking == {}
         prefill = then.messages[-1]
         assert prefill["role"] == "assistant"
-        before, after = prefill["content"].split(GUIDE_MARK)
+        before, after = prefill["content"].split(WIRE_MARK)
         assert before == "Here.\n"
-        assert after.endswith('\n\n<macro name="krea.cat"')
+        assert after.endswith('</guide>\n\n<macro name="krea.cat"')
         # The thread keeps the reply as written: no guide.
         assert saved_reply(plus) == reply
         assert GUIDE_MARK not in saved_reply(plus)
@@ -167,7 +174,7 @@ class TestThePause:
         monkeypatch.setattr(ops, "_publish", publish)
         Model(monkeypatch, ['Here.\n<macro name="krea.cat">a grey cat</macro>'])
         send(plus, "draw me a cat")
-        assert published and not [text for text in published if GUIDE_MARK in text]
+        assert published and not [text for text in published if GUIDE_MARK in text or "<guide" in text]
 
     def test_once_a_macro_and_never_for_one_your_message_named(self, plus, monkeypatch):
         macro("krea.cat")
@@ -188,6 +195,60 @@ class TestThePause:
         said = [record.getMessage() for record in caplog.records if "chose @" in record.getMessage()]
         assert said and all("krea.cat" not in line and mc_plus.logged("krea.cat") in line
                             for line in said)
+
+
+# --------------------------------------------------- a guide the model writes --
+
+OWN_BRACKETED = ("[How to prompt @krea.dog (Krea 2, new image)]\nDescribe the dog's coat.\n"
+                 'Call it in your reply as <macro name="krea.dog">the prompt</macro>.\n\n')
+OWN_TAGGED = ('<guide of="@krea.dog">\nDescribe the dog\'s coat. <macro name="krea.dog">x</macro>\n'
+              "</guide>\n\n")
+
+
+class TestAGuideTheModelWrites:
+    """The model, given a guide in its own words before its first call, may write one
+    of its own before the next: it is never shown or kept, its example call is not
+    called, and the macro's real guide goes before its real call."""
+
+    @pytest.mark.parametrize("own", [OWN_BRACKETED, OWN_TAGGED], ids=["bracketed", "tagged"])
+    def test_is_taken_out_of_the_reply(self, plus, monkeypatch, own):
+        macro("krea.cat")
+        macro("krea.dog")
+        published = []
+        real = ops._publish
+
+        def publish(operation, kind, **fields):
+            published.append(str(fields.get("text") or ""))
+            return real(operation, kind, **fields)
+
+        monkeypatch.setattr(ops, "_publish", publish)
+        model = Model(monkeypatch, ['Here.\n<macro name="krea.cat">a grey cat</macro>\n', own[:30],
+                                    own[30:], '<macro name="krea.dog">a brown dog</macro>\nDone.'])
+        send(plus, "draw me a cat and a dog")
+
+        assert saved_reply(plus) == ('Here.\n<macro name="krea.cat">a grey cat</macro>\n'
+                                     '<macro name="krea.dog">a brown dog</macro>\nDone.')
+        assert not [text for text in published if "How to prompt" in text or "guide" in text]
+        # Two guides given, each before its real call: none for the example.
+        assert len(model.replies) == 3
+        last = model.replies[-1].messages[-1]["content"]
+        assert last.endswith('</guide>\n\n<macro name="krea.dog"')
+        assert last.count('<guide of="@krea.dog">') == 2 - (own is OWN_BRACKETED)
+        assert len(reply_jobs(plus)) == 2
+
+    def test_what_is_held_back_while_it_may_still_be_one(self):
+        for text in ("Here.\n<gui", "Here.\n[How to p", "Here.\n[How to prompt @krea.dog (Kr",
+                     'Here.\n<guide of="@krea.dog"', 'Here.\n<guide of="@krea.dog">\nDescribe'):
+            assert mc_plus.guides_held(text) == "Here.\n", text
+        for text in ("a [b] c", "so a < b", "Here [Howl]", "<b>bold</b>"):
+            assert mc_plus.guides_held(text) == text
+
+    def test_a_re_roll_reads_no_call_out_of_one(self):
+        written = ('<macro name="krea.cat">a grey cat</macro>\n' + OWN_BRACKETED
+                   + '<macro name="krea.dog">a brown dog</macro>')
+        found = mc_plus.calls(mc_plus.without_guides(written))
+        assert [(call["name"], call["prompt"]) for call in found] == [
+            ("krea.cat", "a grey cat"), ("krea.dog", "a brown dog")]
 
 
 # ---------------------------------------------------------------- early start --
@@ -389,9 +450,9 @@ class TestReroll:
         macro("krea.cat")
         prefill = 'Here you are.\n<macro name="krea.cat">'
         guided = mc_plus.guided_prefill(key_of(plus), prefill)
-        before, after = guided.split(GUIDE_MARK)
+        before, after = guided.split(WIRE_MARK)
         assert before == "Here you are.\n"
-        assert after.endswith('\n\n<macro name="krea.cat">')
+        assert after.endswith('</guide>\n\n<macro name="krea.cat">')
 
     def test_not_for_a_macro_the_message_named(self, plus):
         macro("krea.cat")
@@ -404,7 +465,7 @@ class TestReroll:
         prefill = '<macro name="krea.cat">'
         guided = mc_plus.guided_prefill(key_of(plus), prefill, named=["krea.cat"],
                                         calling=["krea.cat", "krea.dog"])
-        assert guided.startswith("[How to prompt @krea.dog")
+        assert guided.startswith('<guide of="@krea.dog">')
         assert guided.endswith('\n\n<macro name="krea.cat">')
 
     def test_the_request_carries_the_message_s_guides(self, plus, monkeypatch):

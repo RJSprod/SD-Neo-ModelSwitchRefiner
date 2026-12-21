@@ -1,4 +1,5 @@
-"""Conversation+'s Settings on the page, In view, and a lone picture's size (docs/28 §44).
+"""Conversation+'s Settings on the page, Picture height, and a lone picture's size (docs/28
+§44, §97).
 
 2026-12-12: "Let's go ahead and start to work on that conversation plus settings menu. I
 want this to be a very lightweight version of the conversation button we currently have
@@ -8,7 +9,9 @@ needs to be configurable. It's too big right now. I want that size to be in sync
 the size of media that appears in the gallery view. Height-wise, with fixed aspect
 ratio, just scale it. Remember, this is supposed to be compact. So if it's going to be
 dynamic now, let's make it dynamic to that slider That's off page when not on gallery
-view."
+view." And 2026-12-21: "The scrubber that changes the size is no good for this page. Lets
+just put a smooth size scrubber. It should keep the aspect ratios and grow / shrink the
+height of that gallery row ... There needs to be a reasonable minimum and max."
 
 The room is drawn as ``test_plus_page`` draws it, with the real pop-over.
 """
@@ -19,6 +22,7 @@ from test_plus_learn_page import SMALL, serve_guide
 from test_plus_page import browser, job, page, reply_with, settle  # noqa: F401
 
 LAYER = ".mc-sheet-layer[data-sheet=\"plus-settings\"]"
+HEIGHT_KEY = "forge-assistant:/:plus-gallery-height"
 IN_VIEW_KEY = "forge-assistant:/:plus-gallery-in-view"
 
 CONTROLS = [
@@ -89,7 +93,7 @@ def test_the_gear_beside_new_thread_opens_settings_for_the_character(page):
     assert found["title"] == "Settings"
     assert found["rows"] == [["Temperature", False, "0.8", "0.80"], ["Top-k", True, "12", "12"],
                              ["Top-p", False, "0.95", "0.95"], ["Reply length", False, "8192", ""],
-                             ["In view", False, "3", "3"]]
+                             ["Picture height", False, "240", "240 px"]]
     assert found["model"] == "Unchanged ones are Qwen4 27B's own."
     assert found["reset"] is False, "one of them is Ada's own"
     assert page.evaluate("requests('GET', '/plus/settings').map((c) => c[2])") == [
@@ -192,7 +196,7 @@ def test_a_second_press_of_the_gear_opens_nothing_more(page):
     assert page.evaluate("document.querySelectorAll('%s').length" % LAYER) == 1
 
 
-# ------------------------------------------------------------------ In view --
+# ----------------------------------------------------------- Picture height --
 
 OUT = "/model-chain/conversation/v2/plus/output/{}/1"
 
@@ -225,12 +229,18 @@ def a_lone_picture_and_a_row(page):
 
 SIZES = """() => { const [lone, row] = $$('.job');
     const picture = lone.querySelector('.job-strip .strip-item img');
-    const items = row.querySelectorAll('.strip-row .strip-item');
+    const frame = row.querySelector('.strip-row .strip-item .job-frame');
+    const size = row.querySelector('.strip-size-input');
     return {lone: Math.round(picture.getBoundingClientRect().height),
             wide: Math.round(picture.getBoundingClientRect().width),
-            tile: Math.round(items[0].getBoundingClientRect().width),
-            count: row.querySelector('.strip-size-input').value,
+            tile: Math.round(frame.getBoundingClientRect().height),
+            tileWide: Math.round(frame.getBoundingClientRect().width),
+            height: size.value, least: size.min, most: size.max,
             tiles: lone.querySelectorAll('.strip-item').length}; }"""
+
+
+def kept(page):
+    return page.evaluate("localStorage.getItem('%s')" % HEIGHT_KEY)
 
 
 def test_a_lone_picture_is_as_tall_as_a_picture_of_a_row_of_runs(page):
@@ -238,44 +248,48 @@ def test_a_lone_picture_is_as_tall_as_a_picture_of_a_row_of_runs(page):
 
     found = page.evaluate(SIZES)
 
-    assert found["tiles"] == 1 and found["count"] == "3"
-    assert abs(found["lone"] - found["tile"]) <= 1
-    assert abs(found["wide"] - found["lone"]) <= 1, "a tile of its gallery: as wide as it is tall"
+    assert found["tiles"] == 1 and found["height"] == "240"
+    assert found["lone"] == found["tile"] == 240
+    # Each at its own shape: four by three, as the pictures are.
+    assert abs(found["wide"] - 320) <= 1 and abs(found["tileWide"] - 320) <= 1
 
 
-def test_in_view_in_settings_sizes_every_row_and_lone_picture_at_once(page):
+def test_picture_height_in_settings_sizes_every_row_and_lone_picture_at_once(page):
     a_lone_picture_and_a_row(page)
     serve_settings(page)
-    before = page.evaluate(SIZES)
     settings(page)
 
-    page.evaluate("""() => { const range = document.querySelector('%s .mc-plus-settings-in-view input');
-        range.value = '2'; range.dispatchEvent(new Event('input')); }""" % LAYER)
+    page.evaluate("""() => { const range = document.querySelector('%s .mc-plus-settings-height input');
+        range.value = '150'; range.dispatchEvent(new Event('input')); }""" % LAYER)
     settle(page, 150)
 
     found = page.evaluate(SIZES)
-    assert page.evaluate("localStorage.getItem('%s')" % IN_VIEW_KEY) == "2"
-    assert found["count"] == "2" and found["tile"] > before["tile"]
-    assert abs(found["lone"] - found["tile"]) <= 1
-    assert page.evaluate("document.querySelector('%s .mc-plus-settings-in-view .mc-plus-settings-value')"
-                         ".textContent" % LAYER) == "2"
+    assert kept(page) == "150"
+    assert found["height"] == "150" and found["lone"] == found["tile"] == 150
+    assert abs(found["wide"] - 200) <= 1 and abs(found["tileWide"] - 200) <= 1
+    assert page.evaluate("document.querySelector('%s .mc-plus-settings-height .mc-plus-settings-value')"
+                         ".textContent" % LAYER) == "150 px"
 
 
-def test_more_in_view_than_fit_is_what_fits_for_a_lone_picture_as_for_a_row(page):
+def test_the_height_is_held_between_its_least_and_the_windows_most(page):
     a_lone_picture_and_a_row(page)
-    page.evaluate("document.getElementById('mc-plus-room').style.width = '300px'")
-    settle(page, 200)
     serve_settings(page)
     settings(page)
-    most = page.evaluate("$$('.job')[1].querySelector('.strip-size-input').max")
-    assert page.evaluate("document.querySelector('%s .mc-plus-settings-in-view input').max" % LAYER) == most
-
-    page.evaluate("forgeAssistant.plus.setInView(8)")
-    settle(page, 200)
-
     found = page.evaluate(SIZES)
-    assert found["count"] == most and int(most) < 8
-    assert abs(found["lone"] - found["tile"]) <= 1
+    # The most: four fifths of the window's height (760), under 720 pixels.
+    assert found["least"] == "64" and found["most"] == "608"
+    assert page.evaluate("document.querySelector('%s .mc-plus-settings-height input').max" % LAYER) == "608"
+
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(5000)")
+    settle(page, 200)
+    found = page.evaluate(SIZES)
+    assert kept(page) == "720" and found["height"] == "608"
+    assert found["lone"] == found["tile"] <= 608
+
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(10)")
+    settle(page, 200)
+    found = page.evaluate(SIZES)
+    assert kept(page) == "64" and found["height"] == "64" and found["lone"] == found["tile"] == 64
 
 
 def test_the_rows_own_slider_sizes_the_lone_picture_too(page):
@@ -286,13 +300,24 @@ def test_the_rows_own_slider_sizes_the_lone_picture_too(page):
         const gallery = lone.querySelector('.job-strip');
         const before = gallery.style.getPropertyValue('--strip-tile');
         const size = row.querySelector('.strip-size-input');
-        size.value = '1'; size.dispatchEvent(new Event('input'));
+        size.value = '300'; size.dispatchEvent(new Event('input'));
         return [before, gallery.style.getPropertyValue('--strip-tile')]; }""")
     settle(page, 150)
 
-    assert float(at_once[:-2]) > float(before[:-2])
+    assert (before, at_once) == ("240px", "300px")
     found = page.evaluate(SIZES)
-    assert found["count"] == "1" and abs(found["lone"] - found["tile"]) <= 1
+    assert found["height"] == "300" and found["lone"] == found["tile"] == 300
+
+
+def test_a_count_kept_by_an_earlier_build_becomes_the_height_it_showed(page):
+    """In view, the number of pictures across a row, is the height a picture of that row
+    had: worked out once from the first row drawn, and kept as the height."""
+    page.evaluate("localStorage.setItem('%s', '2')" % IN_VIEW_KEY)
+    a_lone_picture_and_a_row(page)
+    found = page.evaluate(SIZES)
+    width = page.evaluate("$$('.job')[1].querySelector('.strip-row').clientWidth")
+    assert abs(int(kept(page)) - (width - 6) / 2) <= 1
+    assert found["height"] == kept(page)
 
 
 def test_a_card_is_drawn_at_its_size_from_its_first_frame(page):
@@ -307,32 +332,33 @@ def test_a_card_is_drawn_at_its_size_from_its_first_frame(page):
     assert tile.endswith("px") and float(tile[:-2]) > 0
 
 
-def test_a_lone_picture_under_240_pixels_keeps_its_saves_to_glyphs(page):
+def test_a_lone_picture_keeps_its_saves_to_glyphs(page):
     """A lone picture is a tile of its reply's gallery now (docs/28 §91.4), and keeps its
     saves to their glyphs as a tile does. The card's own picture, which showed their words
     from 240 pixels (`compact-media`), is gone with one gallery a reply."""
     a_lone_picture_and_a_row(page)
     found = page.evaluate("""() => { const card = $$('.job')[0];
         const save = card.querySelector('.job-strip .strip-item .job-save');
-        return {tile: parseFloat(card.querySelector('.job-strip').style.getPropertyValue('--strip-tile')),
-                size: getComputedStyle(save).fontSize,
+        return {size: getComputedStyle(save).fontSize,
                 glyph: getComputedStyle(save, '::before').content}; }""")
-    assert found["tile"] < 240
     assert found["size"] == "0px" and found["glyph"] not in ("none", "normal", "")
 
 
-def test_a_narrower_card_is_sized_again_when_it_narrows(page):
+def test_a_row_narrower_than_a_picture_shows_it_whole(page):
     a_lone_picture_and_a_row(page)
     before = page.evaluate(SIZES)
     # A size written in the observer's own notification is a loop the browser reports.
     page.evaluate("""() => window.addEventListener('error', (event) => {
         if (/ResizeObserver/.test(String(event.message))) window.loopErrors = (window.loopErrors || 0) + 1; })""")
-
-    page.evaluate("document.getElementById('mc-plus-room').style.width = '520px'")
+    page.evaluate("document.getElementById('mc-plus-room').style.width = '300px'")
     settle(page, 250)
 
     found = page.evaluate(SIZES)
-    assert found["tile"] < before["tile"] and abs(found["lone"] - found["tile"]) <= 1
+    width = page.evaluate("$$('.job')[0].querySelector('.strip-row').clientWidth")
+    # As wide as the row, at its own shape: shorter than the height asked for.
+    assert found["wide"] <= width and found["lone"] < before["lone"]
+    assert abs(found["lone"] - found["wide"] * 3 / 4) <= 1
+    assert abs(found["lone"] - found["tile"]) <= 1
     assert page.evaluate("window.loopErrors || 0") == 0
 
 

@@ -2986,7 +2986,7 @@ def _reroll_pass(jobs: list) -> dict:
                     for job in jobs:
                         _live(job, status=REROLL_WRITING, progress=None)
                 pieces.append(str(event.text or ""))
-                if not closed and len(mc_plus.CLOSE.findall("".join(pieces))) >= wanted:
+                if not closed and len(mc_plus.CLOSE.findall(mc_plus.without_guides("".join(pieces)))) >= wanted:
                     closed = True
                     token.cancel()
             elif event.kind in (sessions.DONE, sessions.CANCELLED, sessions.FAILED):
@@ -3002,7 +3002,8 @@ def _reroll_pass(jobs: list) -> dict:
         return {}
     opening = mc_plus.TAG.match(prefill, prefill.rfind("<"))
     whole = (opening.group(0) if opening else "") + "".join(pieces)
-    again = mc_plus.calls(whole)
+    # A guide the model wrote between the calls is not theirs: its example call least of all.
+    again = mc_plus.calls(mc_plus.without_guides(whole))
     answered = {}
     for job in jobs:
         index = int(job.get("step") or 0) - low

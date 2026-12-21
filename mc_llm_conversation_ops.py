@@ -3537,7 +3537,7 @@ def _with_lookups(operation: Operation, plan: dict):
     resumed = False
 
     def page_text(text):
-        return mc_plus.opening_held(notes.shown_so_far(text))
+        return mc_plus.opening_held(mc_plus.guides_held(notes.shown_so_far(text)))
 
     def next_opening(part, after):
         """The first call opened in ``part`` from ``after`` on whose macro has no guide
@@ -3547,7 +3547,7 @@ def _with_lookups(operation: Operation, plan: dict):
             return None
         for match in mc_plus.OPENING.finditer(part, after):
             name = mc_plus.opening_name(match).lstrip("@").lower()
-            if not name or name in guided:
+            if not name or name in guided or mc_plus.in_guide(part, match.start()):
                 continue
             try:
                 guide = mc_plus.chosen_guide(operation.key, name, history, bbox=bbox)
@@ -3623,7 +3623,7 @@ def _with_lookups(operation: Operation, plan: dict):
                     if now.startswith(shown) and len(now) > len(shown):
                         yield sessions.Event(sessions.CHUNK, now[len(shown):])
                         shown = now
-                    early.saw(notes.without_lookups(done_raw + part))
+                    early.saw(mc_plus.without_guides(notes.without_lookups(done_raw + part)))
                     continue
                 if event.kind in (sessions.DONE, sessions.CANCELLED, sessions.FAILED):
                     ended = event
@@ -3678,7 +3678,7 @@ def _with_lookups(operation: Operation, plan: dict):
             request = _continued(base, done_wire, len(done_raw))
             resumed = True
             continue
-        whole = notes.without_lookups(done_raw + part)
+        whole = mc_plus.without_guides(notes.without_lookups(done_raw + part))
         if whole.startswith(shown) and len(whole) > len(shown):
             yield sessions.Event(sessions.CHUNK, whole[len(shown):])
             shown = whole
@@ -3687,7 +3687,8 @@ def _with_lookups(operation: Operation, plan: dict):
         if ended.kind == sessions.DONE:
             # After a lookup, a guide or a hold the reply is the parts the page was given, not
             # the last part's own text (_execute reads ``streamed`` for an empty one).
-            text = "" if looked or given or went_on else notes.without_lookups(ended.text)
+            text = ("" if looked or given or went_on
+                    else mc_plus.without_guides(notes.without_lookups(ended.text)))
             yield sessions.Event(sessions.DONE, text, data=ended.data)
             return
         yield ended

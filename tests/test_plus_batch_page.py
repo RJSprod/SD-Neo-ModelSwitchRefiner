@@ -121,15 +121,17 @@ def test_a_batch_is_small_copies_in_the_gallery_a_tile_each(page):
     reply's gallery holds every picture as a small copy in one row, a tile each
     (docs/28 §91.4); the whole picture is full screen's and a save's (below)."""
     with_pictures(page)
+    # Short, so the whole row is near the view once the wheel has brought its start (§97).
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(80)")
     shown(page, ["j1", "j2"], {"j1": batch("j1", 8, size=(4, 2)), "j2": batch("j2", 1, call="j2", first=9)},
           '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
     # The row opens on the card's run, the newest, at its right end: the tiles near it
-    # first, and the rest as the reader's wheel over the row brings them near.
+    # first, and the rest as the reader's sideways wheel over the row brings them near.
     page.wait_for_function("$$('.strip-item .job-out img[src]').length >= 3")
     box = page.evaluate("(() => { const r = $('.strip-row').getBoundingClientRect(); "
                         "return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
     page.mouse.move(box["x"], box["y"])
-    page.mouse.wheel(0, -4000)
+    page.mouse.wheel(-4000, 0)
     page.wait_for_function("$$('.strip-item .job-out img[src]').length === 9")
     found = page.evaluate("""() => { const tiles = [...$$('.strip-item .job-out')];
         const boxes = tiles.map((t) => t.getBoundingClientRect());
@@ -156,13 +158,13 @@ def test_a_tile_asks_for_its_copy_only_as_it_comes_near_the_view(page):
     settle(page, 200)
     near = len(page.evaluate("asked('small')"))
     assert 0 < near < 100
-    # Moved through the whole batch by the reader's wheel over the gallery's row, every
+    # Moved through the whole batch by the reader's sideways wheel over the gallery's row, every
     # one is asked for, once.
     box = page.evaluate("(() => { const r = $('.strip-row').getBoundingClientRect(); "
                         "return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
     page.mouse.move(box["x"], box["y"])
     for _ in range(60):
-        page.mouse.wheel(0, 400)
+        page.mouse.wheel(400, 0)
         settle(page, 40)
     page.wait_for_function("asked('small').length === 100")
     assert len(set(page.evaluate("asked('small')"))) == 100

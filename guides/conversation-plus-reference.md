@@ -23,8 +23,8 @@ Conversation+ is a conversation with your character in which the character can m
 
 The room's head and its bar are one top bar over the top of the conversation. The conversation takes the whole room, from Forge's tab bar to the bottom of the window; LLM Studio's own bar is not drawn while Conversation+ shows, and its **☰** and model chip (such as "● Loaded") are at the two ends of the head instead.
 
-- The top bar is put away until you ask for it. Drag the conversation down with a finger and hold it there for a second, and the bar slides down over the conversation; a pull let go sooner, or a quick flick, shows nothing. With a mouse, keep the wheel (or the scroll bar) going back for a second. A key that goes back (Page Up, Home, ↑) shows it at once.
-- Anything you do that takes the conversation forward -- a finger dragged up, the wheel turned forward, a key -- puts the bar away, and so does coming to the newest message. Pictures arriving while you read never put it away.
+- The top bar is put away until you ask for it. Keep scrolling for a second -- a finger pulled down and held, the wheel or the scroll bar either way, an arrow key held down -- and the bar slides down over the conversation; a quick flick or a single turn shows nothing. A key that goes back (Page Up, Home, ↑) shows it at once.
+- A new scroll forward -- a finger dragged up, the wheel, a key -- puts the bar away, and so does coming to the newest message; a bar asked for there stays until you scroll again. Pictures arriving never put it away.
 - It stays while the conversation is too short to scroll, and while one of its controls has the keyboard.
 - The status line and the **Last:** line are never in it: they stay over the box you write in.
 - Messages fade out at the top and bottom edges of the conversation rather than stop at a hard line.
@@ -92,7 +92,7 @@ You have no macros. The banner offers **Macros…**.
 > <CHARACTER> writes with the model's defaults again.
 
 - **Reply length** offers 512 to 131,072 tokens, never longer than the context the model runs at. Where nothing names a length, a reply is up to 8,192 tokens.
-- **In view**, under **Pictures**, is the reply gallery's **In view**: how many pictures fit across a card. A lone picture or video is as tall as one of them (see *A reply's gallery*).
+- **Picture height**, under **Pictures**, is the reply gallery's height slider (see *A reply's gallery*).
 - **Done** closes it.
 
 ### Conversation+ threads are a bank of their own
@@ -858,7 +858,8 @@ A reply has one card, whatever its macros made. Along its top is its gallery: ev
 - As soon as the reply names a macro, the gallery has a frame for each picture that call will make (the bar's Batch size), at the picture's shape, saying "Waiting for image…" or "Waiting for video…". Only that reply's own picture fills the frame, never one from an earlier reply or version, and the frame stays until the picture has loaded. Frames are only added and filled, never drawn again or taken out.
 - A tap on a picture selects it. The card under the gallery is the selected picture's run: its macro, its status, **Its prompt**, its size and seed line, and its buttons. Until you tap one, the selection follows the run being made. Again and Re-roll prompt hand it back to the run being made.
 - **Stop all images** (or videos) stays on the card while any run of the reply is still to be made, whichever is selected.
-- **In view** sets how many pictures the gallery shows at once, from 1 to as many as fit at 72 pixels each, 3 to start. It is kept by this browser. With more than one picture, a scrubber on the gallery's side moves along it; a swipe or the wheel moves it too.
+- The card's macro, status, prompt and buttons are hidden until a tap on the empty space around its pictures; a second tap hides them. A card waiting for **Run** always shows them.
+- The slider under the gallery sets its pictures' height, 64 to 720 pixels (at most 80% of the conversation), 240 to start, each keeping its shape; this browser keeps it. A lone picture is that tall. A scrubber under the gallery moves along it, as do a swipe and a sideways wheel; an upright wheel scrolls the conversation.
 - The selected picture has a short bar under it. A run that made nothing says "Nothing made".
 - The gallery follows the run being made until you move it by hand.
 - A call is set up as soon as its macro is named: its place in the queue taken, its pictures and size read. It says "Its prompt is being written…" until its call closes, then starts.

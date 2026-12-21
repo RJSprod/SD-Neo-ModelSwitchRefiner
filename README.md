@@ -6005,7 +6005,12 @@ before the call, and the reply goes on and finishes the call written that way
 (2026-12-20: "If the model chooses the macro, i want it to use the how to
 prompt from that macro as well"), once a macro a reply, at most eight macros;
 the status line says *Reading how to prompt the macro it chose…* for that
-moment, and the page and the thread never see the guide. A call the reply wrote
+moment, and the page and the thread never see the guide. On the wire it is in a
+`<guide of="@NAME">` tag whose first line says it is not part of the reply, and a guide
+the model writes itself -- in that tag, or as a message's *[How to prompt @NAME ...]* --
+is taken out of what the page shows and the thread keeps, and its example call is never
+run (2026-12-21: "i am seeing my "how to prompt" system prompt show up in replies more
+often!"; [docs/28 §97.5](docs/28-conversation-plus.md)). A call the reply wrote
 with words of its own runs those words as written, whichever macro it named, so
 the calls of one reply run back to back with no pass of the model between them
 (2026-12-14). The guide reaches the model in a second, short question only for
@@ -6207,10 +6212,19 @@ right end. The card under it is the selected picture's run: its macro, its statu
 being made until you tap one; then it stays on yours until you press Again or
 Re-roll prompt. **Stop all images** (or videos) stays on the card while any of the
 reply's runs is still to be made, whichever is selected. With more than one picture,
-the Clipboard's scrubber on its side moves the gallery along, and **In view**, a
-slider over it, says how many show at once, from 1 to as many as fit, 3 until you
-change it, kept by this browser. A tap selects, a double tap shows full screen, a hold
-attaches. The gallery's pictures are small copies, asked for only as they come near.
+the Clipboard's scrubber on its side moves the gallery along, and so do a swipe and a
+sideways wheel; an upright wheel over it scrolls the conversation (2026-12-21: "I want
+the scroll to only accept left right scroll or drag actions"). **Picture height**, a
+slider under the gallery, makes every picture taller or shorter as it moves, each at
+its own shape, from 64 to 720 pixels and never more than four fifths of the window,
+240 until you change it, kept by this browser ("Lets just put a smooth size scrubber.
+It should keep the aspect ratios and grow / shrink the height of that gallery row").
+The card's macro, status, prompt and buttons are hidden until you tap the space around
+its pictures, and the next tap there hides them ("hidden by default, and only see it
+when reveal it by tapping on blank space in that black gallery background area");
+a card waiting for **Run** always shows them. A tap on a picture selects, a double tap
+shows full screen, a hold attaches. The gallery's pictures are small copies, asked for
+only as they come near ([docs/28 §97](docs/28-conversation-plus.md)).
 
 **Drawn as soon as it is known, and kept** (2026-12-21: "as soon as the structure of
 the reply is known, the UI should be painted on display and filled with waiting state
@@ -6505,10 +6519,11 @@ head and its bar are one top bar laid over the top of the conversation, which ta
 whole room from Forge's tab bar to the bottom of the window: LLM Studio's own bar is not
 drawn while Conversation+ shows, and its **☰** and model chip are at the two ends of the
 head. The top bar is put away until it is asked for: a finger dragging the conversation
-down and held for a second, a wheel or the scroll bar kept going back for a second, or a
-key that goes back (2026-12-17: "Drag down makes it appear, drag up make is hide ... only
-appear when i drag down and hold for 1 second"). Whatever the reader does that takes it
-forward puts it away again, and so does the newest message -- never the room keeping their
+down and held for a second, a wheel or the scroll bar kept going either way for a second,
+a key held down, or a key that goes back (2026-12-17: "Drag down makes it appear, drag up
+make is hide ... only appear when i drag down and hold for 1 second"; 2026-12-21: "Any
+scroll down that continues input for 1 second"). A new scroll forward puts it away again,
+and so does the newest message unless it was asked for there -- never the room keeping their
 place as pictures come; it stays while there is nothing to scroll, and while one of its
 controls has the keyboard. The status line and the **Last:** line are not in it: they
 stay over the box you write in ("i still need the status bar for the conversation").
@@ -6568,7 +6583,7 @@ model that thinks. They are the character's, the same in every Conversation+ thr
 them and in their Learn conversation; LLM Studio's Conversation keeps its own. A setting you
 have not changed is the model's default, and **Back to the model's defaults** forgets the
 ones you changed. They are kept in `plus-generation.json` in the LLM data folder, a set a
-character. **In view** under **Pictures** is the reply gallery's own (above)
+character. **Picture height** under **Pictures** is the reply gallery's own (above)
 ([docs/28 §44](docs/28-conversation-plus.md)).
 
 **This conversation's prompt** (2026-12-18: "a token visualizer that i can access in
@@ -6593,9 +6608,9 @@ by what it takes. Settings counts once, as it opens
 **A picture's size** (2026-12-12: "I want that size to be in sync with the size of media
 that appears in the gallery view. Height-wise, with fixed aspect ratio"). A card's lone
 picture or video is as tall as a picture of its row
-of runs would be at the card's width, its own shape kept. So **In view**, on a row or in
-Settings, sizes both at once, in Conversation+, the Forge Assistant's panel and the WanGP
-studio, and this browser keeps it. It was up to 22 em tall. A picture smaller than 240
+of runs would be at the card's width, its own shape kept. So **Picture height**, under a
+gallery or in Settings, sizes both at once, in Conversation+, the Forge Assistant's panel and
+the WanGP studio, and this browser keeps it. It was up to 22 em tall. A picture smaller than 240
 pixels keeps its **⬇** and **💾** to their glyphs.
 
 **Longer replies, and a call that was cut off** (2026-12-12: "512 tokens is, by default, is

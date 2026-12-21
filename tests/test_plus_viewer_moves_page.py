@@ -38,9 +38,9 @@ def drawn(page, with_jobs=None, messages=None):
         fake.picture = (address) => address.indexOf('/output/j6/') !== -1
             ? (calls.push(['picture', address]), Promise.resolve(window.clip)) : own(address); }""")
     page.evaluate("openPlus()")
-    # Three to a row: the reply's whole gallery in view at once (docs/28 §91.4), each of
-    # its pictures and its video there to be opened.
-    page.evaluate("forgeAssistant.plus.setInView(3)")
+    # Short enough for three across: the reply's whole gallery in view at once (docs/28
+    # §91.4, §97), each of its pictures and its video there to be opened.
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(120)")
     page.evaluate("([plus, rows]) => setPlus(plus, rows)",
                   [{"on": True, "jobs": with_jobs or jobs()}, messages or rows()])
     settle(page, 150)

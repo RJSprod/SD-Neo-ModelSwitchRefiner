@@ -45,13 +45,17 @@
     // The room's top bar (`wireBar`): the slack at the conversation's end, and the
     // attribute that hides LLM Studio's own bar.
     const BAR_SLACK_PX = 4;
-    // The bar comes only when the reader pulls the conversation back and holds it there
-    // for a second (2026-12-17: "only appear when i drag down and hold for 1 second"):
-    // a finger moved down this far and still on the glass, or a wheel turned back with no
-    // gap longer than this, for that long. Anything that takes it forward puts it away.
+    // The bar comes when the reader pulls the conversation back and holds it there for a
+    // second (2026-12-17: "only appear when i drag down and hold for 1 second"): a finger
+    // moved down this far and still on the glass; or when they keep scrolling either way
+    // for that long (2026-12-21: "lets also add scrolling down for one second. Any scroll
+    // down that continues input for 1 second") -- a wheel, the scroll bar or a key held,
+    // with no gap longer than this. A new scroll forward puts it away.
     const BAR_HOLD_MS = 1000;
     const BAR_DRAG_PX = 12;
     const BAR_WHEEL_GAP_MS = 300;
+    // Keys that take the conversation back show the bar at once; these go forward.
+    const BAR_FORWARD_KEYS = ["ArrowDown", "PageDown", "End"];
     const FULL_ATTRIBUTE = "data-mc-plus-full";
 
     /** One of LLM Studio's own buttons, by its id. */
@@ -162,15 +166,24 @@
     const HOLD_TAIL_MS = 1000;
     // The chip's copy of an attached picture: its longest side.
     const THUMB_SIDE = 160;
-    // Again's runs in one row (2026-12-10: "for all the "again", i want the ability to
-    // see it as a gallery all in one view, with the scrubber that we have on clipboard,
-    // let me see the row and be able to size it for number of images but transposed for
-    // left right scroll instead of up down"): how many pictures the row shows at once,
-    // kept by this browser, and the least a picture in it is drawn at; the gap between
-    // them; and the scrubber's least handle, Mini Paint NEO's Clipboard's.
-    const GALLERY_KEY = "plus-gallery-in-view";
-    const GALLERY_DEFAULT = 3;
-    const GALLERY_MIN_TILE = 72;
+    // A reply's gallery, one row (2026-12-10: "for all the "again", i want the ability to
+    // see it as a gallery all in one view, with the scrubber that we have on clipboard
+    // ... transposed for left right scroll instead of up down"), as tall as one smooth
+    // slider says (2026-12-21: "The scrubber that changes the size is no good for this
+    // page. Lets just put a smooth size scrubber. It should keep the aspect ratios and grow
+    // / shrink the height of that gallery row ... There needs to be a reasonable minimum
+    // and max"): every row in every place at one height, kept by this browser, each
+    // picture as wide as its own shape makes it at that height. Never taller than
+    // GALLERY_HEIGHT_WINDOW of the window, so a picture is seen whole. How many pictures
+    // were in view before is read once, as the height they were drawn at
+    // (`galleryHeight`). The gap between pictures; the scrubber's least handle, Mini
+    // Paint NEO's Clipboard's.
+    const GALLERY_HEIGHT_KEY = "plus-gallery-height";
+    const GALLERY_IN_VIEW_KEY = "plus-gallery-in-view";
+    const GALLERY_HEIGHT_DEFAULT = 240;
+    const GALLERY_HEIGHT_MIN = 64;
+    const GALLERY_HEIGHT_MAX = 720;
+    const GALLERY_HEIGHT_WINDOW = 0.8;
     const GALLERY_GAP = 6;
     const SCRUB_MIN_HANDLE = 32;
     // A card shows its runs in that row from the first (2026-12-11: "lets make the
@@ -179,11 +192,11 @@
     // and back, for as long as the page lives.
     const ROW_FIRST = true;
     // A card's lone picture or video -- and the tile a run stopped before it made anything
-    // leaves -- as tall as a picture of the row of runs would be at the card's width
-    // (2026-12-12: "I want that size to be in sync with the size of media that appears in
-    // the gallery view. Height-wise, with fixed aspect ratio, just scale it"): every
-    // place's cards, the room's, the panel's and the studio's, sized again together when
-    // In view changes, in a row or on Settings (`setInView`).
+    // leaves -- as tall as a picture of the row (2026-12-12: "I want that size to be in
+    // sync with the size of media that appears in the gallery view. Height-wise, with
+    // fixed aspect ratio, just scale it"): every place's cards, the room's, the panel's
+    // and the studio's, sized again together when the height changes, in a row or on
+    // Settings (`setGalleryHeight`).
     const EVERY_CARDS = new Set();
     // Under this many pixels tall, a lone picture's two saves are their glyphs alone, as a
     // tile of the row's are: a pill's words would cover what is under them.
@@ -3153,6 +3166,8 @@
                 const kept = this.drawnCards.get(id);
                 const card = kept && kept.key === key && kept.node.ownerDocument === doc
                     ? kept.node : this.card(job, doc);
+                // Its details as the reader left them, whichever run it shows.
+                showDetails(card, this.detailsShown(group.call));
                 this.keepCardShape(card, before.get(group.call), group);
                 this.paintLabel(card, job, doc);
                 this.paintGallery(card, group, id, doc);
@@ -3337,7 +3352,7 @@
             if (line) lines.push({line, height: child.getBoundingClientRect().height});
             return false;
         });
-        return {height: card.getBoundingClientRect().height, lines};
+        return {height: card.getBoundingClientRect().height, lines, details: card.hasAttribute("data-details")};
     }
 
     /** A card whose runs show as the row keeps its shape as it is drawn again for
@@ -3389,7 +3404,10 @@
             const job = this.jobs.get(id);
             return !!job && !isOver(job);
         });
-        if ((making || this.chosen.has(group.call)) && shape.height > 0) {
+        // A card whose details were shown then and are not now, or the other way, was
+        // another height: never held to it (`toggleDetails`).
+        const same = !!shape.details === card.hasAttribute("data-details");
+        if ((making || this.chosen.has(group.call)) && shape.height > 0 && same) {
             card.style.minHeight = shape.height + "px";
         }
         else if (card.style.minHeight) card.style.minHeight = "";
@@ -3577,27 +3595,44 @@
         swipeHolds.set(doc, held);
     }
 
-    /** How many pictures the row shows at once, as this browser keeps it. */
-    function galleryCount() {
-        const kept = Number(stored(GALLERY_KEY, String(GALLERY_DEFAULT)));
-        return kept >= 1 ? Math.round(kept) : GALLERY_DEFAULT;
+    /** A height held between the gallery's least and most. */
+    function galleryBounded(height) {
+        return Math.min(GALLERY_HEIGHT_MAX, Math.max(GALLERY_HEIGHT_MIN, Math.round(Number(height) || 0)));
     }
 
-    /** The most a row `width` wide can show, none drawn under GALLERY_MIN_TILE. */
-    function galleryMost(width) {
-        return Math.max(1, Math.floor((Math.max(0, width) + GALLERY_GAP) / (GALLERY_MIN_TILE + GALLERY_GAP)));
+    /** The gallery's height as this browser keeps it. Kept before as how many pictures fit
+     *  across a card (In view), read once -- for a row `width` wide, the first laid out --
+     *  as the height those pictures were drawn at, so the gallery looks as it did. */
+    function galleryHeight(width) {
+        const kept = Number(stored(GALLERY_HEIGHT_KEY, ""));
+        if (kept > 0) return galleryBounded(kept);
+        const count = Math.round(Number(stored(GALLERY_IN_VIEW_KEY, "")));
+        if (count >= 1 && width > 0) {
+            const height = galleryBounded((width - (count - 1) * GALLERY_GAP) / count);
+            keep(GALLERY_HEIGHT_KEY, String(height));
+            return height;
+        }
+        return GALLERY_HEIGHT_DEFAULT;
     }
 
-    /** A picture's side in a row `width` wide showing `count`, the gaps between them taken out. */
-    function galleryTile(width, count) {
-        return Math.max(1, (Math.max(0, width) - (count - 1) * GALLERY_GAP) / count);
+    /** The tallest the gallery is drawn in a window: GALLERY_HEIGHT_WINDOW of it, within
+     *  the gallery's least and most. */
+    function galleryHighest(win) {
+        const tall = Number(win && win.innerHeight) || 0;
+        if (!tall) return GALLERY_HEIGHT_MAX;
+        return Math.max(GALLERY_HEIGHT_MIN * 2, Math.min(GALLERY_HEIGHT_MAX, Math.floor(tall * GALLERY_HEIGHT_WINDOW)));
     }
 
-    /** In view, kept by this browser, and every row and every card's lone picture sized
-     *  to it at once, in every place that draws cards. The count kept. */
-    function setInView(count) {
-        const kept = Math.max(1, Math.round(Number(count) || 1));
-        keep(GALLERY_KEY, String(kept));
+    /** The height a row `width` wide in `win` is drawn at. */
+    function galleryShown(win, width) {
+        return Math.min(galleryHeight(width), galleryHighest(win));
+    }
+
+    /** The gallery's height, kept by this browser, and every row and every card's lone
+     *  picture sized to it at once, in every place that draws cards. The height kept. */
+    function setGalleryHeight(height) {
+        const kept = galleryBounded(Number(height) || GALLERY_HEIGHT_DEFAULT);
+        keep(GALLERY_HEIGHT_KEY, String(kept));
         EVERY_CARDS.forEach((cards) => cards.fitAll());
         return kept;
     }
@@ -3615,14 +3650,13 @@
         return Math.max(0, width - padding);
     }
 
-    /** A card's lone picture or video and a cancelled run's tile as
-     *  tall as a picture of the card's row of runs would be at its width: `--job-tile`
-     *  on the card (`CARD_STYLE`), written only when it changed. Whether it changed. */
+    /** A card's lone picture or video and a cancelled run's tile as tall as a picture of
+     *  its gallery: `--job-tile` on the card (`CARD_STYLE`), written only when it
+     *  changed. Whether it changed. */
     function fitCardMedia(card) {
         const width = cardInner(card);
         if (!width) return false;
-        const count = Math.min(galleryMost(width), galleryCount());
-        const side = Math.floor(galleryTile(width, count) * 100) / 100;
+        const side = galleryShown(card.ownerDocument.defaultView, width);
         const tile = side + "px";
         const compact = side < COMPACT_TILE;
         if (card.classList.contains("compact-media") !== compact) card.classList.toggle("compact-media", compact);
@@ -3631,7 +3665,7 @@
         return true;
     }
 
-    /** Every row, and every card's lone picture, sized to In view again. */
+    /** Every row, and every card's lone picture, sized to the gallery's height again. */
     Cards.prototype.fitAll = function () {
         this.strips.forEach((kept) => {
             if (kept.node.isConnected) this.fitStrip(kept);
@@ -3772,24 +3806,28 @@
      *  run a tile is, and its number, are its `title` and `aria-label`, never words under
      *  it (the view kept compact, as a card's picture is: `output`); the run the card
      *  shows is marked by a bar under its tiles (`.current`). Its tiles are put in by
-     *  `fillStrip`, which only ever adds a tile or fills one in place. */
+     *  `fillStrip`, which only ever adds a tile or fills one in place. Under the row, one
+     *  line: the scrubber that moves along it, while it holds more than it shows, and the
+     *  slider of its height at the right. */
     Cards.prototype.strip = function (group, doc) {
         const strip = make(doc, "div", "job-strip");
-        const head = make(doc, "div", "strip-head");
-        const label = make(doc, "label", "strip-size");
-        label.appendChild(make(doc, "span", "strip-size-words", "In view"));
-        const size = make(doc, "input", "strip-size-input");
-        size.type = "range";
-        size.min = "1";
-        size.step = "1";
-        size.setAttribute("aria-label", "How many pictures the row shows at once");
-        label.appendChild(size);
-        label.appendChild(make(doc, "span", "strip-size-count", ""));
-        head.appendChild(label);
-        strip.appendChild(head);
+        // Said only where nothing else has words of its own: the space around the pictures.
+        strip.title = "Tap the space around the pictures to show or hide the details";
         const row = make(doc, "div", "strip-row");
         row.setAttribute("role", "list");
         strip.appendChild(row);
+        const foot = make(doc, "div", "strip-foot");
+        const label = make(doc, "label", "strip-size");
+        label.title = "How tall the pictures are: every reply's gallery, each picture at its own shape";
+        label.appendChild(sizeGlyph(doc, false));
+        const size = make(doc, "input", "strip-size-input");
+        size.type = "range";
+        size.min = String(GALLERY_HEIGHT_MIN);
+        size.max = String(GALLERY_HEIGHT_MAX);
+        size.step = "1";
+        size.setAttribute("aria-label", "Picture height");
+        label.appendChild(size);
+        label.appendChild(sizeGlyph(doc, true));
         const bar = make(doc, "div", "strip-scrubber");
         bar.setAttribute("role", "scrollbar");
         bar.setAttribute("aria-orientation", "horizontal");
@@ -3808,9 +3846,38 @@
         bubble.hidden = true;
         bubble.setAttribute("aria-live", "polite");
         bar.appendChild(bubble);
-        strip.appendChild(bar);
+        foot.appendChild(bar);
+        foot.appendChild(label);
+        strip.appendChild(foot);
         return strip;
     };
+
+    /** A picture's outline, small or large, at either end of the height's slider. */
+    function sizeGlyph(doc, large) {
+        const svg = doc.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("viewBox", "0 0 16 16");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("class", "strip-size-glyph" + (large ? " large" : ""));
+        const frame = doc.createElementNS(SVG_NS, "rect");
+        frame.setAttribute("x", "1.75");
+        frame.setAttribute("y", "2.75");
+        frame.setAttribute("width", "12.5");
+        frame.setAttribute("height", "10.5");
+        frame.setAttribute("rx", "2");
+        frame.setAttribute("fill", "none");
+        frame.setAttribute("stroke", "currentColor");
+        frame.setAttribute("stroke-width", "1.5");
+        const hill = doc.createElementNS(SVG_NS, "path");
+        hill.setAttribute("d", "M3.5 11.5l3.25-3.5 2.25 2.25 1.5-1.5 2 2.75");
+        hill.setAttribute("fill", "none");
+        hill.setAttribute("stroke", "currentColor");
+        hill.setAttribute("stroke-width", "1.3");
+        hill.setAttribute("stroke-linejoin", "round");
+        hill.setAttribute("stroke-linecap", "round");
+        svg.appendChild(frame);
+        svg.appendChild(hill);
+        return svg;
+    }
 
     /** How many pictures a run is to make: its batch's on Forge, one video on WanGP. */
     function plannedOf(job) {
@@ -3852,7 +3919,10 @@
                 if (output) state = "out|" + (output.url || "");
                 else if (over) state = "over|" + (job.state === "cancelled" ? "cancelled" : "none") + "|" + sides;
                 else state = "wait|" + (makesVideo(job) ? "video" : "image") + "|" + sides;
-                tiles.push({key: base + ":" + n, runId, job, at, output, n, state, place: tiles.length + 1});
+                // The tile's width over its height: the picture's own once it has come,
+                // else the size it is to be made at, else square.
+                const ratio = tileRatio(output, size);
+                tiles.push({key: base + ":" + n, runId, job, at, output, n, state, ratio, place: tiles.length + 1});
             }
         });
         return tiles;
@@ -3867,25 +3937,28 @@
         if (figure && figure.title) figure.title = swapped(figure.title);
     }
 
-    /** A tile's frame at its picture's shape, `WxH` (square while it is not known). */
-    function shapedFrame(doc, sides, name) {
-        const frame = make(doc, "div", "strip-wait" + (name ? " " + name : ""));
-        shapeFrame(frame, sides);
-        return frame;
+    /** A tile's width over its height, to four places: the picture's own, else the size
+     *  it is to be made at (`{width, height}`), else 1, square. */
+    function tileRatio(output, size) {
+        const width = Number(output && output.width) || 0;
+        const height = Number(output && output.height) || 0;
+        const planned = size || {};
+        const ratio = width > 0 && height > 0 ? width / height
+            : (Number(planned.width) > 0 && Number(planned.height) > 0
+                ? Number(planned.width) / Number(planned.height) : 1);
+        return Math.round(ratio * 10000) / 10000;
     }
 
-    /** A frame given its picture's shape, `WxH`, in place: square while it is not known. */
-    function shapeFrame(frame, sides) {
-        const [width, height] = String(sides || "0x0").split("x").map(Number);
-        const known = width > 0 && height > 0;
-        const ratio = known ? width + " / " + height : "";
-        // A tall picture's frame is the tile's height, a wide one's its width.
-        const tall = known && height > width;
-        if (frame.style.aspectRatio !== ratio) frame.style.aspectRatio = ratio;
-        const frameHeight = tall ? "var(--strip-tile)" : "";
-        if (frame.style.height !== frameHeight) frame.style.height = frameHeight;
-        const frameWidth = tall ? "auto" : "";
-        if (frame.style.width !== frameWidth) frame.style.width = frameWidth;
+    /** A tile at its picture's shape: `--ratio` on it, which its width at the gallery's
+     *  height and every frame in it follow (`CARD_STYLE`), written only when it changed. */
+    function shapeTile(item, ratio) {
+        const wanted = String(ratio || 1);
+        if (item.style.getPropertyValue("--ratio") !== wanted) item.style.setProperty("--ratio", wanted);
+    }
+
+    /** A tile's frame: at the tile's shape (`shapeTile`), square while it is not known. */
+    function shapedFrame(doc, name) {
+        return make(doc, "div", "strip-wait" + (name ? " " + name : ""));
     }
 
     /** A frame waiting for a picture or a video: at the picture's shape once its size is
@@ -3894,7 +3967,7 @@
     function waitingFrame(doc, state) {
         const parts = state.split("|");
         const video = parts[1] === "video";
-        const frame = shapedFrame(doc, parts[2], "");
+        const frame = shapedFrame(doc, "");
         frame.appendChild(make(doc, "span", "strip-wait-words", video ? "Waiting for video" : "Waiting for image"));
         const dots = make(doc, "span", "strip-dots");
         dots.setAttribute("aria-hidden", "true");
@@ -3934,6 +4007,7 @@
             if (item.getAttribute("data-run") !== tile.runId) item.setAttribute("data-run", tile.runId);
             item.setAttribute("data-at", String(tile.at + 1));
             tile.lone = tiles.length === 1;
+            shapeTile(item, tile.ratio);
             if (item.getAttribute("data-state") !== tile.state) this.fillTile(item, tile, doc, choose(item));
             else if (item.getAttribute("data-place") !== String(tile.place)) relabel(item, tile.place);
             item.setAttribute("data-place", String(tile.place));
@@ -3968,7 +4042,6 @@
             if (frame) {
                 const parts = tile.state.split("|");
                 const note = parts[1] === "video" ? "Waiting for video" : "Waiting for image";
-                shapeFrame(frame, parts[2]);
                 const words = frame.querySelector(".strip-wait-words");
                 if (words && words.textContent !== note) words.textContent = note;
                 item.setAttribute("data-state", tile.state);
@@ -4030,7 +4103,7 @@
             const parts = tile.state.split("|");
             const stopped = parts[1] === "cancelled";
             note = stopped ? "Cancelled" : "Nothing made";
-            const frame = shapedFrame(doc, parts[2], "strip-ended");
+            const frame = shapedFrame(doc, "strip-ended");
             if (stopped) {
                 item.classList.add("cancelled");
                 frame.appendChild(stopMark(doc));
@@ -4051,8 +4124,8 @@
         const row = strip.querySelector(".strip-row");
         const size = strip.querySelector(".strip-size-input");
         const bar = strip.querySelector(".strip-scrubber");
-        // The reader's own hand on the row -- a wheel turned over it, a finger on it,
-        // its scrubber held: a scroll while it is there, or that follows it within
+        // The reader's own hand on the row -- a sideways wheel turned over it, a finger on
+        // it, its scrubber held: a scroll while it is there, or that follows it within
         // ROW_HAND_MS, moves the row by hand, and the row stops bringing the card's run
         // into view until it is asked to again.
         let handAt = 0;
@@ -4063,8 +4136,8 @@
         // row is moved to the card's run (`revealRun`, the mark), which ends the hand's turn.
         kept.moving = () => !!held || touching || Date.now() - handAt < ROW_HAND_MS;
         kept.letGo = () => { handAt = 0; };
-        // Every row and every card's lone picture, in every place, follow it at once.
-        size.addEventListener("input", () => setInView(size.value));
+        // Every row and every card's lone picture, in every place, follow it as it moves.
+        size.addEventListener("input", () => setGalleryHeight(size.value));
         row.addEventListener("scroll", () => {
             if (row.isConnected && row.clientWidth > 0) kept.scroll = row.scrollLeft;
             if (kept.moving()) {
@@ -4073,17 +4146,15 @@
             }
             this.drawScrubber(kept);
         }, {passive: true});
-        // A mouse's wheel turned over the row moves it along, until either end.
+        // Only a sideways scroll moves the row -- a wheel tilted, Shift with the wheel, two
+        // fingers across a touchpad -- or a drag (2026-12-21: "I want the scroll to only
+        // accept left right scroll or drag actions. right now, it is scrolling left and
+        // right with up and down scroll events!"): an up-and-down wheel over it is the
+        // conversation's, which the browser gives it, as the row cannot scroll that way.
         row.addEventListener("wheel", (event) => {
-            if (!event.ctrlKey && !event.metaKey) hand();
-            if (event.ctrlKey || event.metaKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
-            const room = row.scrollWidth - row.clientWidth;
-            if (room <= 1) return;
-            const step = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
-            if ((step < 0 && row.scrollLeft <= 0) || (step > 0 && row.scrollLeft >= room - 1)) return;
-            event.preventDefault();
-            row.scrollLeft += step;
-        }, {passive: false});
+            if (event.ctrlKey || event.metaKey) return;
+            if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) hand();
+        }, {passive: true});
         if (typeof ResizeObserver === "function") {
             let width = 0;
             kept.watch = new ResizeObserver(() => {
@@ -4227,25 +4298,34 @@
         kept.letGo();
     };
 
-    /** The row's pictures sized to show as many at once as this browser keeps, within
-     *  what its width allows, and the slider saying so. */
+    /** The row at the gallery's height, as this browser keeps it and the window allows,
+     *  and its slider saying so. Each picture's width follows its shape (`shapeTile`), so
+     *  the row's place is scaled with the height: what was at its left edge stays there. */
     Cards.prototype.fitStrip = function (kept) {
         const strip = kept.node;
         const row = strip.querySelector(".strip-row");
         const width = row ? row.clientWidth : 0;
-        if (!width) return;
-        const most = galleryMost(width);
-        const count = Math.min(most, galleryCount());
-        const tile = Math.floor(galleryTile(width, count) * 100) / 100 + "px";
-        if (strip.style.getPropertyValue("--strip-tile") !== tile) strip.style.setProperty("--strip-tile", tile);
+        const win = strip.ownerDocument.defaultView || window;
+        const highest = galleryHighest(win);
+        const height = galleryShown(win, width);
+        const tile = height + "px";
+        const was = parseFloat(strip.style.getPropertyValue("--strip-tile")) || 0;
+        if (strip.style.getPropertyValue("--strip-tile") !== tile) {
+            strip.style.setProperty("--strip-tile", tile);
+            if (was > 0 && width > 0 && kept.laid && row.scrollLeft > 0) {
+                const room = Math.max(0, row.scrollWidth - row.clientWidth);
+                const to = Math.min(room, Math.round(row.scrollLeft * height / was));
+                if (Math.abs(row.scrollLeft - to) >= 1) row.scrollLeft = to;
+                kept.scroll = row.scrollLeft;
+            }
+        }
         const size = strip.querySelector(".strip-size-input");
         if (size) {
-            if (size.max !== String(most)) size.max = String(most);
-            if (size.value !== String(count)) size.value = String(count);
-            size.disabled = most < 2;
+            if (size.max !== String(highest)) size.max = String(highest);
+            if (size.value !== String(height)) size.value = String(height);
+            const words = height + " pixels tall";
+            if (size.getAttribute("aria-valuetext") !== words) size.setAttribute("aria-valuetext", words);
         }
-        const words = strip.querySelector(".strip-size-count");
-        if (words && words.textContent !== String(count)) words.textContent = String(count);
         this.drawScrubber(kept);
     };
 
@@ -4442,6 +4522,52 @@
         return moved;
     };
 
+    // The space around a card's pictures, where a tap shows the card's details or puts them
+    // away: the card's own background, its gallery's, its row's between and after the
+    // tiles, the line under the row, and the head's between its words. Never a tile, the
+    // scrubber, the slider, a word or a button.
+    const BLANK_PARTS = ["job", "job-strip", "strip-row", "strip-foot", "job-head"];
+
+    function blankSpace(target, card) {
+        if (!target || !card || !card.contains(target) || !target.classList) return false;
+        return BLANK_PARTS.some((name) => target.classList.contains(name));
+    }
+
+    /** Whether the reply's card at `call` shows its details: kept with its gallery, which
+     *  stays the reply's as its card is drawn again for another run (`paintGallery`). */
+    Cards.prototype.detailsShown = function (call) {
+        const kept = this.strips.get(call);
+        return !!(kept && kept.details);
+    };
+
+    /** A card's details shown, or put away: the card at its own height after it, no room
+     *  kept for another run's lines. A second tap of a double tap does nothing more. */
+    Cards.prototype.toggleDetails = function (card) {
+        if (!card || card.getAttribute("data-state") === "proposed") return false;
+        let kept = null;
+        this.strips.forEach((one) => {
+            if (one.node.parentNode === card) kept = one;
+        });
+        if (!kept) return false;
+        const now = Date.now();
+        if (now - (kept.toggledAt || 0) < DOUBLE_TAP_MS) return false;
+        kept.toggledAt = now;
+        kept.details = !kept.details;
+        showDetails(card, kept.details);
+        if (card.style.minHeight) card.style.minHeight = "";
+        Array.prototype.slice.call(card.querySelectorAll(":scope > .job-line-kept"))
+            .forEach((room) => card.removeChild(room));
+        this.noteCardShapes();
+        this.ask("drawn");
+        return true;
+    };
+
+    function showDetails(card, shown) {
+        if (card.hasAttribute("data-details") === !!shown) return;
+        if (shown) card.setAttribute("data-details", "");
+        else card.removeAttribute("data-details");
+    }
+
     /** The pictures a message of yours shows, in the order they are drawn: its own
      *  figures, never one of the cards'. */
     function ownFigures(node, place) {
@@ -4455,6 +4581,14 @@
         const card = make(doc, "div", "job");
         card.dataset.job = cssId(job.id);
         card.dataset.state = job.state || "";
+        // A tap on the space around the pictures shows what is under them, or puts it away.
+        card.addEventListener("click", (event) => {
+            if (!blankSpace(event.target, card)) return;
+            const selection = card.ownerDocument.defaultView && card.ownerDocument.defaultView.getSelection
+                ? card.ownerDocument.defaultView.getSelection() : null;
+            if (selection && !selection.isCollapsed && selection.anchorNode && card.contains(selection.anchorNode)) return;
+            this.toggleDetails(card);
+        });
         const head = make(doc, "div", "job-head");
         head.appendChild(make(doc, "span", "job-name", job.macro ? "@" + job.macro : "A macro"));
         const state = make(doc, "span", "job-state", job.state === "gone"
@@ -5853,18 +5987,21 @@
         // -- the top bar ------------------------------------------------------------ //
 
         /** The top bar shows when the reader pulls the conversation back and holds it
-         *  for a second -- a finger dragged down and kept on the glass, a wheel or the
-         *  scroll bar kept going back -- or at once for a key that goes back (Page Up,
-         *  Home, ↑). Whatever the reader does that takes it forward puts it away, and so
-         *  does its end; it stays while the conversation has nothing to scroll, or while
+         *  for a second -- a finger dragged down and kept on the glass -- when they keep
+         *  scrolling for a second, back or forward -- a wheel, the scroll bar, a key held
+         *  -- or at once for a key that goes back (Page Up, Home, ↑). A new scroll forward
+         *  of theirs puts it away, and so does its end, unless the bar was asked for at
+         *  the end; it stays while the conversation has nothing to scroll, or while
          *  something in it has the keyboard (2026-12-17: "Drag down makes it appear, drag
-         *  up make is hide ... only appear when i drag down and hold for 1 second"). */
+         *  up make is hide ... only appear when i drag down and hold for 1 second";
+         *  2026-12-21: "lets also add scrolling down for one second"). */
         Plus.prototype.wireBar = function () {
             const nodes = this.nodes;
             const transcript = nodes.transcript;
             this.barTop = transcript.scrollTop;
             this.barPull = null;
             this.barRun = null;
+            this.barAtEnd = false;
             this.on(transcript, "scroll", () => this.barScrolled());
             this.on(transcript, "touchstart", (event) => this.barTouch(event, true), {passive: true});
             this.on(transcript, "touchmove", (event) => this.barTouch(event, false), {passive: true});
@@ -5915,6 +6052,14 @@
             const wanted = shown ? "1" : "0";
             if (topbar.getAttribute("data-open") !== wanted) topbar.setAttribute("data-open", wanted);
             if (shown) this.copyChip();
+            else this.barAtEnd = false;
+        };
+
+        /** Shown because the reader asked: at the conversation's end, the end keeps it
+         *  until they scroll forward again (`barScrolled`). */
+        Plus.prototype.askBar = function () {
+            this.barAtEnd = this.contentToEnd() <= BAR_SLACK_PX;
+            this.showBar(true);
         };
 
         /** Whether the bar must stay: nothing to scroll, or the keyboard in it. */
@@ -5929,7 +6074,7 @@
         Plus.prototype.syncBar = function () {
             if (!this.nodes || !this.nodes.transcript) return;
             if (this.barNeeded()) this.showBar(true);
-            else if (this.contentToEnd() <= BAR_SLACK_PX) this.showBar(false);
+            else if (this.contentToEnd() <= BAR_SLACK_PX && !this.barAtEnd) this.showBar(false);
         };
 
         /** A finger on the conversation: dragged down past ``BAR_DRAG_PX`` and still down
@@ -5947,7 +6092,9 @@
             const pull = this.barPull;
             if (pull.peak - y >= BAR_DRAG_PX) {
                 // The finger went up: forward. The scroll it makes puts the bar away
-                // (`barScrolled`), and a new pull starts here.
+                // (`barScrolled`), and a new pull starts here; at the end, where it
+                // scrolls nothing, a bar asked for there goes now.
+                if (this.barAtEnd && !this.barNeeded()) this.showBar(false);
                 this.barLetGo();
                 this.barPull = {from: y, peak: y, timer: 0};
                 return;
@@ -5958,7 +6105,7 @@
                 // Let go, or turned back up, first: `barLetGo` clears it.
                 pull.timer = win.setTimeout(() => {
                     pull.timer = 0;
-                    this.showBar(true);
+                    this.askBar();
                 }, BAR_HOLD_MS);
             }
         };
@@ -5972,31 +6119,50 @@
             }
         };
 
-        /** One step of the conversation going back by a wheel or the scroll bar: shown once
-         *  it has kept going back for ``BAR_HOLD_MS``, with no gap of ``BAR_WHEEL_GAP_MS``. */
-        Plus.prototype.barBack = function () {
+        /** One step of the reader's scrolling, `way` "back" or "forward": a turn of the
+         *  wheel, the scroll bar dragged, a key. Steps the same way with no gap longer than
+         *  `gap` are one run -- `held`, a key still down, keeps it whatever the gap -- and
+         *  a run that has gone on for ``BAR_HOLD_MS`` shows the bar; a new run forward
+         *  puts it away as it starts, at the end too, where it scrolls nothing. */
+        Plus.prototype.barHeld = function (way, gap, held) {
             const now = Date.now();
             const run = this.barRun;
-            if (!run || now - run.last > BAR_WHEEL_GAP_MS) {
-                this.barRun = {start: now, last: now};
+            if (!run || run.way !== way || (!held && now - run.last > gap)) {
+                this.barRun = {way, gap, start: now, last: now};
+                if (way === "forward" && !this.barNeeded()) this.showBar(false);
                 return;
             }
             run.last = now;
-            if (now - run.start >= BAR_HOLD_MS) this.showBar(true);
+            run.gap = gap;
+            if (now - run.start >= BAR_HOLD_MS) this.askBar();
+        };
+
+        /** Whether a run of the reader's scrolling is still going: its scrolls are its own,
+         *  and only `barHeld` shows or hides the bar for them. */
+        Plus.prototype.barHolding = function () {
+            const run = this.barRun;
+            return !!run && Date.now() - run.last <= run.gap;
         };
 
         Plus.prototype.barWheel = function (event) {
             if (!event || event.ctrlKey || event.metaKey) return;
+            const dx = Number(event.deltaX) || 0;
             const dy = Number(event.deltaY) || 0;
-            // Forward ends the run; the scroll it makes puts the bar away (`barScrolled`).
-            if (dy < 0) this.barBack();
-            else if (dy > 0) this.barRun = null;
+            // Sideways is a gallery row's, never the conversation's.
+            if (!dy || Math.abs(dx) > Math.abs(dy)) return;
+            this.barHeld(dy < 0 ? "back" : "forward", BAR_WHEEL_GAP_MS);
         };
 
         Plus.prototype.barKey = function (event) {
             const key = event && event.key;
-            if (key === "PageUp" || key === "Home" || key === "ArrowUp") {
-                if (!event.target || event.target === this.nodes.transcript) this.showBar(true);
+            if (!key || (event.target && event.target !== this.nodes.transcript)) return;
+            const space = key === " " || key === "Spacebar";
+            if (key === "PageUp" || key === "Home" || key === "ArrowUp" || (space && event.shiftKey)) {
+                this.askBar();
+            } else if (BAR_FORWARD_KEYS.indexOf(key) >= 0 || space) {
+                if (event.ctrlKey || event.metaKey || event.altKey) return;
+                // A key held down repeats: one run for as long as it is down.
+                this.barHeld("forward", BAR_WHEEL_GAP_MS, !!event.repeat);
             }
         };
 
@@ -6006,13 +6172,22 @@
             const forward = top > this.barTop + BAR_SLACK_PX;
             const back = top < this.barTop - BAR_SLACK_PX;
             if (forward || back) this.barTop = top;
+            const atEnd = this.contentToEnd() <= BAR_SLACK_PX;
+            // Away from the end, a bar asked for there is any other bar.
+            if (!atEnd) this.barAtEnd = false;
+            // The scroll bar dragged by a mouse is held as a wheel is, either way.
+            if ((forward || back) && this.pressing && !this.barPull) {
+                this.barHeld(forward ? "forward" : "back", BAR_WHEEL_GAP_MS);
+            }
             if (this.barNeeded()) this.showBar(true);
-            else if (this.contentToEnd() <= BAR_SLACK_PX) this.showBar(false);
+            else if (this.barHolding()) return;
+            // At the end, put away -- unless the reader asked for it there, which only
+            // their next scroll forward undoes, never the layout keeping them docked as
+            // a reply is written.
+            else if (atEnd) { if (!this.barAtEnd) this.showBar(false); }
             // Forward by the reader's own hand -- a finger, a fling of theirs, a wheel, a
             // key -- never by the layout keeping their place as pictures come.
             else if (forward && this.readerScrolling()) this.showBar(false);
-            // The scroll bar dragged back by a mouse is held as a wheel is.
-            else if (back && this.pressing && !this.barPull) this.barBack();
         };
 
         /** LLM Studio's own bar is hidden while the room is drawn: the room's top bar has
@@ -7759,12 +7934,23 @@
         ".badge { align-self: flex-start; display: inline-block; padding: 1px 8px; border-radius: 999px;",
         "  font-size: 0.8em; border: 1px solid var(--border-color-primary, currentColor);",
         "  color: var(--body-text-color-subdued, inherit); }",
-        ".job { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 12px;",
+        ".job { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 12px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--background-fill-primary, transparent); line-height: 1.4; }",
+        // Everything under a card's gallery -- its macro and state, its prompt, its size and
+        // seed, its meter, its buttons -- only once a tap on the space around the pictures
+        // asks for it, and put away by the next (2026-12-21: "i would like it to be hidden
+        // by default, and only see it when reveal it by tapping on blank space in that black
+        // gallery background area. Design it nice and compact"; `toggleDetails`). A run
+        // waiting for your Run shows its own: it is there to be pressed.
+        ".job:not([data-details]):not([data-state=\"proposed\"]) > :not(.job-strip) { display: none !important; }",
+        ".job:not([data-details]):not([data-state=\"proposed\"]) { padding-bottom: 6px; }",
+        ".job[data-details] > .job-strip, .job[data-state=\"proposed\"] > .job-strip { padding-bottom: 6px;",
+        "  margin-bottom: 2px;",
+        "  border-bottom: 1px solid var(--border-color-primary, rgba(127, 127, 127, 0.25)); }",
         ".job[data-state=\"failed\"], .job[data-state=\"not_started\"] {",
         "  border-color: var(--color-orange-600, currentColor); }",
-        ".job-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }",
+        ".job-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 0.92em; }",
         ".job-name { font-weight: 600; }",
         ".job-what { font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
         ".job-state { margin-left: auto; font-size: 0.85em; color: var(--body-text-color-subdued, inherit);",
@@ -7822,7 +8008,7 @@
         ".strip-item.empty.cancelled { color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8));",
         "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
         ".strip-item.cancelled .job-stopped-mark { width: 30%; }",
-        ".job-meter { position: relative; height: 3px; border-radius: 3px; overflow: hidden;",
+        ".job-meter { position: relative; height: 2px; border-radius: 2px; overflow: hidden;",
         "  background: var(--border-color-primary, transparent); }",
         ".job-fill { display: block; height: 100%; width: 0; background: var(--color-accent, currentColor); }",
         // Only the time is known (a WanGP that reports no steps): a short bar that moves.
@@ -7830,8 +8016,8 @@
         "@keyframes mc-plus-meter { from { transform: translateX(-100%); } to { transform: translateX(340%); } }",
         "@media (prefers-reduced-motion: reduce) { .job-meter.waiting .job-fill { animation: none; } }",
         ".job-error { font-size: 0.88em; color: var(--color-orange-600, inherit); }",
-        ".job-acts { display: flex; flex-wrap: wrap; gap: 6px; }",
-        ".job-act { min-height: 30px; padding: 2px 14px; font: inherit; font-size: 0.9em; color: inherit;",
+        ".job-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }",
+        ".job-act { min-height: 26px; padding: 1px 12px; font: inherit; font-size: 0.84em; color: inherit;",
         "  cursor: pointer; border-radius: 999px; border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--button-secondary-background-fill, transparent); }",
         ".job-act.primary { font-weight: 600; border-color: var(--color-accent, currentColor); }",
@@ -7881,29 +8067,61 @@
         "  background: var(--button-secondary-background-fill, transparent); }",
         ".job-gallery[aria-pressed=\"true\"] { color: var(--color-accent, inherit);",
         "  border-color: var(--color-accent, currentColor); }",
-        ".job-strip { --strip-tile: 120px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }",
-        ".strip-head { display: flex; justify-content: flex-end; }",
-        ".strip-size { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8em;",
-        "  color: var(--body-text-color-subdued, inherit); }",
-        ".strip-size-input { width: 120px; margin: 0; accent-color: var(--color-accent, currentColor); }",
-        ".strip-size-count { min-width: 1.5em; text-align: right; font-variant-numeric: tabular-nums; }",
+        ".job-strip { --strip-tile: " + GALLERY_HEIGHT_DEFAULT + "px; display: flex; flex-direction: column;",
+        "  gap: 4px; min-width: 0; }",
+        // Under the row, one line: the scrubber along it at the left, while the row holds
+        // more than it shows, and the slider of the gallery's height at the right.
+        ".strip-foot { display: flex; align-items: center; gap: 10px; min-height: 16px; }",
+        ".strip-foot .strip-scrubber { flex: 1 1 auto; min-width: 0; }",
+        ".strip-size { flex: 0 0 auto; margin-left: auto; display: inline-flex; align-items: center; gap: 4px;",
+        "  color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.9)); cursor: pointer; }",
+        ".strip-size-glyph { display: block; flex: 0 0 auto; width: 11px; height: 11px; opacity: 0.75; }",
+        ".strip-size-glyph.large { width: 15px; height: 15px; }",
+        // Drawn as the scrubber is: a thin rail and a quiet handle, the accent's under a hand.
+        ".strip-size-input { -webkit-appearance: none; appearance: none; width: 92px; height: 16px; margin: 0;",
+        "  padding: 0; background: transparent; cursor: pointer; }",
+        ".strip-size-input:focus { outline: none; }",
+        ".strip-size-input:focus-visible { outline: 2px solid var(--color-accent, currentColor); outline-offset: 2px;",
+        "  border-radius: 4px; }",
+        ".strip-size-input::-webkit-slider-runnable-track { height: 2px; border-radius: 1px;",
+        "  background: var(--border-color-primary, rgba(127, 127, 127, 0.35)); }",
+        ".strip-size-input::-moz-range-track { height: 2px; border-radius: 1px;",
+        "  background: var(--border-color-primary, rgba(127, 127, 127, 0.35)); }",
+        ".strip-size-input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px;",
+        "  height: 12px; margin-top: -5px; border: none; border-radius: 50%;",
+        "  background: var(--body-text-color-subdued, rgba(127, 127, 127, 0.9)); }",
+        ".strip-size-input::-moz-range-thumb { width: 12px; height: 12px; border: none; border-radius: 50%;",
+        "  background: var(--body-text-color-subdued, rgba(127, 127, 127, 0.9)); }",
+        ".strip-size:hover .strip-size-input::-webkit-slider-thumb,",
+        ".strip-size-input:active::-webkit-slider-thumb { background: var(--color-accent, rgba(127, 127, 127, 1)); }",
+        ".strip-size:hover .strip-size-input::-moz-range-thumb,",
+        ".strip-size-input:active::-moz-range-thumb { background: var(--color-accent, rgba(127, 127, 127, 1)); }",
+        // A finger's slider: a taller reach and a larger handle.
+        "@media (pointer: coarse) {",
+        "  .strip-size-input { width: 120px; height: 28px; }",
+        "  .strip-size-input::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -8px; }",
+        "  .strip-size-input::-moz-range-thumb { width: 18px; height: 18px; }",
+        "}",
         // As wide as the bubble may be (a width a percentage cannot hold it to while the
         // bubble fits its content), so the tiles' size never follows the card's buttons.
         ".job-strip { width: 100vw; max-width: 100%; }",
-        ".strip-row { position: relative; display: flex; gap: " + GALLERY_GAP + "px; overflow-x: auto;",
-        "  overflow-y: hidden; scrollbar-width: none; padding-bottom: 2px; }",
+        ".strip-row { position: relative; display: flex; align-items: flex-end; gap: " + GALLERY_GAP + "px;",
+        "  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding-bottom: 2px; }",
         ".strip-row::-webkit-scrollbar { display: none; }",
-        ".strip-item { position: relative; flex: 0 0 var(--strip-tile); width: var(--strip-tile); min-width: 0;",
-        "  display: flex; flex-direction: column; gap: 2px; padding-bottom: 5px; }",
+        // Every tile the gallery's height, as wide as its picture's shape makes it there
+        // (`--ratio`, `shapeTile`), never wider than the row.
+        ".strip-item { position: relative; flex: 0 0 auto; width: min(calc(var(--strip-tile) * var(--ratio, 1)), 100%);",
+        "  min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-bottom: 5px; }",
         ".strip-item .job-out { width: 100%; }",
         // A picture that came, behind the frame it waited in until it has loaded (`fillTile`).
         ".strip-item.arriving > .job-out { position: absolute; left: 0; top: 0; opacity: 0; pointer-events: none; }",
-        ".strip-item .job-frame { width: 100%; height: var(--strip-tile); border-radius: 8px;",
+        ".strip-item .job-frame { width: 100%; height: auto; aspect-ratio: var(--ratio, 1); border-radius: 8px;",
         "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
-        ".strip-item .job-out img, .strip-item .job-out video { width: 100%; height: 100%;",
-        "  max-height: none; object-fit: contain; }",
-        ".strip-item.empty { height: calc(var(--strip-tile) + 5px); justify-content: center; align-items: center;",
-        "  border-radius: 8px; border: 1px dashed var(--border-color-primary, currentColor); cursor: pointer; }",
+        ".strip-item .job-frame > img, .strip-item .job-frame > video { position: absolute; left: 0; top: 0;",
+        "  width: 100%; height: 100%; max-height: none; object-fit: contain; }",
+        ".strip-item .job-out.missing { aspect-ratio: var(--ratio, 1); align-items: center; justify-content: center;",
+        "  border-radius: 8px; background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
+        ".strip-item.empty { justify-content: center; align-items: center; border-radius: 8px; cursor: pointer; }",
         // What a tile shows until its picture comes (`fillTile`): the frame of a picture
         // or video still to be made, at its shape once its size is known, words with dots
         // that move; nothing over it until its own picture is there.
@@ -7912,7 +8130,7 @@
         ".strip-item.waiting { border: none; }",
         ".strip-wait { box-sizing: border-box; display: flex; flex-direction: column; align-items: center;",
         "  justify-content: center; gap: 2px; width: 100%; max-width: 100%; max-height: var(--strip-tile);",
-        "  aspect-ratio: 1 / 1; border-radius: 8px; border: 1px dashed var(--border-color-primary, currentColor);",
+        "  aspect-ratio: var(--ratio, 1); border-radius: 8px; border: 1px dashed var(--border-color-primary, currentColor);",
         "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.06)); overflow: hidden;",
         "  font-size: 0.78em; color: var(--body-text-color-subdued, inherit); text-align: center; padding: 4px; }",
         ".strip-dots::after { content: \"\"; display: inline-block; width: 1.2em; text-align: left;",
@@ -7922,8 +8140,8 @@
         // A run that ended with nothing keeps its frame: the frame carries the outline.
         ".strip-item.empty.ended { border: none; background: none; }",
         ".strip-ended { color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8)); }",
-        // "In view" and the scrubber only for a gallery of more than one tile.
-        ".job-strip:not(.many) .strip-head, .job-strip:not(.many) .strip-scrubber { display: none; }",
+        // The scrubber only for a gallery of more than one tile; the height for every one.
+        ".job-strip:not(.many) .strip-scrubber { display: none; }",
         ".strip-note { font-size: 0.8em; color: var(--body-text-color-subdued, inherit); }",
         // The card's own run: a bar under its tiles. No words under a tile: which run it
         // is, and its number, are its title (`strip`).
@@ -8882,7 +9100,7 @@
     //    mode, I want these settings to be separate from the Regular conversation mode. I
     //    want my characters to be consistent across all the conversation+
     //    conversations"), kept per character on the server (mc_llm_generation's
-    //    Conversation+ layer), and In view, the size of the pictures in every card,
+    //    Conversation+ layer), and the gallery's height, the size of the pictures in every card,
     //    kept by this browser. ----------------------------------------------------------- //
 
     let settingsOpen = null;
@@ -8893,21 +9111,6 @@
     const CLEAR_HISTORY_AGAIN = "Clear it? Press again";
     const CLEAR_HISTORY_TITLE = "Forget what the @ list offers first, in every conversation";
     const CONFIRM_CLEAR_MS = 4000;
-
-    /** Where a slider of In view stops: as many as fit across the widest card drawn, or
-     *  SETTINGS_IN_VIEW_MOST while none is. */
-    const SETTINGS_IN_VIEW_MOST = 8;
-
-    function inViewMost(room) {
-        let width = 0;
-        const cards = room && room.cards;
-        if (cards && cards.drawnCards) {
-            cards.drawnCards.forEach((entry) => {
-                width = Math.max(width, cardInner(entry && entry.node));
-            });
-        }
-        return width ? galleryMost(width) : SETTINGS_IN_VIEW_MOST;
-    }
 
     /** A setting's value as the sheet says it: a number at its step's precision. */
     function settingWords(control, raw) {
@@ -8950,23 +9153,23 @@
         writes.appendChild(reset);
         const pictures = docMake("section", "mc-plus-settings-part");
         pictures.appendChild(docMake("h3", "mc-plus-settings-head", "Pictures"));
-        const row = docMake("label", "mc-plus-settings-row mc-plus-settings-in-view");
-        row.appendChild(docMake("span", "mc-plus-settings-label", "In view"));
+        const row = docMake("label", "mc-plus-settings-row mc-plus-settings-height");
+        row.appendChild(docMake("span", "mc-plus-settings-label", "Picture height"));
         const range = docMake("input", "mc-plus-settings-range");
         range.type = "range";
-        range.min = "1";
+        range.min = String(GALLERY_HEIGHT_MIN);
         range.step = "1";
-        range.max = String(inViewMost(room));
-        range.value = String(Math.min(Number(range.max), galleryCount()));
-        range.setAttribute("aria-label", "How many pictures fit across a card");
+        range.max = String(galleryHighest(window));
+        range.value = String(galleryShown(window, 0));
+        range.setAttribute("aria-label", "Picture height");
         row.appendChild(range);
-        const count = docMake("span", "mc-plus-settings-value", range.value);
+        const count = docMake("span", "mc-plus-settings-value", range.value + " px");
         row.appendChild(count);
         pictures.appendChild(row);
-        pictures.appendChild(docMake("p", "mc-plus-note", "How many pictures fit across a card. A lone "
-            + "picture or video is as tall as one of them, and a row of runs shows that many."));
+        pictures.appendChild(docMake("p", "mc-plus-note", "How tall the pictures in a reply's gallery "
+            + "are, each at its own shape. The slider under a gallery sets the same."));
         range.addEventListener("input", () => {
-            count.textContent = String(setInView(range.value));
+            count.textContent = setGalleryHeight(range.value) + " px";
         });
         // The @ list's history (mc_plus_history; 2026-12-15: "I should be able to erase
         // that history in the settings menu"): erased on a second press.
@@ -10791,10 +10994,10 @@
         openLearn,
         openGallery,
         openSettings,
-        // In view: how many pictures fit across a card, kept by this browser, and every
-        // row and lone picture sized to it at once (docs/28 §44).
-        setInView,
-        inView: galleryCount,
+        // The gallery's height, kept by this browser, and every row and lone picture sized
+        // to it at once (docs/28 §97).
+        setGalleryHeight,
+        galleryHeight: () => galleryShown(window, 0),
         guideParts,
         current,
         look,

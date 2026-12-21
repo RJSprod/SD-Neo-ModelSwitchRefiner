@@ -51,7 +51,7 @@ LABELS = (
     ("room", "Use my default"), ("room", "Save as my default"), ("room", "Clear my default"),
     # The cards and full screen.
     ("room", "Run"), ("room", "Not now"), ("room", "Cancel"), ("room", "Again"),
-    ("room", "Re-roll prompt"), ("room", "In view"), ("room", "⬇ Download"), ("room", "⬇ Folder"),
+    ("room", "Re-roll prompt"), ("room", "Picture height"), ("room", "⬇ Download"), ("room", "⬇ Folder"),
     ("room", "💾 Save"), ("room", "Changed: "), ("room", "Hide controls"),
     # A tapped message, Edit's branch, and the room's text sizes.
     ("room", "Continue"), ("room", "Branch"), ("room", "Copy"), ("room", "Delete from here"),

@@ -1462,7 +1462,7 @@ card to one run at a time instead:
 
 - **In view**, a slider over the row, sizes it: 1 to as many as fit at 72 px
   each (`GALLERY_MIN_TILE`), 3 until changed, kept by this browser
-  (`plus-gallery-in-view`);
+  (`plus-gallery-in-view`) *(since §97.3 a height slider in its place, `plus-gallery-height`)*;
 - the row is moved by the Clipboard's scrubber laid on its side (`drawScrubber`): a
   rail, a handle that is dragged or pressed along, *Run N of M* in a bubble above it
   while it is held, and a mark where the card's own run is. It is hidden while the
@@ -3054,7 +3054,8 @@ threads*):
 - **Back to the model's defaults** forgets them all (`{character, reset: true}`,
   `reset_character`), offered only while one is chosen: *Ada writes with the model's
   defaults again.*
-- **Pictures**: **In view**, the slider of the row of runs (§32), here too.
+- **Pictures**: **In view**, the slider of the row of runs (§32), here too. *(Since §97.3
+  **Picture height**, the gallery's height slider.)*
 - **Done**.
 
 The routes log *Conversation+ — a character's temperature was changed* and *Conversation+ —
@@ -3077,7 +3078,8 @@ panel, a bubble -- is sized again by a ResizeObserver of its place, the write wa
 the next frame (`watchMedia`; CLAUDE.md, *Never observe the box you resize*). A lone
 picture smaller than 240 pixels keeps its **⬇** and **💾** to their glyphs, as the row's
 do (`compact-media`). Settings' slider ends at as many as fit across the widest card
-drawn, 8 while none is.
+drawn, 8 while none is. *(Since §97.3 every gallery and lone picture is one height, the
+**Picture height** slider's, each at its own shape; `setGalleryHeight` replaces `setInView`.)*
 
 ## 45. Longer limits, and a call its limit cut off (2026-12-12)
 
@@ -4865,7 +4867,9 @@ appear, drag up make is hide ... only appear when i drag down and hold for 1 sec
   counts), by a wheel or the scroll bar kept going back for `BAR_HOLD_MS` with no gap over
   `BAR_WHEEL_GAP_MS` (`barWheel`, `barBack`), or at once by Page Up, Home or ↑ (`barKey`); put
   away by a finger dragged up, the wheel turned forward, any forward scroll of the reader's
-  (`readerScrolling`, never the layout keeping the place) and the newest message.
+  (`readerScrolling`, never the layout keeping the place) and the newest message. *(Since
+  §97.4 a scroll kept going either way for `BAR_HOLD_MS` -- the wheel, the scroll bar, a key
+  held -- shows it too (`barHeld` in `barBack`'s place); a new one forward still puts it away.)*
 - **Settings' width**: nothing had changed it. The macro editor's settings list and Settings'
   box share `.mc-plus-settings`, and the list's `align-items: flex-start` shrank every row of
   Settings to its content -- sliders a few centimetres long in a sheet a thousand pixels wide.
@@ -5731,7 +5735,10 @@ name that is no macro or a fixed prompt. Once a macro, at most `CHOSEN_GUIDES_MO
 macros a reply; a lookup and a guide in the same part go in the order they were written. The
 status says `CHOSEN_GUIDE_TEXT`; the page is given a call's start only once its name is
 written (`opening_held`), so it never shows what came after the stop; the thread keeps the
-reply's own words. The log line names the macro by its tag (`logged`).
+reply's own words. The log line names the macro by its tag (`logged`). *(Since §97.5 the
+guide is on the wire in a tag of its own that says it is not the reply's, without its *Call
+it in your reply as* line, and a guide the model writes is taken out of what the page shows
+and the thread keeps.)*
 
 ### 90.3 Early start
 
@@ -5891,7 +5898,9 @@ each call whose name is written -- the job started for it where there is one, el
 
 Gone: a card a call, a call's row of runs and its ▦, the pager ‹ ›, and the swipe on a card
 (`paintPager`, `turn`, `toggleGallery`, the card's `wireSwipe`). The row's **In view** slider and
-its scrubber stay, shown once the gallery has more than one picture.
+its scrubber stay, shown once the gallery has more than one picture. *(Since §97.3 a height
+slider, on every gallery, in In view's place; since §97.1 the card under the gallery shows its
+details only once the space around the pictures is tapped.)*
 
 ### 91.5 Full screen: the gallery's zones over a picture
 
@@ -6195,3 +6204,133 @@ arrive), `tests/test_plus_page.py` and `tests/test_plus_row_first_page.py` (the 
 without a preview, none drawn, the frame kept), `tests/test_plus_opening_start.py`
 (`TestAnEarlyJobIsItsRepliesAlone`), `tests/test_plus_jobs.py` (Again of an early call carries
 no mark), `tests/test_assistant_sticks_js.py` (a reply that ended written names its reply).
+
+## 97. A reply's details on a tap, its row sideways only, a height slider, the bar on a held scroll, and its guides kept out (2026-12-21)
+
+With a screenshot of a card (*In view*, the tiles, `@moss.image MOSS-Image · New image`,
+*83% · about 2 s left*, *Its prompt*, the specs line, Cancel and Stop all images):
+
+1. "The content under the image gallery (macro name, status, prompt, etc), i would like it to
+   be hidden by default, and only see it when reveal it by tapping on blank space in that
+   black gallery background area. Design it nice and compact."
+2. "I want the scroll to only accept left right scroll or drag actions. right now, it is
+   scrolling left and right with up and down scroll events!"
+3. "The scrubber that changes the size is no good for this page. Lets just put a smooth size
+   scrubber. It should keep the aspect ratios and grow / shrink the height of that gallery
+   row. The images would grow / shrink in real time to fill the row as it does now, just now
+   to a smooth scrubber. There needs to be a reasonable minimum and max."
+4. "Right now, the show trigger for conversation+ settings top bar is to drag down for one
+   second, lets also add scrolling down for one second. Any scroll down that continues input
+   for 1 second."
+
+And, with the logs of a run: "it seems after recent changes, i am seeing my "how to prompt"
+system prompt show up in replies more often! ... i don't want my system prompts literally or
+other PII in logs."
+
+### 97.1 The details on a tap
+
+A card shows its gallery alone until a tap on the space around its pictures
+(`.job:not([data-details])` hides every child but `.job-strip`). The space is the card's own
+background, the gallery's, the row's between and after its tiles, the line under the row and
+the head's between its words (`BLANK_PARTS`, `blankSpace`); never a tile, which picks its run
+(§91.4), the scrubber, the slider, a word or a button, and never a tap that ends a selection
+of text. The same tap puts them away. A second tap within the double-tap window does nothing
+(`toggleDetails`, `DOUBLE_TAP_MS`), so a double tap is not two.
+
+Whether a reply shows its details is kept with its gallery (`kept.details` on the strip), so
+it holds through every redraw, a run tapped and the saved reply taking over a reply being
+written (`takeOver`), and is forgotten with the page. A card waiting for **Run** (`proposed`)
+shows them always: Run and Not now are there to be pressed. A card's height kept while a run
+is made (§91.4) is kept only for the same state of its details (`cardShape`'s `details`).
+
+Compact: the card's gap is 4 px, the head 0.92 em, the buttons 26 px tall at 0.84 em, the
+meter 2 px; shown, the details sit under a hairline under the gallery. The gallery's title
+says *Tap the space around the pictures to show or hide the details*.
+
+### 97.2 The row sideways only
+
+The row no longer turns an upright wheel into a sideways scroll: it scrolls by the browser's
+own sideways scroll alone -- a sideways wheel, a trackpad, a finger, Shift with the wheel --
+and an upright wheel over it scrolls the conversation (`wireStrip`'s wheel listener only
+notes the reader's hand, and only for a sideways one). Its scrubber and a drag on it are as
+they were.
+
+### 97.3 The height slider
+
+**In view** -- how many pictures across -- is gone. Every gallery is as tall as one height,
+each picture at its own shape: a tile is the height times its picture's width over its height
+(`tileRatio`, `--ratio` on the tile, `shapeTile`), never wider than the row (`min(..., 100%)`,
+its height following its shape then). A frame still waiting has the shape its run is to make,
+from the first, and changes it in place (§96.4); a run stopped before it made anything keeps
+that shape. The tiles sit on the row's foot (`align-items: flex-end`).
+
+Under the row, on its line with the scrubber: a slider between a small and a large picture
+glyph (`.strip-size`, `sizeGlyph`), *Picture height*, on every gallery, one picture or many.
+It moves in pixels, step 1, and every gallery and lone picture of every place that draws cards
+follows as it moves (`setGalleryHeight`, `EVERY_CARDS`, `fitAll`): the room, the panel and the
+studio. The height is kept by this browser (`plus-gallery-height`), 240 until moved, at least
+64 (`GALLERY_HEIGHT_MIN`) and at most 720 (`GALLERY_HEIGHT_MAX`); shown, it is also held under
+four fifths of the window's height (`galleryHighest`, `GALLERY_HEIGHT_WINDOW`), the slider's
+end. A row moved along keeps the same pictures in view as it grows or shrinks
+(`fitStrip` scaling its `scrollLeft`). A count kept by an earlier build becomes the height its
+row's pictures had, once, from the first row drawn (`galleryHeight`'s width).
+
+Settings' **Pictures** row is **Picture height**, the same slider, saying *240 px*.
+`forgeAssistant.plus.setGalleryHeight` and `galleryHeight` replace `setInView` and `inView`.
+
+### 97.4 The bar on a held scroll
+
+The room's top bar (§76) shows too when the reader keeps scrolling for a second, back or
+forward: the wheel turned with no gap over `BAR_WHEEL_GAP_MS`, the scroll bar dragged, or
+↓, Page Down, End or Space held (a key's repeats are one run however long its first repeat
+waits) -- `barHeld`, one run a way. A new run forward puts the bar away as it starts, so a
+short scroll down still hides it; held, it comes back a second later. At the conversation's
+end, where a scroll down moves nothing, the wheel kept turning shows it all the same, and the
+end keeps it -- through the layout keeping the reader docked as a reply is written -- until
+their next scroll forward or a finger dragged up (`barAtEnd`, `askBar`). A sideways wheel
+never counts. While a run goes on its own scrolls neither show nor hide the bar any other way
+(`barHolding`). A finger is as it was: dragged down and held.
+
+### 97.5 A chosen macro's guide kept out of the reply
+
+Since §90.2 a chosen macro's guide went into the reply's own words on its wire, before its
+call, as a message brings it: *[How to prompt @NAME ...]*, the guide, *Call it in your reply
+as ...*. It was a thing the reply had written, and the model, choosing its next macro, wrote
+one of its own before that call -- the guide as it remembered it -- which the page showed and
+the thread kept, and whose example call, `<macro name="NAME">the prompt</macro>`, was a call.
+
+- **On the wire** the guide is in a tag of its own whose first line says it is not the
+  reply's (`wire_guide`, `GUIDE_SAID`: `<guide of="@NAME">` ... `</guide>`), without the line
+  that says how to call it, since the call follows. A re-roll's prefill has it the same way
+  (`guided_prefill`).
+- **One the model writes** -- in that tag, or as a message's *[How to prompt @NAME ...]* to
+  its *Call it in your reply as ...* line, a call that starts a line, or the end -- is taken
+  out of what the page is given, the start of one held back until it is one or is not
+  (`guides_held`), and out of the reply kept, the early calls read and a pass of re-rolls'
+  calls (`without_guides`). A call opened inside one is given no guide (`in_guide`).
+
+The logs were read for it: they hold no prompt, guide or name. llama-server's own log has its
+template's built-in example and the sampling numbers of each request, no text of the
+conversation; ours names macros by their tags (`logged`). The guide's text was never in a log;
+the page showed it because the model wrote it.
+
+### 97.6 Tests
+
+`tests/test_plus_top_bar_page.py` (the wheel kept turning forward at the end shows the bar and
+one quick turn does not; a bar asked for at the end stays as the reply grows and goes with the
+next turn; far from the end a held turn forward hides and then shows it; a sideways wheel never
+counts; a key held down), `tests/test_plus_attach_page.py` (the slider sizes the row and is
+kept, held between 64 and the window's most; the row keeps its place as it grows; a sideways
+wheel moves the row and an upright one never does; one picture has the slider and no
+scrubber), `tests/test_plus_settings_page.py` (*Picture height*; a lone picture as tall as a
+row's at its own shape; Settings' slider and the row's sizing every gallery at once; the least
+and the most; an old count migrated; a row narrower than a picture showing it whole),
+`tests/test_plus_reply_gallery_page.py` (details hidden until a tap on the space around the
+pictures, put away by the next, kept through a redraw and a run tapped; a double tap one tap; a
+tap on a tile or the slider never toggles; a proposed card's always shown),
+`tests/test_plus_guide.py` (*Picture height* a word the page draws), `tests/test_plus_chosen_guides.py` (the guide's tag on the wire and in a re-roll; a
+guide the model writes, bracketed or tagged, never shown or kept and its example never called
+nor given a guide; what is held back while it may still become one; a pass of re-rolls reads
+no call out of one). Translated: tests that tap a tile or need every tile in view set a
+shorter height; tests that press a card's buttons show its details first (`show_details`);
+the waiting frame's shape is read off the tile's `--ratio`.

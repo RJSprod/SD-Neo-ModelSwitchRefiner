@@ -299,3 +299,97 @@ def test_a_pull_turned_back_up_before_the_second_shows_nothing(page):
     settle(page, 900)
     assert page.evaluate(BAR)["open"] == "0"
     touch("touchEnd", 0)
+
+
+# -- a scroll held for a second shows it too, forward included (2026-12-21) ------------ #
+
+def wheel_down(page, by=300, steps=11):
+    """The wheel kept turning forward for over a second (2026-12-21: "lets also add
+    scrolling down for one second. Any scroll down that continues input for 1 second")."""
+    box = middle(page)
+    page.mouse.move(box["x"], box["y"])
+    for _ in range(steps):
+        page.mouse.wheel(0, by / steps)
+        settle(page, 110)
+    settle(page, 300)
+
+
+def test_the_wheel_kept_turning_forward_at_the_end_shows_the_bar(page):
+    opened(page)
+    assert page.evaluate(BAR)["open"] == "0"
+    wheel_down(page)
+    shown = page.evaluate(BAR)
+    assert shown["open"] == "1" and shown["visible"] == "visible" and shown["end"] <= 2
+
+
+def test_one_quick_turn_of_the_wheel_forward_shows_nothing(page):
+    opened(page)
+    box = middle(page)
+    page.mouse.move(box["x"], box["y"])
+    for _ in range(4):
+        page.mouse.wheel(0, 80)
+        settle(page, 100)
+    settle(page, 500)
+    assert page.evaluate(BAR)["open"] == "0"
+
+
+def test_a_bar_asked_for_at_the_end_stays_as_the_reply_grows_and_goes_with_the_next_turn(page):
+    opened(page)
+    wheel_down(page)
+    assert page.evaluate(BAR)["open"] == "1"
+    # The layout keeping the reader docked as a reply is written: forward, at the end.
+    page.evaluate("""() => { const t = $('.transcript'); const more = document.createElement('div');
+        more.style.height = '300px'; t.appendChild(more); t.scrollTop = t.scrollHeight; }""")
+    settle(page, 300)
+    shown = page.evaluate(BAR)
+    assert shown["open"] == "1" and shown["end"] <= 2
+    # The reader's next turn forward puts it away.
+    page.mouse.wheel(0, 120)
+    settle(page, 300)
+    assert page.evaluate(BAR)["open"] == "0"
+
+
+def test_the_wheel_kept_turning_forward_far_from_the_end_shows_the_bar_after_hiding_it(page):
+    opened(page, many=30)
+    wheel_up(page, 6000)
+    assert page.evaluate(BAR)["open"] == "1"
+    box = middle(page)
+    page.mouse.move(box["x"], box["y"])
+    page.mouse.wheel(0, 30)
+    settle(page, 150)
+    assert page.evaluate(BAR)["open"] == "0"
+    for _ in range(10):
+        page.mouse.wheel(0, 30)
+        settle(page, 110)
+    shown = page.evaluate(BAR)
+    assert shown["open"] == "1" and shown["end"] > 100
+
+
+def test_a_sideways_wheel_never_counts(page):
+    opened(page)
+    box = middle(page)
+    page.mouse.move(box["x"], box["y"])
+    for _ in range(12):
+        page.mouse.wheel(120, 0)
+        settle(page, 110)
+    settle(page, 300)
+    assert page.evaluate(BAR)["open"] == "0"
+
+
+def test_a_key_held_down_shows_the_bar_after_a_second(page):
+    opened(page)
+    page.evaluate("$('.transcript').focus()")
+    page.keyboard.down("ArrowDown")
+    settle(page, 400)
+    assert page.evaluate(BAR)["open"] == "0"
+    for _ in range(12):
+        page.keyboard.down("ArrowDown")
+        settle(page, 60)
+    page.keyboard.up("ArrowDown")
+    settle(page, 200)
+    assert page.evaluate(BAR)["open"] == "1"
+    # A new press of a key that goes forward puts it away.
+    settle(page, 400)
+    page.keyboard.press("ArrowDown")
+    settle(page, 200)
+    assert page.evaluate(BAR)["open"] == "0"

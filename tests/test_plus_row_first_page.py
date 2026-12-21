@@ -96,15 +96,15 @@ HANDS = ["wheel", "rail", "scrubber held", "flick", "finger held"]
 
 
 def by_hand(page, how):
-    """The row moved back to its start by the reader's own hand: a wheel turned over
-    it; a press on its scrubber's rail, let go at once; its handle dragged and held
+    """The row moved back to its start by the reader's own hand: a sideways wheel
+    over it (an upright one is the conversation's, docs/28 §97); a press on its scrubber's rail, let go at once; its handle dragged and held
     still before it is let go; a finger's flick, whose scroll comes after it lifts;
     a finger held on it longer than a moment, scrolling while it is down."""
     if how == "wheel":
         box = page.evaluate("""() => { const r = $('.strip-row').getBoundingClientRect();
             return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""")
         page.mouse.move(box["x"], box["y"])
-        page.mouse.wheel(0, -4000)
+        page.mouse.wheel(-4000, 0)
     elif how == "rail":
         bar = page.evaluate("""() => { const r = $('.strip-scrubber').getBoundingClientRect();
             return {x: r.left + 2, y: r.top + r.height / 2}; }""")
@@ -175,6 +175,8 @@ def test_a_row_whose_card_shows_its_first_run_opens_at_its_start(page):
 
 
 def test_each_run_of_a_count_that_starts_is_brought_into_view_by_as_little_as_it_takes(page):
+    # Three across and not four, as In view's 3 drew it before the height slider (§97).
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(120)")
     count_of(page, made=1)
     # The second and third start where the row shows them: it stays where it is.
     jobs_now(page, j2=counted("j2", 2, True), j3=making("j3", 3))
@@ -326,7 +328,7 @@ def test_a_new_revision_keeps_the_row_where_the_reader_left_it(page):
     box = page.evaluate("""() => { const r = $('.strip-row').getBoundingClientRect();
         return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""")
     page.mouse.move(box["x"], box["y"])
-    page.mouse.wheel(0, -60)
+    page.mouse.wheel(-60, 0)
     page.wait_for_timeout(600)
     left = page.evaluate(ROW, 0)["scroll"]
     assert left == placed["scroll"] - 60
@@ -336,6 +338,8 @@ def test_a_new_revision_keeps_the_row_where_the_reader_left_it(page):
 
 
 def test_a_runs_whole_batch_is_brought_into_view(page):
+    # A run of three across, and not the two runs together (§97).
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(120)")
     with_pictures(page)
     shown(page, ["j1", "j2"], {"j1": batch("j1", 3, size=(3, 1)),
                                "j2": batch("j2", 3, seq=2, first=4, size=(3, 1))})
