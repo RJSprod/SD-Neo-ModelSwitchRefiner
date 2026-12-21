@@ -302,8 +302,9 @@ its macros make, left to right.
   quick taps leave instead. A tap draws nothing over the picture. The zones
   always cover the whole screen.
 - The **mouse wheel**, or two fingers on a remote desktop, zooms where you
-  start and stays where you stop. Zoomed in, drag to look around, or flick it.
-  The next one shows whole. A right click does nothing here: **hold** to attach.
+  start, and holds. **Tap, then drag** down to zoom in, up to zoom out.
+  Zoomed in, drag or flick to look around. **Hold** to attach; a right click
+  does nothing.
 - **Swipe**, or press **← →**, to move to the next or the one before. A swipe
   never presses a zone. It goes through every picture and video in the chat,
   in order. The corner says where you are, like *3 of 17*.

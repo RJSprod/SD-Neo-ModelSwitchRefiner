@@ -264,6 +264,14 @@
     const ZOOM_GESTURE_MS = 250;
     const ZOOM_TURN_PX = 40;
     const ZOOM_QUIET_MS = 600;
+    // A tap and then a press dragged down or up zooms what the view shows in or out, as a
+    // map does under one finger (2026-12-21: "single tap and follow by a drag up or down.
+    // the length of drag is the zoom amount. Down is zoom in, up is zoom out"): the press
+    // within DOUBLE_TAP_MS and DOUBLE_TAP_PX of the tap, its drag more down or up than
+    // across once past TAP_SLOP_PX, the zoom times e to the pixels it has gone down times
+    // ZOOM_DRAG_PER_PX -- 100 px down about 2.7 times, 100 px up back to about a third --
+    // around the point it was pressed at, and held where it is let go.
+    const ZOOM_DRAG_PER_PX = 0.01;
     // Zoomed in, a drag let go of while moving glides on and slows (2026-12-21: "some
     // momentum so I can flick drag the full screen image when zoomed in"): at the speed of
     // the drag's last PAN_SAMPLE_MS, PAN_MOST_SPEED at most -- none when it was held still
@@ -714,6 +722,19 @@
         };
         win.addEventListener("pointerup", ended, true);
         win.addEventListener("pointercancel", ended, true);
+    }
+
+    /** The tap on `node` that the press `event` follows -- within DOUBLE_TAP_MS of it and
+     *  DOUBLE_TAP_PX of where it landed -- with that tap's own answer (`single`) given up:
+     *  the press is its double tap, a drag, a hold or a tap of its own, never the first
+     *  tap's as well. False when it follows none. */
+    function tapFollowed(node, event) {
+        const last = tapLast;
+        if (!last || last.done || last.node !== node || Date.now() - last.at > DOUBLE_TAP_MS) return false;
+        if (Math.hypot(event.clientX - last.x, event.clientY - last.y) > DOUBLE_TAP_PX) return false;
+        window.clearTimeout(last.timer);
+        last.timer = 0;
+        return true;
     }
 
     /** One tap and two on `node`: `now(event)` first, when given -- a tap it answers
@@ -2084,7 +2105,9 @@
         // plays a video -- once DOUBLE_TAP_MS have gone by with no second tap. A press held
         // still attaches what either shows to your next message; a right click does nothing
         // here (`menu: false`), since a remote sends one for a two-finger scroll. A press
-        // that moves is a swipe or nothing, never a tap, so a swipe presses no zone.
+        // that moves is a swipe or nothing, never a tap, so a swipe presses no zone; one
+        // that follows a tap and goes down or up zooms (`dragZoom`), and the tap before it
+        // presses no zone either.
         onTaps(nodes.tap, {single: (event) => this.tapped(event),
                            double: () => {
                                if (!this.justWheeled(0)) this.close();
@@ -2131,7 +2154,9 @@
     /** A swipe along the view moves: to the left the next, to the right the one
      *  before -- more along than across, SWIPE_PX or more. What it shows follows the
      *  finger while there is another to go to, and goes back when it is let go. Zoomed in,
-     *  the same drag moves what it shows instead, and moves to no other (`panBy`). */
+     *  the same drag moves what it shows instead, and moves to no other (`panBy`). A press
+     *  that follows a tap is neither until it has gone TAP_SLOP_PX, and down or up, the
+     *  zoom's alone (`dragZoom`). */
     Viewer.prototype.wireSwipe = function () {
         const tap = this.nodes.tap;
         let start = null;
@@ -2147,7 +2172,8 @@
             this.stopGlide();
             start = event.button ? null : {id: event.pointerId, x: event.clientX, y: event.clientY,
                                            wheels: this.wheels, samples: [],
-                                           pan: this.zoomed() ? {x: this.zoom.x, y: this.zoom.y} : null};
+                                           pan: this.zoomed() ? {x: this.zoom.x, y: this.zoom.y} : null,
+                                           after: tapFollowed(tap, event), zooming: null};
             if (start && start.pan) this.nodes.viewer.setAttribute("data-panning", "true");
             // Let go anywhere -- over ‹ ›, off the window -- it is still the swipe's.
             try {
@@ -2159,6 +2185,7 @@
             // The wheel turned while it was down: a remote's two fingers scrolling, not a
             // hand on the picture.
             if (start.wheels !== this.wheels) return;
+            if (start.after && !this.dragZoom(start, event)) return;
             if (start.pan) {
                 this.panTo(start.pan.x + event.clientX - start.x, start.pan.y + event.clientY - start.y);
                 const at = when(event);
@@ -2173,6 +2200,9 @@
             const press = start;
             start = null;
             this.nodes.viewer.removeAttribute("data-panning");
+            this.nodes.viewer.removeAttribute("data-zooming");
+            // Zoomed by it: held where it was let go.
+            if (press.zooming) return;
             if (press.wheels !== this.wheels) {
                 follow(0);
                 return;
@@ -2191,8 +2221,41 @@
         tap.addEventListener("pointercancel", () => {
             start = null;
             this.nodes.viewer.removeAttribute("data-panning");
+            this.nodes.viewer.removeAttribute("data-zooming");
             follow(0);
         });
+    };
+
+    /** A press that followed a tap, as it moves (`wireSwipe`): nothing yet within
+     *  TAP_SLOP_PX; past it, more down or up than across, the zoom's -- in as it goes down,
+     *  out as it goes up, by the pixels it has gone since (`ZOOM_DRAG_PER_PX`), around the
+     *  point it was pressed at, its release no tap -- and otherwise a drag like any other.
+     *  True for that drag, which `wireSwipe` follows or pans as any. */
+    Viewer.prototype.dragZoom = function (press, event) {
+        const nodes = this.nodes;
+        if (!press.zooming) {
+            const dx = event.clientX - press.x;
+            const dy = event.clientY - press.y;
+            if (Math.hypot(dx, dy) <= TAP_SLOP_PX) return false;
+            if (Math.abs(dy) < Math.abs(dx) || this.closed || !nodes.stage || !nodes.media) {
+                press.after = false;
+                return true;
+            }
+            const box = nodes.stage.getBoundingClientRect();
+            const ax = press.x - box.left;
+            const ay = press.y - box.top;
+            // The point of what it shows under the press, at its own size: it stays there,
+            // as far as the edges allow, for the whole drag (`zoomAround`).
+            press.zooming = {from: event.clientY, scale: this.zoom.scale, ax, ay,
+                             px: (ax - this.zoom.x) / this.zoom.scale, py: (ay - this.zoom.y) / this.zoom.scale};
+            // Its release is no tap -- no double tap that leaves (`onTaps`).
+            heldPresses.set(nodes.tap, event.pointerId);
+            nodes.viewer.removeAttribute("data-panning");
+            nodes.viewer.setAttribute("data-zooming", "true");
+        }
+        const zooming = press.zooming;
+        this.zoomAround(zooming.scale * Math.exp((event.clientY - zooming.from) * ZOOM_DRAG_PER_PX), zooming);
+        return false;
     };
 
     /** Whether the wheel has zoomed in on what the view shows. */
@@ -8534,6 +8597,8 @@
         // Zoomed in by the wheel, a drag moves what it shows.
         ".viewer[data-zoomed=\"true\"] .tap { cursor: grab; }",
         ".viewer[data-zoomed=\"true\"][data-panning=\"true\"] .tap { cursor: grabbing; }",
+        // A tap and a drag down or up zooming it.
+        ".viewer[data-zooming=\"true\"] .tap { cursor: ns-resize; }",
     ].join("\n");
 
     // -- the macros manager ---------------------------------------------------------------- //
