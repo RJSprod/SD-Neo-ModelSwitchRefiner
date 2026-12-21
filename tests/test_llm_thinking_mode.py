@@ -823,7 +823,8 @@ class TestEveryRenderingStandsForTheReply:
             return {"prompt": "p"} if route == "/apply-template" else {"tokens": [1, 2]}
 
         monkeypatch.setattr(counter, "_post", post)
-        monkeypatch.setattr(mc_llm_tokens, "for_server", lambda ratio=0.0: counter)
+        # The meter is a page's: it counts by for_view (docs/07 §93).
+        monkeypatch.setattr(mc_llm_tokens, "for_view", lambda ratio=0.0: counter)
 
         assert ops.context_reading(a_key(thread)) is not None
 

@@ -318,19 +318,33 @@ def _clip_tokens(url) -> int:
 
 def for_server(ratio: float = 0.0) -> Counter:
     """A counter for the language model's server that is running, or one that
-    estimates when none is. Starts nothing."""
-    client = None
+    estimates when none is. Starts nothing; waits for a start under way, so what a
+    request is built with is counted in the model's own tokens."""
+    return for_client(_running_client("warm_client"), ratio)
+
+
+def for_view(ratio: float = 0.0) -> Counter:
+    """:func:`for_server` for what a page shows -- a thread's context meter, its token
+    bar, how its injected words are read: it never waits for a start, a stop or a move
+    of the server (``Runtime.client_now``), and estimates meanwhile, so a thread opened
+    while the model loads shows at once (2026-12-21)."""
+    return for_client(_running_client("client_now"), ratio)
+
+
+def _running_client(asked: str):
+    """The running server's client by the runtime's ``asked`` method (``warm_client``,
+    which waits for the runtime, or ``client_now``, which does not -- a runtime without
+    it is asked ``warm_client``), or None. Never raises."""
     try:
         import mc_llm_sessions as sessions
 
         runtime = sessions._runtime_for("").runtime
-        warm = getattr(runtime, "warm_client", None)
-        client = warm(False) if callable(warm) else None
+        warm = getattr(runtime, asked, None) or getattr(runtime, "warm_client", None)
+        return warm(False) if callable(warm) else None
     except Exception:
         logger.debug("Model Chain: could not ask whether the language model is running",
                      exc_info=True)
-        client = None
-    return for_client(client, ratio)
+        return None
 
 
 def for_client(client, ratio: float = 0.0) -> Counter:

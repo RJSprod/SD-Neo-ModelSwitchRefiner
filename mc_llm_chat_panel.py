@@ -3939,7 +3939,7 @@ def _injection_read(who, identifier) -> str:
     if not who or not identifier:
         return ""
     try:
-        view = mc_llm_injection.view(who, identifier, mc_llm_tokens.for_server())
+        view = mc_llm_injection.view(who, identifier, mc_llm_tokens.for_view())
     except Exception:
         logger.debug("Model Chain: could not read how a thread's words are read", exc_info=True)
         return ""

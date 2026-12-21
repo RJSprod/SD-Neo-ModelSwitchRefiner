@@ -1243,7 +1243,7 @@ def _set_injection(envelope: Envelope) -> dict:
     publish(CONVERSATION_CHANGED, key, revision=revision, kind_detail="injection")
     return _accepted(envelope, key, revision, extra={
         "injection": mc_llm_injection.view(key.character, key.thread_id,
-                                           mc_llm_tokens.for_server())})
+                                           mc_llm_tokens.for_view())})
 
 
 def _set_control_vector(envelope: Envelope) -> dict:
@@ -1764,12 +1764,13 @@ def snapshot(character: str, thread_id: str, selection_epoch: str = "",
 
 def _injection_of(key: Key):
     """This thread's injected words as the menus show them (``mc_llm_injection.view``),
-    read into the running model's tokens when one runs; None when it cannot be said."""
+    read into the running model's tokens when one runs -- estimated while it starts
+    (``mc_llm_tokens.for_view``); None when it cannot be said."""
     try:
         import mc_llm_injection
         import mc_llm_tokens
 
-        return mc_llm_injection.view(key.character, key.thread_id, mc_llm_tokens.for_server())
+        return mc_llm_injection.view(key.character, key.thread_id, mc_llm_tokens.for_view())
     except Exception:
         logger.debug("Model Chain: could not read a thread's injected words", exc_info=True)
         return None

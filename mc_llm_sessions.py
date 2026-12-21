@@ -1956,9 +1956,20 @@ def apart_from_images(role: str = "") -> bool:
         return False
 
 
-def preload(needs_vision: bool = False, needs_video: bool = False) -> bool:
+PRELOAD_FOR_DEEP_VISION = "while pose and depth were read"
+PRELOAD_FOR_OPENING = "for a Conversation+ thread opened"
+
+
+def preload(needs_vision: bool = False, needs_video: bool = False, waiting=None,
+            why: str = PRELOAD_FOR_DEEP_VISION) -> bool:
     """Start the conversation's server now, for a request about to be sent, and give the
     card back: whether it is up. Never raises.
+
+    ``waiting``, a :class:`Cancellation` of the caller's: set while the card's turn is
+    still waited for, nothing is started and the answer is False (a Conversation+ thread
+    opened, then a message sent in another one: that message's reply takes the turn and
+    starts the model itself). Set once the start is under way, the start goes on, since
+    the message needs it too. ``why``: the log's words for what it was loaded for.
 
     For ``@deepvision`` with Enhanced deep vision on (2026-12-18, "Can you show visually
     what is taking all that time?"): the model was loaded only once pose and depth had
@@ -1978,7 +1989,7 @@ def preload(needs_vision: bool = False, needs_video: bool = False) -> bool:
     except Exception:
         logger.debug("Model Chain: could not ask whether the language model is up",
                      exc_info=True)
-    cancel = Cancellation()
+    cancel = waiting if waiting is not None else Cancellation()
     gpu = _Gpu(PRELOAD_LABEL, cancel)
     try:
         steps = gpu.acquire()
@@ -1988,13 +1999,15 @@ def preload(needs_vision: bool = False, needs_video: bool = False) -> bool:
                 next(steps)
         except StopIteration as done:
             acquired = bool(done.value)
-        if not acquired:
+        if not acquired or cancel.is_set():
             return False
         began = time.monotonic()
-        _client(needs_vision or needs_video, cancel=cancel.event,
+        # The start's own stop is never the caller's: once under way it is let finish.
+        starting = Cancellation() if waiting is not None else cancel
+        _client(needs_vision or needs_video, cancel=starting.event,
                 **({"needs_video": True} if needs_video else {}))
-        logger.info("Model Chain: the language model was loaded while pose and depth were "
-                    "read (%.1f s)", time.monotonic() - began)
+        logger.info("Model Chain: the language model was loaded %s (%.1f s)", why,
+                    time.monotonic() - began)
         return True
     except Exception:
         logger.info("Model Chain: the language model could not be loaded ahead; the first "

@@ -312,7 +312,7 @@ class TestAThreadOpened:
         monkeypatch.setattr(cache_update, "warm", lambda: False)
         loading = threading.Event()
         monkeypatch.setattr(sessions, "preload",
-                            lambda needs_vision=False: loading.wait(5) or True)
+                            lambda needs_vision=False, **_: loading.wait(5) or True)
         warmed = []
         monkeypatch.setattr(ops, "rewarm", lambda key, said="": warmed.append(key) or True)
         with caplog.at_level(logging.INFO, logger="model_chain"):

@@ -264,6 +264,10 @@ its macros make, left to right.
   pictures where the queue left them.
 - The thread on screen's pictures always go first. Only looking at another
   thread pauses nothing.
+- A thread you open shows at once, even while the model is still loading.
+  Only your message waits for the model.
+- Sending a message in another thread stops the opened thread's getting
+  ready. The model still loads, for your message.
 
 ## Stopping
 

@@ -1210,6 +1210,12 @@
                     // alone, nothing of the last reading's bar.
                     shown.conversation.cache_reading = {line: String(payload.line)};
                 }
+                // Drawn while the model was loading, its counts estimated (the server's
+                // mc_llm_tokens.for_view): drawn again once the reading is over, counted in
+                // the model's own tokens.
+                if (!payload.updating && mine && shown.context && shown.context.exact === false) {
+                    this.refresh();
+                }
             }
             break;
         }

@@ -5421,6 +5421,15 @@ none of them takes the card until the reply is done. The only update a message
 still waits for is its own conversation's, which reads what the reply would read
 anyway. A re-roll's giving back is left to finish, because it takes seconds. A thread
 whose reading stopped is read again as soon as it is opened again.
+
+**An opened thread shows while the model loads** (2026-12-21: "the load should only possibly
+block or delay a response, not the viewing on a thread!"). Its messages, cards and status
+line show at once; the context meter and the token bar are estimates until the model is up,
+then counted again. Loading the model only delays a reply. A message sent in another thread
+while one is being got ready stops it: a load still waiting for its turn starts nothing, a
+load under way finishes for the message, and the opened thread is not read ahead after it
+([docs/07 §93](docs/07-llm-studio.md), [docs/28 §94](docs/28-conversation-plus.md)).
+
 The log says what gave way, in counts
 (*a message was sent: the cache updates of other conversations gave way -- 1 other
 conversation's reading stopped*), and how far a stopped reading had got (*the cache

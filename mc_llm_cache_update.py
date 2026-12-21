@@ -205,6 +205,25 @@ def give_way(conversation: str, why: str = SENT) -> list:
     return stopped
 
 
+def drop(conversation: str, why: str = SENT) -> bool:
+    """``conversation``'s own update stops, as :func:`give_way` stops the others': one
+    scheduled for a thread opened just as a message was sent in another
+    (``mc_llm_conversation_ops._open_ready``). A re-roll's giving back is left to finish.
+    Whether one stopped. Never raises."""
+    name = str(conversation or "")
+    try:
+        with _guard:
+            update = _pending.get(name)
+            if update is None or update.done.is_set() or update.cancel.is_set() or update.holds:
+                return False
+            update.stopped = why
+            update.cancel.cancel()
+            return True
+    except Exception:
+        logger.debug("Model Chain: could not stop a conversation's cache update", exc_info=True)
+        return False
+
+
 def _replying_besides(name: str) -> bool:
     """Whether a reply of a conversation other than ``name`` is asked for and not yet
     over (``mc_llm_conversation_ops.replying``): an update of another conversation then

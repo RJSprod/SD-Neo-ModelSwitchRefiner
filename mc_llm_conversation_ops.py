@@ -447,6 +447,7 @@ def reset() -> None:
     global _on_screen
     with _opened_guard:
         _opened_at.clear()
+        _opened_now.clear()
         _on_screen = None
 
 
@@ -627,11 +628,17 @@ def begin(envelope, scope: str) -> dict:
                        {"action": action, "page_id": envelope.page_id})
     with _guard:
         _operations[operation.operation_id] = operation
+    seeded = COUNT_SEEDED in (envelope.payload or {})
+    if not seeded:
+        # A thread opened elsewhere and still being got ready -- its model loading -- is
+        # read no further (_stop_openings): before the others give way, so one scheduled
+        # in between is stopped by either.
+        _stop_openings(operation.key)
     # Every other conversation's background reading stops, so this reply takes the card
     # at once (2026-12-21: a message waited 3.5 minutes behind two others'); one asked for
     # from now on waits for it (replying), so nothing gets in front of it.
     _others_give_way(operation.key, SENT_WORDS)
-    if COUNT_SEEDED not in (envelope.payload or {}):
+    if not seeded:
         # Your message: the thread it is in is the one on screen, and every other
         # Conversation+ thread's work waits until you open it again (hold_others).
         resume(operation.key)
@@ -875,7 +882,8 @@ def context_reading(key: Key) -> dict | None:
     every = _every_picture(key)
     import mc_llm_tokens
 
-    counter = mc_llm_tokens.for_server(window.ratio)
+    # Never waits for the model's start: a page asks this to be drawn (for_view).
+    counter = mc_llm_tokens.for_view(window.ratio)
     memo = (key.character, key.thread_id, str(store_module.token_of(conversation, raw)),
             repr(window.to_dict()), emotion, steer, _injection_note(key), tokens, every,
             _context_of(key), counter.server, counter.exact, _thinking_memo(key),
@@ -1010,7 +1018,7 @@ def prompt_parts(key: Key) -> dict | None:
         history = list(conversation.messages)
         window = mc_llm_window.for_thread(key.character, key.thread_id)
         every = _every_picture(key)
-        counter = mc_llm_tokens.for_server(window.ratio)
+        counter = mc_llm_tokens.for_view(window.ratio)
         # As the reading builds it: the same copies, so the same lines in them.
         history = _as_sent(key, history, spent=_ends_on_reply(history))
         front = int(reading["front"])
@@ -4775,6 +4783,9 @@ OPEN_AGAIN_SECONDS = 20.0
 
 _opened_at: dict = {}
 _opened_guard = threading.Lock()
+_opened_now: dict = {}
+"""The threads being got ready as they were opened (:func:`_open_ready`), by
+:func:`_ready_id`: the stop a message sent in another one sets (:func:`_stop_openings`)."""
 _on_screen = None
 """The thread last opened (:func:`_ready_id`): the one a model's load is finished for."""
 
@@ -4824,20 +4835,35 @@ def _open_ready(key: Key) -> None:
     import mc_llm_cache_update
     import mc_llm_conversation_service as service
 
+    import mc_llm_sessions as sessions
+
     began = time.monotonic()
     loaded = False
+    ident = _ready_id(key)
+    # A message sent in another conversation stops this (_stop_openings).
+    stop = sessions.Cancellation()
+    with _opened_guard:
+        _opened_now[ident] = stop
     try:
         if not mc_llm_cache_update.warm():
-            import mc_llm_sessions as sessions
-
+            if stop.is_set():
+                _stood_down(key, stop, began, loaded)
+                return
             service.publish(service.CACHE_UPDATE, key, updating=True, line=LOADING_TEXT)
-            loaded = sessions.preload(needs_vision=_sees())
+            loaded = sessions.preload(needs_vision=_sees(), waiting=stop,
+                                      why=sessions.PRELOAD_FOR_OPENING)
+            if not loaded and stop.is_set():
+                _stood_down(key, stop, began, loaded)
+                return
             if not loaded:
                 service.publish(service.CACHE_UPDATE, key, updating=False)
                 logger.info("Model Chain: Conversation+ — a thread was opened; the model could "
                             "not be loaded ahead, so the first message loads it")
                 return
         if for_conversation(key) is not None or getting_ready(key):
+            return
+        if stop.is_set():
+            _stood_down(key, stop, began, loaded)
             return
         if not _still_on_screen(key):
             # Another thread was opened while the model loaded: that one is read.
@@ -4850,6 +4876,12 @@ def _open_ready(key: Key) -> None:
                         if loaded else "the model was up")
             return
         scheduled = rewarm(key, said=OPENING_TEXT)
+        if scheduled and stop.is_set():
+            # The message came as it was scheduled, after its own sending stopped the
+            # others' readings (_others_give_way): it is stopped here.
+            mc_llm_cache_update.drop(service.conversation_name(key), mc_llm_cache_update.SENT)
+            _stood_down(key, stop, began, loaded)
+            return
         if not scheduled and not mc_llm_cache_update.pending(service.conversation_name(key)):
             service.publish(service.CACHE_UPDATE, key, updating=False)
         logger.info("Model Chain: Conversation+ — a thread was opened: %s%s",
@@ -4858,6 +4890,61 @@ def _open_ready(key: Key) -> None:
                     "it is read ahead now" if scheduled else "nothing to read ahead")
     except Exception:
         logger.debug("Model Chain: could not get an opened conversation ready", exc_info=True)
+    finally:
+        with _opened_guard:
+            if _opened_now.get(ident) is stop:
+                _opened_now.pop(ident, None)
+
+
+def _stop_openings(key: Key) -> int:
+    """Your message in ``key``'s thread: every other Conversation+ thread being got ready
+    as it was opened (:func:`_open_ready`) stops (2026-12-21: "Load get interrupted if I
+    send a prompt from a different thread than what's loading"). One still waiting for
+    the card's turn starts nothing -- the message's reply starts the model -- one whose
+    model is starting lets the start finish, since the message needs it too, and none is
+    read ahead after it. Its line is put away. How many stopped. Never raises."""
+    ident = _ready_id(key)
+    try:
+        with _opened_guard:
+            stopped = [(other, stop) for other, stop in _opened_now.items()
+                       if other != ident and not stop.is_set()]
+            for other, stop in stopped:
+                stop.cancel()
+                _opened_at.pop(other, None)
+        if not stopped:
+            return 0
+        import mc_llm_conversation_service as service
+
+        for other, _ in stopped:
+            service.publish(service.CACHE_UPDATE, Key(character=other[0], thread_id=other[1]),
+                            updating=False)
+        logger.info("Model Chain: %s: %d other conversation(s) being got ready as opened "
+                    "stopped -- a model's start under way goes on for the message",
+                    SENT_WORDS, len(stopped))
+        return len(stopped)
+    except Exception:
+        logger.debug("Model Chain: could not stop the other conversations being got ready",
+                     exc_info=True)
+        return 0
+
+
+def _stood_down(key: Key, stop, began: float, loaded: bool) -> None:
+    """An opened thread being got ready that a message in another conversation stopped
+    (:func:`_stop_openings`): its line put away, unless it was opened again since, and it
+    may be got ready again as soon as it is."""
+    import mc_llm_conversation_service as service
+
+    ident = _ready_id(key)
+    with _opened_guard:
+        newer = _opened_now.get(ident) not in (None, stop)
+        if not newer:
+            _opened_at.pop(ident, None)
+    if not newer:
+        service.publish(service.CACHE_UPDATE, key, updating=False)
+    logger.info("Model Chain: Conversation+ — a thread was opened: %s; a message was sent in "
+                "another conversation, so this one is not read",
+                f"the model was loaded in {time.monotonic() - began:.1f} s"
+                if loaded else "nothing was started for it")
 
 
 CHECKING_TEXT = "Checking whether to make something…"
