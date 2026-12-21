@@ -5899,8 +5899,9 @@ middle; 💾 Save, Forge's Save, at the top right; ◀ Previous and Next ▶ alo
 are clear but for their words when the first picture shows (500 ms, `ZONE_HINT_MS`). *(As
 first built a zone was also lit for 250 ms when it was tapped or the mouse came into it, and
 red for 600 ms when it could not do it; neither is drawn since §92.1.)* Forge's Save of a
-picture of yours is said in words (a picture of yours goes to the downloads). A tap is the zone's at once, never the first of a double tap
-(`onTaps`' `now`), so two quick taps on Next move twice. A press that moves is a swipe or
+picture of yours is said in words (a picture of yours goes to the downloads). *(As first built a tap was the zone's at
+once, never the first of a double tap -- `onTaps`' `now` -- so two quick taps on Next moved
+twice; since §93 a tap is the zone's once no second tap has come, and a double tap leaves.)* A press that moves is a swipe or
 nothing, never a tap, so a swipe moves and presses no zone. A hold still attaches. Over a
 picture ‹ › and the ✕ give way to the zones; the count stays, and the keys stay the view's
 (`keepFocus`: the hidden ✕ had them, and Escape went on to the Gallery under the view too).
@@ -6007,3 +6008,33 @@ the edges, moving to no other; the next one whole; a video's zoom, not from its 
 gone by itself, the part in view when zoomed, never on opening one attached already; the
 removal's thinner soft red ring as a second hold takes it off, gone by itself too;
 `tests/test_plus_gallery_hold_page.py` reads the ring for the Gallery's holds.
+
+## 93. Full screen: a double tap leaves, and a zone waits for the pause (2026-12-21)
+
+The user, the same day, after §92: "Let's add back the double tap to exit full screen gallery,
+we can keep the gallery buttons by making them delayed, wait for pause. So like, double tap
+action should be short enough that if I tap once and wait, than a single tap goes through to
+gallery buttons, but a double tap exits back to Conversation view."
+
+### 93.1 Two taps leave; one tap and a pause is the zone's
+
+Over a picture a tap is no longer its zone's at once (§91.5's `onTaps`' `now`, gone with its
+one caller). The tap layer counts taps as it does everywhere else (`onTaps`): a second tap
+within `DOUBLE_TAP_MS` (300 ms) and `DOUBLE_TAP_PX` (32 px) of the first leaves full screen
+for the conversation (`close`), wherever the two landed -- on any zone, outside the pad, or
+over a video -- and nothing else happens: no move, no save, no download. One tap with no
+second in that time is its zone's then (`Viewer.tapped`, `zoneTap`): ⬇, ✕ Back, 💾, ◀ or ▶,
+as before, 300 ms after the tap. Outside the pad a lone tap still does nothing. A video is as
+it was: a lone tap plays or pauses it, a double tap leaves. A hold attaches, a press that moves
+is a swipe or a zoomed picture's drag and never a tap, and the keys are unchanged.
+
+So two quick taps on Next no longer move twice: they leave. To move twice, tap, wait, and tap
+again, or swipe, or press →.
+
+### 93.2 Tests
+
+`tests/test_plus_viewer_zones_page.py`: a tap on Next does nothing at 120 ms and moves once
+the window has passed; two quick taps on Next leave without moving; two quick taps on 💾 leave
+and save nothing; every zone tap there and in `tests/test_plus_viewer_moves_page.py` waits past
+the window (`PAST_DOUBLE_MS`, 400 ms). `tests/test_plus_versions_page.py`: ✕ Back leaves after
+the pause, and a double tap in the middle of a picture leaves.

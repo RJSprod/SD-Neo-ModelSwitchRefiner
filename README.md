@@ -6416,7 +6416,11 @@ top left, **✕ Back** to the conversation in the top middle, **💾 Save** at t
 the first picture shows. A tap or the mouse draws nothing over a zone (the same day: "do
 not render those semi transparent overlay when I tap a tap area"); at either end a tap does
 nothing, and Forge's Save of a picture of yours says why, ⬇ downloading it. A tap
-acts at once, so two quick taps on Next move twice; a swipe moves and presses no zone;
+is its zone's once it is clear no second tap is coming, 300 ms after it, and a double tap
+anywhere leaves full screen (the same day: "double tap action should be short enough that if
+I tap once and wait, than a single tap goes through to gallery buttons, but a double tap
+exits back to Conversation view" -- [docs/28 §93](docs/28-conversation-plus.md)), so two
+quick taps on Next leave rather than move twice; a swipe moves and presses no zone;
 a hold still attaches. On a wide window with a mouse the zones are the quadrant's pad
 at one side, its grip moving it to the other. A video keeps its own: a tap plays or
 pauses, a double tap leaves, ‹ › and ✕ on the screen ([docs/28 §91.5](docs/28-conversation-plus.md)).

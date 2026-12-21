@@ -121,7 +121,9 @@ def test_the_arrows_move_through_the_conversations_pictures_and_videos_in_order(
 
 
 def press(page, spot):
+    """One press, then past the double-tap window, so a zone's tap has acted (docs/28 §93)."""
     page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_timeout(400)
     settle(page, 60)
 
 

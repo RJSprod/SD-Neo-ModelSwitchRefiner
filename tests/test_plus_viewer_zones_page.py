@@ -80,9 +80,16 @@ def zone_spot(page, zone):
         return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }}""", zone)
 
 
+# How long a single tap waits for a second before it is its zone's (DOUBLE_TAP_MS, 300),
+# and a little more.
+PAST_DOUBLE_MS = 400
+
+
 def tap_zone(page, zone):
+    """One tap on a zone, then past the double-tap window, so it has acted."""
     spot = zone_spot(page, zone)
     page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_timeout(PAST_DOUBLE_MS)
     settle(page, 60)
 
 
@@ -113,14 +120,38 @@ def test_the_bottom_zones_move_and_stop_at_either_end(page):
     assert (found["count"], found["painted"], found["toast"]) == ("1 of 4", [], "")
 
 
-def test_two_quick_taps_on_next_move_twice(page):
+def test_a_zone_waits_for_a_pause_and_a_double_tap_leaves(page):
+    # 2026-12-21: "double tap action should be short enough that if I tap once and wait,
+    # than a single tap goes through to gallery buttons, but a double tap exits back to
+    # Conversation view".
     drawn(page)
     open_on(page, "j1")
     spot = zone_spot(page, "br")
     page.mouse.click(spot["x"], spot["y"])
+    # Not yet: a second tap may still come.
+    page.wait_for_timeout(120)
+    assert state(page)["count"] == "2 of 4"
+    page.wait_for_timeout(PAST_DOUBLE_MS)
+    assert state(page)["count"] == "3 of 4"
+    # Two quick taps, on Next or anywhere over the picture: back to the conversation, and
+    # neither tap moved.
     page.mouse.click(spot["x"], spot["y"])
-    settle(page, 80)
-    assert state(page)["count"] == "4 of 4"
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function(f"!{VIEWER}")
+    page.wait_for_timeout(PAST_DOUBLE_MS)
+    assert page.evaluate(f"!!{VIEWER}") is False
+    assert page.evaluate("calls.filter((c) => c[0] === 'downloaded')") == []
+
+
+def test_a_double_tap_on_a_save_zone_leaves_and_saves_nothing(page):
+    drawn(page)
+    open_on(page, "j1")
+    spot = zone_spot(page, "tr")
+    page.mouse.click(spot["x"], spot["y"])
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function(f"!{VIEWER}")
+    page.wait_for_timeout(PAST_DOUBLE_MS)
+    assert page.evaluate("requests('POST', '/plus/output/')") == []
 
 
 def test_the_middle_top_zone_goes_back_to_the_conversation(page):
@@ -204,7 +235,8 @@ def test_a_video_has_no_zones_and_a_tap_pauses_it(page):
     page.wait_for_function(f"!{VIEWER}.shadowRoot.querySelector('.media').paused")
     found = state(page)
     assert (found["kind"], found["zones"], found["moves"], found["close"]) == ("video", False, True, True)
-    # Where 💾 Save is over a picture, a tap on a video is a tap: it pauses.
+    # Where 💾 Save is over a picture, a tap on a video is a tap: it pauses, once no second
+    # tap has come.
     x, y = page.viewport_size["width"] - 120, 140
     page.mouse.click(x, y)
     page.wait_for_function(f"{VIEWER}.shadowRoot.querySelector('.media').paused", timeout=2000)
@@ -227,7 +259,7 @@ def test_on_a_wide_window_with_a_mouse_the_zones_are_a_pad_at_one_side(page):
     tap_zone(page, "br")
     assert state(page)["count"] == "3 of 3"
     page.mouse.click(300, 400)
-    page.wait_for_timeout(400)
+    page.wait_for_timeout(PAST_DOUBLE_MS)
     assert state(page) is not None and state(page)["count"] == "3 of 3"
     # A click on its grip sends it to the other side, kept where the quadrant keeps its own.
     grip = page.evaluate(f"""() => {{ const r = {VIEWER}.shadowRoot.querySelector('.grip').getBoundingClientRect();
@@ -275,7 +307,7 @@ def test_neither_a_tap_nor_the_mouse_coming_in_draws_anything_over_a_zone(page):
     spot = zone_spot(page, "br")
     page.mouse.click(spot["x"], spot["y"])
     assert state(page)["painted"] == []
-    settle(page, 60)
+    page.wait_for_timeout(PAST_DOUBLE_MS)
     found = state(page)
     assert (found["count"], found["painted"]) == ("3 of 4", [])
     assert page.evaluate("window.zoneChanges") == []
