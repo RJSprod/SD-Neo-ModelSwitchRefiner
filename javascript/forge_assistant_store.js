@@ -618,7 +618,8 @@
             }
             const at = item.at;
             const reply = {role: "assistant", text: String(item.operation.text || ""),
-                           thinking: String(item.operation.thinking || ""), provisional: true};
+                           thinking: String(item.operation.thinking || ""), provisional: true,
+                           operation: String(item.operation.id || "")};
             if (typeof at === "number" && at >= 0 && at < messages.length) {
                 messages[at] = Object.assign({}, messages[at], reply);
             } else {

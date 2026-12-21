@@ -151,3 +151,38 @@ class TestTheJobsFile:
         jobs.reset()
         jobs._load()
         assert job_id in jobs._jobs
+
+
+class TestAnEarlyJobIsItsRepliesAlone:
+    """2026-12-21: "ensure that only the images that I want to be created get put into the
+    placeholder card". The page fills a reply's frames with the early jobs that reply
+    started, by the operation's id each records (``FOR_REPLY``), and none it did not keep
+    (``DROPPED``)."""
+
+    def test_it_names_the_reply_that_started_it(self, plus, monkeypatch, apart):
+        macro("krea.cat")
+        Model(monkeypatch, ['<macro name="krea.cat">', "a grey cat</macro>", "\nDone."])
+        send(plus, "@krea.cat a cat", operation_id="op-early")
+        (made,) = reply_jobs(plus)
+        assert jobs._jobs[made][jobs.EARLY] is True
+        assert jobs._jobs[made][jobs.FOR_REPLY] == "op-early"
+        assert jobs.describe(jobs._jobs[made])[jobs.FOR_REPLY] == "op-early"
+        assert not jobs._jobs[made].get(jobs.DROPPED)
+
+    def test_one_its_reply_did_not_keep_says_so_even_once_it_is_done(self, plus):
+        macro("krea.cat")
+        jobs.start_early(key_of(plus), call(), "j1", 1, ["j1"], reply="op-1", **context())
+        jobs._jobs["j1"]["state"] = jobs.DONE
+        seq = jobs._jobs["j1"]["seq"]
+        jobs.drop_early(["j1"], "the reply wrote its call again otherwise")
+        assert jobs._jobs["j1"]["state"] == jobs.DONE
+        assert jobs._jobs["j1"][jobs.DROPPED] is True
+        # Its change is one a page sees.
+        assert jobs._jobs["j1"]["seq"] > seq
+
+    def test_again_and_a_count_run_are_no_replys_early_call(self, plus, monkeypatch):
+        macro("krea.cat")
+        jobs.start_early(key_of(plus), call(), "j1", 1, ["j1"], reply="op-1", **context())
+        jobs._jobs["j1"][jobs.DROPPED] = True
+        copy = jobs._count_run(jobs._jobs["j1"], 2, "j2")
+        assert not any(mark in copy for mark in (jobs.EARLY, jobs.FOR_REPLY, jobs.DROPPED))

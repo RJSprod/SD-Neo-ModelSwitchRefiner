@@ -732,7 +732,7 @@ A run stopped before it made anything leaves a soft tile where its picture would
 
 ### Progress
 
-- A Forge run shows a bar and its share, such as "40% · about 12 s left", and Forge's live preview in the card (or in the run's place in the row).
+- A Forge run shows a bar and its share, such as "40% · about 12 s left". There is no live preview: a frame stays empty until its picture comes.
 - A WanGP run shows its status: "In WanGP's queue", "WanGP is making it…" or WanGP's own stage. While WanGP makes it, the card shows the step, WanGP's own line, the share and the time: "Step 12 of 30 · Denoising · 40% · 0:42, about 1:03 left". The steps need Mini Paint NEO's bridge 1.22.0 or newer. An older bridge shows the status words alone.
 - While a re-roll writes its prompt, the card says "Re-rolling its prompt: setting the conversation aside, reading it up to this call…", then "Re-rolling its prompt: writing it again…".
 - A Forge run says "Running in Forge…", then "Keeping N pictures…" while it saves them.
@@ -855,7 +855,7 @@ WanGP's own check may refuse the job in its own words instead.
 
 A reply has one card, whatever its macros made. Along its top is its gallery: every picture and video of every call, in the order the reply wrote its calls, then the runs made after -- **Again**, **Re-roll prompt**, the Reroll's passes -- at the right end.
 
-- As soon as the reply names a macro, the gallery has a frame for each picture that call will make, at the picture's shape, saying "Waiting for image…" or "Waiting for video…". Forge's live preview and then the picture fill the same frame. Frames are only added and filled, never drawn again or taken out.
+- As soon as the reply names a macro, the gallery has a frame for each picture that call will make (the bar's Batch size), at the picture's shape, saying "Waiting for image…" or "Waiting for video…". Only that reply's own picture fills the frame, never one from an earlier reply or version, and the frame stays until the picture has loaded. Frames are only added and filled, never drawn again or taken out.
 - A tap on a picture selects it. The card under the gallery is the selected picture's run: its macro, its status, **Its prompt**, its size and seed line, and its buttons. Until you tap one, the selection follows the run being made. Again and Re-roll prompt hand it back to the run being made.
 - **Stop all images** (or videos) stays on the card while any run of the reply is still to be made, whichever is selected.
 - **In view** sets how many pictures the gallery shows at once, from 1 to as many as fit at 72 pixels each, 3 to start. It is kept by this browser. With more than one picture, a scrubber on the gallery's side moves along it; a swipe or the wheel moves it too.
@@ -895,7 +895,7 @@ Forge also saves every picture a Forge macro makes, as Generate does.
 
 - Double tap a picture or a video to see it full screen: two taps within 300 milliseconds and 32 pixels. A double tap anywhere in full screen, or Escape, leaves.
 - Over a picture are the Gallery Quadrant's five tap zones, as over Txt2Img's gallery: the top half in thirds -- **⬇ Download** (or **⬇ Folder**, as its setting says), **✕ Back** to the conversation, **💾 Save** (Forge's Save) -- and the bottom in halves, **◀ Previous** and **Next ▶**. Their words show for half a second when the first picture shows. A tap acts once 300 milliseconds have passed with no second tap, and draws nothing over the picture, and neither does the mouse. Two quick taps leave instead, on any zone. At either end a tap does nothing. Forge's Save of a picture of yours says why not; **⬇** downloads it instead. ‹ › and ✕ are not shown over a picture.
-- On a window at least 900 pixels wide and one and a half times as wide as tall, with a mouse, and the Gallery Quadrant's pad setting on, the zones are a pad at one side. Drag its grip, or click it, to move it to the other side; the side is the one the Gallery Quadrant keeps. Outside the pad a tap does nothing and a double tap leaves.
+- The zones always cover the whole view, however wide the window. There is nothing to drag.
 - The ← and → keys (a remote's Left and Right), or a swipe of 48 pixels, move through every picture and video of the conversation, in order, the reply being written included. A swipe never presses a zone. The corner says where you are, such as "3 of 17".
 - A video has no zones: a tap plays or pauses it, a double tap or **✕** leaves, and **‹** and **›** on the screen move.
 - The mouse wheel zooms a picture or a video around the pointer, up to eight times its size; a trackpad's pinch does too. Zoomed in, drag to move around it; a drag then never moves to another. The next one shows whole. The wheel over a video's bar zooms nothing.

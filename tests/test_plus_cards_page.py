@@ -697,7 +697,9 @@ def test_a_reply_being_written_has_its_frames_in_the_panel_and_its_card_keeps_th
                  ids=("j1", "j2"))
     saved["conversation"]["conversation"]["revision"] = 5
     panel.evaluate("(v) => draw(v)", saved)
-    panel.wait_for_function(f"{tiles}.length === 2 && !!{tiles}[0].querySelector('img')")
+    # In view once it has loaded: its frame until then (`fillTile`).
+    panel.wait_for_function(f"{tiles}.length === 2 && !!{tiles}[0].querySelector('img')"
+                            f" && !{tiles}[0].classList.contains('arriving')")
     # One card, the same two tiles: the first filled with its picture, the second waiting.
     assert panel.evaluate("cardsOf(reply()).length") == 1
     assert panel.evaluate(f"{tiles}.every((tile, at) => tile === kept[at])") is True
@@ -717,10 +719,20 @@ def test_a_reply_being_written_has_its_frames_in_the_studio_and_its_card_keeps_t
     assert frames_of(studio, tiles) == [{"key": "c0:1", "waiting": True, "filled": False},
                                         {"key": "c1:1", "waiting": True, "filled": False}]
     studio.evaluate(f"window.kept = [...{tiles}]")
+    # Another reply's early picture at the same place among the calls -- an earlier
+    # version's -- is none of this one's (2026-12-21: "only the images that I want to be
+    # created get put into the placeholder card").
+    studio.evaluate("""(old) => { fake.view.conversation.plus = Object.assign({}, fake.view.conversation.plus,
+        {jobs: {jOld: old}}); fake.announce(); }""",
+                    job(id="jOld", call="jOld", early=True, step=1, for_reply="op-before"))
+    settle(studio, 20)
+    assert frames_of(studio, tiles) == [{"key": "c0:1", "waiting": True, "filled": False},
+                                        {"key": "c1:1", "waiting": True, "filled": False}]
     studio.evaluate("""([plus, rows]) => { fake.view.operation = null; setPlus(plus, rows); }""",
                     [{"on": True, "jobs": {"j1": job(), "j2": WAITING}, "busy": True},
                      studio_rows(text=WRITTEN, ids=("j1", "j2"))])
-    studio.wait_for_function(f"{tiles}.length === 2 && !!{tiles}[0].querySelector('img')")
+    studio.wait_for_function(f"{tiles}.length === 2 && !!{tiles}[0].querySelector('img')"
+                             f" && !{tiles}[0].classList.contains('arriving')")
     assert studio.evaluate("root().querySelectorAll('.bubble.reply .job').length") == 1
     assert studio.evaluate(f"[...{tiles}].every((tile, at) => tile === kept[at])") is True
     assert frames_of(studio, tiles) == [{"key": "c0:1", "waiting": False, "filled": True},

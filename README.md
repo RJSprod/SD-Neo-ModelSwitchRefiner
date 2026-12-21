@@ -5519,9 +5519,13 @@ cache when the model's own start runs again ([docs/28 §43 and §56](docs/28-con
      words, `@object.cars/cary.png` shows it the picture, and
      `@object.info.cars/cary.png` hands it that picture's settings as a macro.
 4. **Watch the gallery.** A reply has one card, its gallery along the top: a
-   frame for each picture or video its macros make, waiting at its shape from
-   the moment the model names the macro, then Forge's live preview, then the
-   picture or the video, left to right. Tap one to select it: the card under the
+   frame for each picture or video its macros make -- one for each picture of
+   the thread's Batch size -- waiting at its shape from the moment the model
+   names the macro, then the picture or the video, left to right. A frame holds
+   only what this reply makes, never a picture of an earlier reply or version,
+   and no live preview: it stays until its picture has loaded, so a tile is never
+   empty and never changes size ([docs/28 §96](docs/28-conversation-plus.md)).
+   Tap one to select it: the card under the
    gallery is its -- its status, its prompt, its buttons. **Cancel** stops a run
    and **Again** runs it once more at the gallery's right end. **⬇** and **💾**
    on a picture save it as the gallery's two buttons do. Double tap a picture or
@@ -6430,9 +6434,10 @@ anywhere leaves full screen (the same day: "double tap action should be short en
 I tap once and wait, than a single tap goes through to gallery buttons, but a double tap
 exits back to Conversation view" -- [docs/28 §93](docs/28-conversation-plus.md)), so two
 quick taps on Next leave rather than move twice; a swipe moves and presses no zone;
-a hold still attaches. On a wide window with a mouse the zones are the quadrant's pad
-at one side, its grip moving it to the other. A video keeps its own: a tap plays or
-pauses, a double tap leaves, ‹ › and ✕ on the screen ([docs/28 §91.5](docs/28-conversation-plus.md)).
+a hold still attaches. The zones are always the whole view, however wide the window: no
+pad at one side and nothing to drag ([docs/28 §95](docs/28-conversation-plus.md)). A video
+keeps its own: a tap plays or pauses, a double tap leaves, ‹ › and ✕ on the screen
+([docs/28 §91.5](docs/28-conversation-plus.md)).
 
 **The wheel zooms full screen** (2026-12-21: "give the conversation + full screen gallery
 some scroll wheel zoom support"). The wheel over a picture or a video full screen zooms it
@@ -6587,7 +6592,7 @@ by what it takes. Settings counts once, as it opens
 
 **A picture's size** (2026-12-12: "I want that size to be in sync with the size of media
 that appears in the gallery view. Height-wise, with fixed aspect ratio"). A card's lone
-picture or video, and Forge's live preview in its place, is as tall as a picture of its row
+picture or video is as tall as a picture of its row
 of runs would be at the card's width, its own shape kept. So **In view**, on a row or in
 Settings, sizes both at once, in Conversation+, the Forge Assistant's panel and the WanGP
 studio, and this browser keeps it. It was up to 22 em tall. A picture smaller than 240
@@ -11092,26 +11097,17 @@ and clear icons over the picture are hidden. The overlay covers the whole
 preview, thumbnail strip included, as the standalone drew it; the clicks are
 read against the picture itself.
 
-**On a wide gallery with a mouse, the zones are a pad at one side.** With the
-settings column in the Forge Assistant's panel, the gallery is the width of the
-window, and five zones across the whole of it made nearly every click on the
-picture do something. So when the preview is at least 900 px wide and half
-again as wide as it is tall, and the pointer is a mouse, the overlay is a
-column 240 px wide at one side of the picture, 8 px in from the preview's
-edges and as tall as the picture (the thumbnails under it stay clear): a
-grip along its top, then the same five zones in the same places within it,
-always faintly drawn so it can be found. A click is read against the pad's
-cells; a click on the picture outside the pad does nothing (it is taken, so it
-never leaves the preview by surprise as Gradio's own click on the picture
-would). **Drag the grip** along the preview and let go: the pad goes to the
-nearer side. **Click the grip** and it goes to the other side. It starts on
-the right, and the side is kept for the browser. A phone, a touch screen and
-the split view's column (no wider than it is tall) keep the whole preview, as
-does **On a wide gallery with a mouse, the zones as a pad at one side**
-switched off in the same Settings section (on by default). The pad follows
-the preview's size as it changes. It is drawn only under this extension's
-own listener: a gallery the standalone extension reached first keeps the
-whole preview, because the standalone reads its clicks that way.
+**The zones are always the whole preview**, however wide it is. From
+2026-12-01 a wide preview with a mouse (the gallery alone across the window,
+its settings column in the Forge Assistant's panel) had them as a pad 240 px
+wide at one side of the picture, dragged or clicked to the other side by a
+grip, with a Settings switch, *On a wide gallery with a mouse, the zones as a
+pad at one side*. That was taken out on 2026-12-21 at the user's word ("every
+time I'm in full screen, the button should be in full screen. There should be
+no ability to drag a smaller touch area"): there is no pad, no grip and no
+switch. A value Forge kept for the switch, and the side the browser kept, are
+read by nothing. Conversation+'s full-screen view had the same pad and lost it
+the same day ([docs/28 §95](docs/28-conversation-plus.md)).
 
 The script, the stylesheet section and the markers it leaves are the
 standalone's own, so a page with that extension still enabled draws one overlay

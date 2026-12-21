@@ -221,12 +221,12 @@ its macros make, left to right.
 
 - As soon as the model names a macro, the gallery has a frame for each picture
   it will make. It says *Waiting for image…* or *Waiting for video…*.
-  The live preview and then the picture fill that same frame. Nothing is
-  drawn again, so nothing jumps.
+  Only this reply's own picture fills that same frame, once it has loaded.
+  Nothing is drawn again, so nothing jumps.
 - **Tap** a picture to select it. The card under the gallery is the selected
   one's: its status, *Its prompt*, its size and seed, and its buttons. Until you
   tap one, it follows the picture being made.
-- **Progress:** Forge shows its progress and a live preview. WanGP shows the
+- **Progress:** Forge shows how far it has got. WanGP shows the
   step, what it is doing and the time.
 - **Cancel** stops a run. New runs go at the gallery's right end.
 - **Again** makes one more run at the bar's **Batch** size, with the same
@@ -295,9 +295,8 @@ its macros make, left to right.
   **⬇ Download** (or **⬇ Folder**), **✕ Back** and **💾 Save**. Along the
   bottom: **◀ Previous** and **Next ▶**. Their words show for a
   moment when it opens. Tap once and wait a moment for a zone to act. Two
-  quick taps leave instead. A tap draws nothing over the picture. On a wide
-  window with a mouse they are a pad at one side; drag or click its grip to
-  move it.
+  quick taps leave instead. A tap draws nothing over the picture. The zones
+  always cover the whole screen.
 - The **mouse wheel** zooms in and out around the pointer. Zoomed in, drag to
   look around. The next one shows whole.
 - **Swipe**, or press **← →**, to move to the next or the one before. A swipe

@@ -122,7 +122,7 @@ def test_a_reply_being_written_has_its_frames_at_once_and_keeps_them(page):
             {jobs: {j1: early}});
         fake.view.operation = Object.assign({}, fake.view.operation,
             {text: fake.view.operation.text + 'y cat</macro>'});
-        fake.announce(); }""", run("j1", 1, early=True, step=1))
+        fake.announce(); }""", run("j1", 1, early=True, step=1, for_reply="op"))
     settle(page, 200)
     assert page.evaluate("$$('.strip-item').length") == 2
     assert page.evaluate("$$('.strip-item')[0] === kept[0] && $$('.strip-item')[1] === kept[1]")
@@ -139,6 +139,129 @@ def test_a_reply_being_written_has_its_frames_at_once_and_keeps_them(page):
     settle(page, 250)
     assert page.evaluate("$$('.job').length") == 1
     assert page.evaluate("$$('.strip-item')[0] === kept[0] && $$('.strip-item')[1] === kept[1]")
+
+
+def writing(page, text, plus=None, at=1, messages=None, op="op"):
+    """A reply being written at ``at``, by operation ``op``, with the thread's ``plus``."""
+    page.evaluate("openPlus()")
+    page.evaluate("""([text, plus, at, messages, op]) => {
+        fake.view.conversation.messages = messages || [{index: 0, role: 'user', text: 'A cat.'}];
+        fake.view.conversation.plus = Object.assign({on: true}, plus || {});
+        fake.view.operation = {id: op, terminal: false, targetIndex: at, thinking: '', text: text};
+        fake.view.conversation.conversation.revision = 'r2'; fake.announce(); }""",
+                  [text, plus or {}, at, messages, op])
+    settle(page, 200)
+
+
+def jobs_are(page, jobs):
+    page.evaluate("""(jobs) => { fake.view.conversation.plus = Object.assign({}, fake.view.conversation.plus,
+        {jobs: jobs}); fake.announce(); }""", jobs)
+    settle(page, 200)
+
+
+def test_a_reply_being_written_shows_its_own_pictures_alone(page):
+    """2026-12-21: "sometimes I see an image that is not being created being populated ...
+    ensure that only the images that I want to be created get put into the placeholder
+    card". An earlier version's early picture, and one this reply started and then did
+    not keep, are at the same place among the calls: neither fills the frame."""
+    earlier = {"index": 1, "role": "assistant", "text": '<macro name="krea.cat">A dog</macro>',
+               "plus_jobs": ["j0"], "versions": ["old", "older"], "active": 0}
+    writing(page, 'Again. <macro name="krea.cat">A ca', at=1,
+            messages=[{"index": 0, "role": "user", "text": "A cat."}, earlier])
+    jobs_are(page, {
+        "j0": run("j0", 1, call="j0"),
+        # Regenerate's earlier version: started early by another reply, never saved here.
+        "jOld": run("jOld", 2, call="jOld", early=True, step=1, for_reply="opOld"),
+        # This reply's own, which it wrote again otherwise and stopped: it had finished.
+        "jDrop": run("jDrop", 3, call="jDrop", early=True, step=1, for_reply="op", dropped=True),
+    })
+    found = tiles(page)
+    assert len(found) == 1 and found[0]["waiting"] and found[0]["run"] == "slot:0"
+    assert page.evaluate("$$('.strip-item img').length") == 0
+    page.evaluate("window.kept = $('.strip-item')")
+    # Its own call's job: the same frame, filled with what it made.
+    jobs_are(page, {"j0": run("j0", 1, call="j0"),
+                    "jOld": run("jOld", 2, call="jOld", early=True, step=1, for_reply="opOld"),
+                    "j1": run("j1", 4, call="j1", early=True, step=1, for_reply="op")})
+    found = tiles(page)
+    assert [one["run"] for one in found] == ["j1"]
+    assert page.evaluate("$('.strip-item') === kept")
+    assert page.evaluate("$('.strip-item img').alt") == "@image.4"
+
+
+def test_a_call_being_written_has_a_frame_for_each_picture_of_the_threads_batch(page):
+    writing(page, 'Three. <macro name="krea.cat">A ca', plus={"batch_size": 3})
+    found = tiles(page)
+    assert [one["key"] for one in found] == ["c0:1", "c0:2", "c0:3"]
+    assert all(one["waiting"] for one in found)
+    page.evaluate("window.kept = $$('.strip-item')")
+    # Its job, started as it was written, makes the same three: no frame added or redrawn.
+    jobs_are(page, {"j1": job(id="j1", call="j1", seq=1, state="running", state_text="Running", over=False,
+                               early=True, step=1, for_reply="op", batch={"size": 3, "count": 1})})
+    assert [one["run"] for one in tiles(page)] == ["j1", "j1", "j1"]
+    assert page.evaluate("$$('.strip-item').every((item, at) => item === kept[at])")
+    # That reply was stopped, not saved; the next one, at the same place, has its own row --
+    # nothing of the first's -- and a video macro's call makes one video, whatever the batch.
+    writing(page, 'A clip. <macro name="ltx.move">It ru', plus={"batch_size": 3}, op="op2")
+    found = tiles(page)
+    assert [one["key"] for one in found] == ["c0:1"] and found[0]["run"] == "slot:0"
+    assert "Waiting for video" in found[0]["words"]
+    assert page.evaluate("!kept.some((item) => item.isConnected)")
+
+
+def test_a_waiting_frame_takes_its_pictures_shape_in_place(page):
+    writing(page, 'One. <macro name="krea.cat">A cat</macro>')
+    jobs_are(page, {"j1": job(id="j1", call="j1", seq=1, state="queued", state_text="Waiting", over=False,
+                               early=True, step=1, for_reply="op")})
+    page.evaluate("window.kept = [$('.strip-item'), $('.strip-wait'), $('.strip-wait-words')]")
+    # The macro's size, until the run says its own.
+    assert page.evaluate("$('.strip-wait').style.aspectRatio") == "1024 / 768"
+    jobs_are(page, {"j1": job(id="j1", call="j1", seq=2, state="running", state_text="Running", over=False,
+                               early=True, step=1, for_reply="op", size={"width": 600, "height": 900})})
+    found = page.evaluate("""() => ({same: $('.strip-item') === kept[0] && $('.strip-wait') === kept[1]
+            && $('.strip-wait-words') === kept[2],
+        ratio: $('.strip-wait').style.aspectRatio, state: $('.strip-item').dataset.state})""")
+    assert found == {"same": True, "ratio": "600 / 900", "state": "wait|image|600x900"}
+
+
+def test_a_picture_that_came_keeps_its_frame_until_it_has_loaded(page):
+    """2026-12-21: "it should never disappear": the frame stays in front of the picture
+    until the picture can be seen, so the tile is never empty between them."""
+    page.evaluate("""() => { fake.picture = (address) => new Promise((resolve) => {
+        window.letPicture = () => resolve(window.GIF); }); }""")
+    writing(page, 'One. <macro name="krea.cat">A cat</macro>')
+    jobs_are(page, {"j1": job(id="j1", call="j1", seq=1, state="running", state_text="Running", over=False,
+                               early=True, step=1, for_reply="op")})
+    before = page.evaluate("""() => { window.kept = $('.strip-item');
+        return Math.round($('.strip-item').getBoundingClientRect().height); }""")
+    jobs_are(page, {"j1": run("j1", 5, call="j1", early=True, step=1, for_reply="op")})
+    page.wait_for_function("typeof window.letPicture === 'function'")
+    held = page.evaluate("""() => { const item = $('.strip-item');
+        return {same: item === kept, arriving: item.classList.contains('arriving'),
+                frame: !!item.querySelector('.strip-face .strip-wait'),
+                hidden: getComputedStyle(item.querySelector('.job-out')).opacity === '0',
+                tall: Math.round(item.getBoundingClientRect().height)}; }""")
+    assert held == {"same": True, "arriving": True, "frame": True, "hidden": True, "tall": before}
+    page.evaluate("letPicture()")
+    page.wait_for_function("!$('.strip-item').classList.contains('arriving')")
+    shown = page.evaluate("""() => { const item = $('.strip-item');
+        return {same: item === kept, frame: !!item.querySelector('.strip-face'),
+                waiting: item.classList.contains('waiting'),
+                seen: getComputedStyle(item.querySelector('.job-out')).opacity,
+                tall: Math.round(item.getBoundingClientRect().height)}; }""")
+    assert shown == {"same": True, "frame": False, "waiting": False, "seen": "1", "tall": before}
+
+
+def test_a_picture_that_cannot_be_loaded_takes_its_frames_place_said_so(page):
+    page.evaluate("""() => { fake.picture = () => Promise.reject(new Error('gone')); }""")
+    writing(page, 'One. <macro name="krea.cat">A cat</macro>')
+    jobs_are(page, {"j1": job(id="j1", call="j1", seq=1, state="running", state_text="Running", over=False,
+                               early=True, step=1, for_reply="op")})
+    jobs_are(page, {"j1": run("j1", 5, call="j1", early=True, step=1, for_reply="op")})
+    found = page.evaluate("""() => { const item = $('.strip-item');
+        return {arriving: item.classList.contains('arriving'), frame: !!item.querySelector('.strip-face'),
+                note: (item.querySelector('.job-out.missing .note') || {}).textContent || ''}; }""")
+    assert found == {"arriving": False, "frame": False, "note": "Picture unavailable"}
 
 
 RESUME = r"""
