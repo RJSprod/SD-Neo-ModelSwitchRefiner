@@ -858,7 +858,7 @@ A reply has one card, whatever its macros made. Along its top is its gallery: ev
 - As soon as the reply names a macro, the gallery has a frame for each picture that call will make (the bar's Batch size), at the picture's shape, saying "Waiting for image…" or "Waiting for video…". Only that reply's own picture fills the frame, never one from an earlier reply or version, and the frame stays until the picture has loaded. Frames are only added and filled, never drawn again or taken out.
 - A tap on a picture selects it. The card under the gallery is the selected picture's run: its macro, its status, **Its prompt**, its size and seed line, and its buttons. Until you tap one, the selection follows the run being made. Again and Re-roll prompt hand it back to the run being made.
 - **Stop all images** (or videos) stays on the card while any run of the reply is still to be made, whichever is selected.
-- The card's macro, status, prompt and buttons are hidden until a tap on the empty space around its pictures; a second tap hides them. A card waiting for **Run** always shows them.
+- The card's macro, status, prompt and buttons show with the reply's own buttons: a tap on the reply, or its card but for a picture, button or slider, toggles both. The WanGP studio's newest reply shows them always, as does a card waiting for **Run**.
 - The slider under the gallery sets its pictures' height, 64 to 720 pixels (at most 80% of the conversation), 240 to start, each keeping its shape; this browser keeps it. A lone picture is that tall. A scrubber under the gallery moves along it, as do a swipe and a sideways wheel; an upright wheel scrolls the conversation.
 - The selected picture has a short bar under it. A run that made nothing says "Nothing made".
 - The gallery follows the run being made until you move it by hand.
@@ -899,14 +899,14 @@ Forge also saves every picture a Forge macro makes, as Generate does.
 - The zones always cover the whole view, however wide the window. There is nothing to drag.
 - The ← and → keys (a remote's Left and Right), or a swipe of 48 pixels, move through every picture and video of the conversation, in order, the reply being written included. A swipe never presses a zone. The corner says where you are, such as "3 of 17".
 - A video has no zones: a tap plays or pauses it, a double tap or **✕** leaves, and **‹** and **›** on the screen move.
-- The mouse wheel zooms a picture or a video around the pointer, up to eight times its size; a trackpad's pinch does too. Zoomed in, drag to move around it; a drag then never moves to another. The next one shows whole. The wheel over a video's bar zooms nothing.
+- The mouse wheel, a pinch or a remote desktop's two fingers zoom a picture or a video, up to eight times, around where they begin, and it holds where they stop. Zoomed in, drag or flick it around; a drag then never moves to another. The next one shows whole. The wheel over a video's bar zooms nothing.
 - On a video: a tap plays or pauses, Space or K plays or pauses, M mutes, and Shift with ← or → jumps five seconds. The bar has play, the time, a scrubber and the sound. The scrubber shows a near frame while held and lands exactly where let go.
 - **Hide controls** puts the video's bar away, and **Show controls** brings it back. The choice is kept by this browser.
 - Full screen stacks over focus mode's full screen and leaves only its own.
 
 ### Hold to attach
 
-- Hold a picture or a video for half a second, or right-click it, to attach it to your next message. This works on a card, in the reply's gallery, in full screen and on a picture of yours. It gets an outline, and the line says. In full screen the outline is around the picture for a moment as you attach it, then goes by itself. Taking it off draws a thinner, soft red outline for a moment instead. Opening one that is attached already draws nothing around it.
+- Hold a picture or a video for half a second, or right-click it (in full screen only a hold), to attach it to your next message. This works on a card, in the reply's gallery, in full screen and on a picture of yours. It gets an outline, and the line says. In full screen the outline is around the picture for a moment as you attach it, then goes by itself. Taking it off draws a thinner, soft red outline for a moment instead. Opening one that is attached already draws nothing around it.
 
 > <REFERENCE> is attached to your next message.
 
@@ -1580,7 +1580,7 @@ The room says where it went:
 - Tap a picture, or double tap anything, for full screen. It moves through the whole Gallery. Escape leaves full screen, and the Gallery stays.
 - A thread shows up to 400 pictures and videos, its newest.
 - Each picture and video is shown once, in the oldest thread it is in. A branch copies the messages and replies before it, and their pictures are the same files; the Gallery lists them under the thread they first came in.
-- In full screen, a hold or a right click attaches what it shows to your next message. One of another thread is attached by reference to that thread: the file kept on this machine goes, nothing is uploaded again, and in this thread it gets a number of its own. A second hold takes it off.
+- In full screen, a hold attaches what it shows to your next message. One of another thread is attached by reference to that thread: the file kept on this machine goes, nothing is uploaded again, and in this thread it gets a number of its own. A second hold takes it off.
 - **Done** closes it. With nothing to show:
 
 > No pictures or videos yet. What your macros make, and the pictures you send, show here, a thread at a time.

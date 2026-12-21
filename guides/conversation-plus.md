@@ -227,8 +227,9 @@ its macros make, left to right.
 - **Tap** a picture to select it. The card under the gallery is the selected
   one's: its status, *Its prompt*, its size and seed, and its buttons. Until you
   tap one, it follows the picture being made.
-- A card's name, status, prompt and buttons are hidden. **Tap the empty
-  space** around its pictures to show or hide them.
+- A card's name, status, prompt and buttons show and hide with the reply's
+  buttons. **Tap the reply**, or its card away from pictures and buttons, for
+  both.
 - **Progress:** Forge shows how far it has got. WanGP shows the
   step, what it is doing and the time.
 - **Cancel** stops a run. New runs go at the gallery's right end.
@@ -300,8 +301,9 @@ its macros make, left to right.
   moment when it opens. Tap once and wait a moment for a zone to act. Two
   quick taps leave instead. A tap draws nothing over the picture. The zones
   always cover the whole screen.
-- The **mouse wheel** zooms in and out around the pointer. Zoomed in, drag to
-  look around. The next one shows whole.
+- The **mouse wheel**, or two fingers on a remote desktop, zooms where you
+  start and stays where you stop. Zoomed in, drag to look around, or flick it.
+  The next one shows whole. A right click does nothing here: **hold** to attach.
 - **Swipe**, or press **← →**, to move to the next or the one before. A swipe
   never presses a zone. It goes through every picture and video in the chat,
   in order. The corner says where you are, like *3 of 17*.
@@ -324,7 +326,7 @@ its macros make, left to right.
 - **Open thread** takes you to that thread.
 - Each picture and video shows once, in the thread it first came in. A branch
   shows what it copied, but the Gallery does not repeat it.
-- In full screen, **hold** or right-click to attach it to your next message.
+- In full screen, **hold** to attach it to your next message.
   One from another thread is attached as it is kept: nothing is uploaded again.
 
 ## Pictures and videos in your message

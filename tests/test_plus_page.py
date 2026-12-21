@@ -279,9 +279,9 @@ def pick_run(page, run_id):
 
 
 def show_details(page, card=".job"):
-    """A tap on the space around a reply's pictures, at its card's edge: the card's details
-    -- its heading, status, prompt and buttons -- shown, which are hidden until then
-    (2026-12-21, docs/28 §97). A proposed card shows them always."""
+    """A tap on a reply's card at its edge, a tap on its message: the message's actions shown
+    and the card's details with them -- its heading, status, prompt and buttons -- hidden
+    until then (2026-12-21, docs/28 §97, §98). A proposed card shows them always."""
     spot = page.evaluate("""(selector) => { const card = $(selector);
         card.scrollIntoView({block: 'nearest'});
         const box = card.getBoundingClientRect();

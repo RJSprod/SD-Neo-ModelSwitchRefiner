@@ -339,6 +339,12 @@ def wheel_at(page, x, y, notches):
     settle(page, 40)
 
 
+# Past a gesture of the wheel's (ZOOM_GESTURE_MS, 250): the next turn begins another.
+GESTURE_OVER_MS = 300
+# Past the quiet after the wheel (ZOOM_QUIET_MS, 600), when a tap is a zone's again.
+QUIET_OVER_MS = 700
+
+
 def under(found, x, y):
     """The point of the picture's own box at the screen's `x`, `y`."""
     return ((x - found["x"]) / found["scale"], (y - found["y"]) / found["scale"])
@@ -353,8 +359,10 @@ def test_the_wheel_zooms_a_picture_around_the_pointer_and_back_out(page):
     found = zoom(page)
     assert found["zoomed"] and 2.0 < found["scale"] < 2.2
     assert all(abs(a - b) < 0.5 for a, b in zip(under(found, 500, 380), (500, 380)))
-    # Once larger than the view, another notch keeps the point under the pointer.
+    # Once larger than the view, another notch -- a gesture of its own, after a pause --
+    # keeps the point under the pointer.
     point = under(found, 300, 200)
+    page.wait_for_timeout(GESTURE_OVER_MS)
     wheel_at(page, 300, 200, 1)
     again = zoom(page)
     assert again["scale"] > found["scale"]
@@ -378,6 +386,8 @@ def test_zoomed_in_a_drag_moves_the_picture_within_its_edges_and_moves_to_no_oth
     page.mouse.move(500, 380)
     page.mouse.down()
     page.mouse.move(600, 430, steps=6)
+    # Held still before it is let go: no glide.
+    page.wait_for_timeout(150)
     page.mouse.up()
     settle(page, 80)
     moved = zoom(page)
@@ -391,9 +401,103 @@ def test_zoomed_in_a_drag_moves_the_picture_within_its_edges_and_moves_to_no_oth
     page.mouse.down()
     page.mouse.move(2400, 2400, steps=10)
     page.mouse.up()
-    settle(page, 80)
+    settle(page, 300)
     edge = zoom(page)
     assert abs(edge["x"] + 120 * edge["scale"]) < 0.5 and abs(edge["y"]) < 0.5
+    assert state(page)["count"] == "2 of 4"
+
+
+def test_a_gesture_zooms_into_where_it_began_and_holds_when_it_ends(page):
+    """2026-12-21: "It should simply zoom into the area of the screen I'm scrolling. When
+    release it should stay there. Right now it jumps and resets alot ... on touch screen
+    remote desktop, scrolling is two fingers on the screen dragging". A remote moves the
+    pointer with the fingers: the gesture keeps the point it began at."""
+    drawn(page)
+    open_on(page, "j1")
+    wheel_at(page, 500, 380, 6)
+    found = zoom(page)
+    point = under(found, 500, 380)
+    # The fingers drift as they scroll on: the same gesture, the same point.
+    for x, y in ((540, 400), (600, 430), (660, 470)):
+        page.mouse.move(x, y)
+        page.mouse.wheel(0, -100)
+        page.wait_for_timeout(30)
+    settle(page, 40)
+    again = zoom(page)
+    assert again["scale"] > found["scale"]
+    assert all(abs(a - b) < 0.5 for a, b in zip(under(again, 500, 380), point))
+    # Let go of, it stays exactly where it is.
+    page.wait_for_timeout(QUIET_OVER_MS)
+    assert zoom(page) == again
+    assert state(page)["count"] == "2 of 4"
+
+
+def test_a_small_turn_back_within_a_gesture_is_none(page):
+    """Fingers settling or lifting send a little of the other way: it zooms nothing out."""
+    drawn(page)
+    open_on(page, "j1")
+    wheel_at(page, 500, 380, 5)
+    found = zoom(page)
+    page.mouse.wheel(0, 12)
+    page.wait_for_timeout(30)
+    page.mouse.wheel(0, 12)
+    settle(page, 40)
+    assert zoom(page) == found
+    # A real turn back is one.
+    page.mouse.wheel(0, 100)
+    settle(page, 40)
+    assert zoom(page)["scale"] < found["scale"]
+
+
+def test_a_press_the_wheel_turns_under_is_no_swipe_tap_or_hold(page):
+    """A remote's two fingers come as a press and the wheel: it moves to no other picture,
+    attaches nothing, and the zoom is not undone when it is let go."""
+    drawn(page)
+    open_on(page, "j1")
+    spot = zone_spot(page, "br")
+    page.mouse.move(spot["x"], spot["y"])
+    page.mouse.down()
+    for _ in range(4):
+        page.mouse.wheel(0, -100)
+        page.wait_for_timeout(30)
+    page.mouse.move(spot["x"] - 300, spot["y"], steps=6)
+    page.wait_for_timeout(700)
+    page.mouse.up()
+    page.wait_for_timeout(PAST_DOUBLE_MS)
+    found = zoom(page)
+    assert found["zoomed"] and found["scale"] > 1.5
+    assert found["transform"].startswith("translate(")
+    assert (state(page)["count"], state(page)["toast"]) == ("2 of 4", "")
+
+
+def test_a_tap_just_after_the_wheel_presses_no_zone(page):
+    drawn(page)
+    open_on(page, "j1")
+    wheel_at(page, 500, 380, 3)
+    tap_zone(page, "br")
+    assert state(page)["count"] == "2 of 4" and zoom(page)["zoomed"]
+    page.wait_for_timeout(QUIET_OVER_MS)
+    tap_zone(page, "br")
+    assert state(page)["count"] == "3 of 4"
+
+
+def test_zoomed_in_a_flick_glides_on_slows_and_stops(page):
+    """2026-12-21: "some momentum so I can flick drag the full screen image when zoomed in"."""
+    drawn(page)
+    open_on(page, "j1")
+    wheel_at(page, 500, 380, 8)
+    found = zoom(page)
+    page.mouse.move(500, 380)
+    page.mouse.down()
+    page.mouse.move(530, 380, steps=2)
+    page.mouse.move(560, 380, steps=2)
+    page.mouse.up()
+    page.wait_for_timeout(1500)
+    glided = zoom(page)
+    page.wait_for_timeout(150)
+    assert zoom(page) == glided, "it has stopped"
+    assert glided["x"] > found["x"] + 60 + 20, "on past where it was let go"
+    assert abs(glided["y"] - found["y"]) < 0.5 and glided["scale"] == found["scale"]
     assert state(page)["count"] == "2 of 4"
 
 

@@ -45,7 +45,6 @@ class TestRedaction:
         "Voice Chat refused a request to /model-chain/voice-box/outputs — no page token",
         "routes registered at /model-chain/voice/status, /model-chain/voice/stt",
         "Model Chain [13:35:43.484]: this log is also being written",
-        r"Krea\kroma-v0.3.1-turbo-opd-W8A8.safetensors is in VRAM — 18.4 GB resident",
         "page over https://localhost:7868/ answered",
         "the model/homework split",
         "ratio 3/4 of the card, a/b",
@@ -56,6 +55,56 @@ class TestRedaction:
 
     def test_empty_is_empty(self):
         assert mc_log_privacy.redact("") == ""
+
+
+class TestAModelsFolder:
+    """2026-12-21, of the line "Krea\\kroma-v0.3.1-turbo-opd-W8A8.safetensors is in VRAM":
+    "remove the checkpoint folder from that log line". A model is named by its file."""
+
+    @pytest.mark.parametrize("text, expected", [
+        (r"Krea\kroma-v0.3.1-turbo-opd-W8A8.safetensors is in VRAM — 18.4 GB resident",
+         "kroma-v0.3.1-turbo-opd-W8A8.safetensors is in VRAM — 18.4 GB resident"),
+        ("restored Krea/sub/x.safetensors [abc123] from the RAM cache",
+         "restored x.safetensors [abc123] from the RAM cache"),
+        ("a LoRA loras/style/x.pt and model/v2.bin.", "a LoRA x.pt and v2.bin."),
+        ("Qwen/model-Q4_K_M.gguf loaded", "model-Q4_K_M.gguf loaded"),
+    ])
+    def test_its_folders_are_taken_out_and_its_file_kept(self, text, expected):
+        assert mc_log_privacy.unfolder(text) == expected
+
+    @pytest.mark.parametrize("text", [
+        "kroma.safetensors alone",
+        "see https://huggingface.co/org/repo/resolve/main/model.safetensors now",
+        "ratio 3/4 of the card, a/b",
+        "the model/homework split",
+        "routes registered at /model-chain/voice/status",
+    ])
+    def test_what_is_no_models_folder_is_left_alone(self, text):
+        assert mc_log_privacy.unfolder(text) == text
+
+    @pytest.mark.parametrize("name, shown", [
+        (r"Krea\kroma.safetensors [ab12cd34]", "kroma.safetensors [ab12cd34]"),
+        ("My Models/x.safetensors", "x.safetensors"),
+        ("x.safetensors", "x.safetensors"),
+        ("", ""),
+        (None, ""),
+    ])
+    def test_a_line_that_names_a_model_names_its_file(self, name, shown):
+        assert mc_log_privacy.model_file(name) == shown
+
+    def test_the_preload_line_names_the_file_alone(self, sink):
+        mc_memory._log_preload_result(mc_memory.PreloadResult(
+            state="ready", checkpoint=r"My Krea\kroma-v0.3.1-turbo.safetensors [ab12]",
+            moved_bytes=18 * 1024 ** 3, resident_bytes=18 * 1024 ** 3, model_bytes=18 * 1024 ** 3,
+            seconds=4.0))
+        written = sink.getvalue()
+        assert "kroma-v0.3.1-turbo.safetensors [ab12] is in VRAM" in written
+        assert "Krea" not in written and "My " not in written
+
+    def test_a_folder_in_any_line_never_reaches_a_handler(self, sink):
+        logging.getLogger("model_chain").info("Model Chain: %s carries a cold LoRA", r"Krea\x.safetensors")
+        assert "]: x.safetensors carries a cold LoRA" in sink.getvalue()
+        assert "Krea" not in sink.getvalue()
 
     def test_a_traceback_loses_its_source_paths(self):
         trace = ('Traceback (most recent call last):\n'

@@ -199,20 +199,50 @@ def test_a_reply_in_a_plain_thread_is_shown_as_written(panel):
     assert found["asked"] == 0
 
 
-def test_a_tap_on_a_card_is_the_cards_and_its_buttons_act(panel):
+# The reply's actions shown, and its card's details (docs/28 §98.1).
+OPENED = """() => ({open: reply().classList.contains('forge-assistant-revealed'),
+                   bar: !reply().querySelector('.forge-assistant-actions').hidden,
+                   details: cardsOf(reply())[0].hasAttribute('data-details')})"""
+
+
+def test_a_tap_on_a_card_is_a_tap_on_its_message_and_its_buttons_act(panel):
+    """2026-12-21: "tapping anybody of the message causes the options to appear ... The reply
+    and the message media gallery options should show / hide at the same time"."""
     panel.evaluate("(v) => draw(v)", view({"on": True, "jobs": {"j1": job()}, "busy": False}))
     panel.wait_for_function("cardsOf(reply()).length === 1")
-    # A tap on the card's words opens no actions row under the reply.
+    assert panel.evaluate(OPENED) == {"open": False, "bar": False, "details": False}
+    # A tap on the card's words opens the reply's actions, and the card's details with them.
     panel.evaluate("cardsOf(reply())[0].querySelector('.job-name').click()")
     settle(panel)
-    assert not panel.evaluate("reply().classList.contains('forge-assistant-revealed')")
+    assert panel.evaluate(OPENED) == {"open": True, "bar": True, "details": True}
+    # A button on it is its own: it acts, and nothing opens or closes.
     panel.evaluate("cardsOf(reply())[0].querySelector('[data-job-act=again]').click()")
     panel.wait_for_function("requests('POST', '/plus/jobs/j1/again').length === 1")
-    assert not panel.evaluate("reply().classList.contains('forge-assistant-revealed')")
-    # And a tap on the reply's own words still does.
+    settle(panel)
+    assert panel.evaluate(OPENED) == {"open": True, "bar": True, "details": True}
+    # The reply's own words put both away, and show both again.
     panel.evaluate("reply().querySelector('.forge-assistant-text').click()")
     settle(panel)
-    assert panel.evaluate("reply().classList.contains('forge-assistant-revealed')")
+    assert panel.evaluate(OPENED) == {"open": False, "bar": False, "details": False}
+    panel.evaluate("reply().querySelector('.forge-assistant-text').click()")
+    settle(panel)
+    assert panel.evaluate(OPENED) == {"open": True, "bar": True, "details": True}
+
+
+def test_a_press_elsewhere_in_the_panel_puts_the_actions_and_the_details_away(panel):
+    panel.evaluate("(v) => draw(v)", view({"on": True, "jobs": {"j1": job()}, "busy": False}))
+    panel.wait_for_function("cardsOf(reply()).length === 1")
+    panel.evaluate("reply().querySelector('.forge-assistant-text').click()")
+    settle(panel)
+    assert panel.evaluate(OPENED)["details"] is True
+    spot = panel.evaluate("""() => { const mine = document.querySelector(
+            '#forge-assistant-root .forge-assistant-mine .forge-assistant-text');
+        const r = mine.getBoundingClientRect();
+        return {x: r.left + 4, y: r.top + r.height / 2}; }""")
+    panel.mouse.click(spot["x"], spot["y"])
+    settle(panel)
+    found = panel.evaluate(OPENED)
+    assert found["open"] is False and found["details"] is False
 
 
 def test_a_running_job_is_asked_after_only_while_the_panel_is_open(panel):
@@ -427,6 +457,32 @@ def test_the_studio_shows_a_replys_card_with_what_it_made_and_its_call_by_name_o
     assert found["src"] == GIF and found["own"] is True
     assert found["background"] != "rgb(255, 0, 0)"
     assert found["order"].index("jobs") < found["order"].index("actions")
+
+
+def test_in_the_studio_a_replys_card_shows_its_details_while_its_actions_show(studio):
+    """The studio's newest reply shows its actions always, and so its card its details; an
+    older reply's card shows them once a tap opens it (docs/28 §98.1)."""
+    studio.evaluate("openStudio()")
+    rows = studio_rows() + [{"index": 2, "role": "user", "text": "And a hare"},
+                            {"index": 3, "role": "assistant", "text": "Just words."}]
+    studio.evaluate("([plus, rows]) => setPlus(plus, rows)",
+                    [{"on": True, "jobs": {"j1": job()}, "busy": False}, rows])
+    studio.wait_for_function("!!root().querySelector('.bubble.reply .job')")
+    shown = """() => { const reply = root().querySelector('.bubble.reply[data-index="1"]');
+        return {acts: !!reply.querySelector(':scope > .actions'),
+                details: reply.querySelector('.job').hasAttribute('data-details')}; }"""
+    assert studio.evaluate(shown) == {"acts": False, "details": False}
+    studio.evaluate("""() => { const card = root().querySelector('.bubble.reply[data-index="1"] .job');
+        card.querySelector('.job-name').click(); }""")
+    studio.wait_for_function("root().querySelector('.bubble.reply[data-index=\"1\"] .job')"
+                             ".hasAttribute('data-details')")
+    assert studio.evaluate(shown) == {"acts": True, "details": True}
+    # The newest reply: its actions, and the card's details, always.
+    studio.evaluate("([plus, rows]) => setPlus(plus, rows)",
+                    [{"on": True, "jobs": {"j1": job()}, "busy": False}, studio_rows()])
+    studio.wait_for_function("!root().querySelector('.bubble.reply[data-index=\"3\"]')")
+    settle(studio)
+    assert studio.evaluate(shown) == {"acts": True, "details": True}
 
 
 def test_use_in_the_studio_leaves_the_calls_out_of_wangps_prompt(studio):

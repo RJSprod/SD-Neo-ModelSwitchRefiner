@@ -6219,10 +6219,13 @@ slider under the gallery, makes every picture taller or shorter as it moves, eac
 its own shape, from 64 to 720 pixels and never more than four fifths of the window,
 240 until you change it, kept by this browser ("Lets just put a smooth size scrubber.
 It should keep the aspect ratios and grow / shrink the height of that gallery row").
-The card's macro, status, prompt and buttons are hidden until you tap the space around
-its pictures, and the next tap there hides them ("hidden by default, and only see it
-when reveal it by tapping on blank space in that black gallery background area");
-a card waiting for **Run** always shows them. A tap on a picture selects, a double tap
+The card's macro, status, prompt and buttons show while its reply shows its own
+actions, and hide with them ("The reply and the message media gallery options should
+show / hide at the same time"): a tap on the reply's words, or on its card anywhere but
+a picture, a button, the slider or the scrubber, shows both, and the next hides both;
+a tap on another message moves them there. In the WanGP studio the newest reply, whose
+actions always show, shows them too; a card waiting for **Run** always shows them
+([docs/28 §98.1](docs/28-conversation-plus.md)). A tap on a picture selects, a double tap
 shows full screen, a hold attaches. The gallery's pictures are small copies, asked for
 only as they come near ([docs/28 §97](docs/28-conversation-plus.md)).
 
@@ -6254,7 +6257,9 @@ bar in the accent under its tiles in the row ([docs/28 §35](docs/28-conversatio
 **A hold attaches it** (2026-12-10). Hold a picture or a video a macro made for half
 a second, or right-click it, and it goes with your next message -- in Conversation+,
 the Forge Assistant's panel and the WanGP studio, in full screen and in the row
-above, and on a picture of yours. It is outlined in the accent, and the composer
+above, and on a picture of yours. In full screen only a hold attaches: a right click
+there is what a remote desktop sends as two fingers land to scroll (2026-12-21: "This
+gesture collides with two finger drag to scroll, when remote!"; [docs/28 §98.2](docs/28-conversation-plus.md)). It is outlined in the accent, and the composer
 names it (*@image.3*, *Attached: @image.3*) with its picture beside it. Hold it
 again, or press its ✕ in the composer, to take it off. Another held goes beside it,
 up to eight pictures a message, beside any you uploaded too. A video goes alone:
@@ -6457,7 +6462,15 @@ keeps its own: a tap plays or pauses, a double tap leaves, ‹ › and ✕ on th
 some scroll wheel zoom support"). The wheel over a picture or a video full screen zooms it
 around the pointer, up to eight times its size, a trackpad's pinch too; zoomed in, a drag
 moves it, never past its edges, and is not a swipe; the next one shows whole; the wheel over
-a video's bar zooms nothing ([docs/28 §92](docs/28-conversation-plus.md)).
+a video's bar zooms nothing ([docs/28 §92](docs/28-conversation-plus.md)). Since the
+next round ("It should simply zoom into the area of the screen I'm scrolling. When release
+it should stay there. Right now it jumps and resets alot") the wheel's turns with no gap
+over 250 ms are one gesture, which zooms around where it began however the pointer drifts --
+a remote desktop moves it with the two fingers that scroll -- and stays where it is left; a
+small turn back within it is none; for 600 ms after the wheel a tap presses no zone, and a
+press the wheel turned under is no swipe, tap or hold. Zoomed in, a drag let go of while
+moving glides on and slows ("some momentum so I can flick drag the full screen image when
+zoomed in"; [docs/28 §98.3, §98.4](docs/28-conversation-plus.md)).
 
 **Where you are stays where you are** (2026-12-13). Leaving full screen puts the room
 back on the picture or video you opened, where it was on screen, whatever you moved
@@ -6542,8 +6555,8 @@ keeps it. Tap a video to play it in its tile and again to pause it; tap anything
 else, or double tap anything, for full screen, which moves through the whole Gallery
 with the same controls as every video. Escape, ✕ or a double tap leaves full screen,
 and the Gallery is still there under it ([docs/28 §31](docs/28-conversation-plus.md)).
-In full screen a hold or a right click attaches what it shows to your next message
-(2026-12-13): one of the thread the room is on by its number, as a hold on its card
+In full screen a hold attaches what it shows to your next message
+(2026-12-13; a right click there too until 2026-12-21): one of the thread the room is on by its number, as a hold on its card
 does, and one of another thread by its number and that thread (2026-12-14): the file
 kept on this machine goes with the message, nothing is uploaded again, and in this
 thread it gets a number of its own; a second hold takes it off. Attached in full
@@ -7769,10 +7782,12 @@ pictures the Gallery Quadrant copies and where it copies them, the Voice Box's
 samples, renders and outputs, LLM Studio's attachments and conversations, and
 every prompt and message. A line that needs a location says which folder in
 words (*the logs folder of the LLM data directory*); a line about something you
-saved says what happened without naming it. Models and LoRAs are still named
-as Forge names them, because a log that cannot say which model was loaded
-explains nothing; presets, profiles, layouts and characters are named, being
-choices from a list.
+saved says what happened without naming it. Models and LoRAs are still named,
+because a log that cannot say which model was loaded explains nothing -- by their
+file alone, never the folder it is in under the models folder (2026-12-21: "remove the
+checkpoint folder from that log line"; `mc_log_privacy.model_file`, and the filter takes
+any such folder off a line that names a model's file, `unfolder`); presets, profiles,
+layouts and characters are named, being choices from a list.
 
 Conversation+'s macros are not named: their names are yours. A log line says
 `@macro-3f2a` where it would have said the macro, the same tag for the same macro

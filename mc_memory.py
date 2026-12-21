@@ -1527,7 +1527,7 @@ class _Cache:
         if entry.size_bytes > budget_bytes:
             logger.info(
                 "Model Chain: %s (%.1f GB) exceeds the whole cache budget (%.1f GB); not caching",
-                entry.checkpoint_name,
+                mc_log_privacy.model_file(entry.checkpoint_name),
                 entry.size_bytes / _GB,
                 budget_bytes / _GB,
             )
@@ -1576,7 +1576,7 @@ class _Cache:
         entry = self._entries.pop(key, None)
         if entry is None:
             return
-        logger.info("Model Chain: releasing cached model %s", entry.checkpoint_name)
+        logger.info("Model Chain: releasing cached model %s", mc_log_privacy.model_file(entry.checkpoint_name))
 
     def clear(self) -> None:
         for key in list(self._entries):
@@ -2531,7 +2531,7 @@ def _stash_current(stage: str = "", protect: str | None = None) -> None:
 
     if lora_state and not preservable:
         logger.info(
-            "Model Chain: %s keeps no reusable LoRA state — %s", name, unpreservable_because
+            "Model Chain: %s keeps no reusable LoRA state — %s", mc_log_privacy.model_file(name), unpreservable_because
         )
 
     # What the cache may grow to right now: whatever it already holds, plus the
@@ -2558,7 +2558,7 @@ def _stash_current(stage: str = "", protect: str | None = None) -> None:
         _last_refusal = None
         logger.info(
             "Model Chain: holding %s in the RAM cache (%.1f GB; cache now %.1f GB of %.1f GB budget)",
-            name,
+            mc_log_privacy.model_file(name),
             size / _GB,
             _cache.total_bytes() / _GB,
             budget / _GB,
@@ -2572,7 +2572,7 @@ def _stash_current(stage: str = "", protect: str | None = None) -> None:
             "Model Chain: not enough system RAM to cache %s (%.1f GB needed, %.1f GB available to "
             "the cache)%s%s — it will reload from disk on every switch. Raise "
             '"Model Chain: max system RAM for model cache (GB)" in Settings if you have the RAM.',
-            name,
+            mc_log_privacy.model_file(name),
             size / _GB,
             budget / _GB,
             ", and the model about to be swapped in was kept in preference to it" if kept else "",
@@ -2686,7 +2686,7 @@ def _log_restored(entry: _Entry, prepared: str) -> None:
     else:
         detail = ""
 
-    logger.info("Model Chain: restored %s from the RAM cache%s", entry.checkpoint_name, detail)
+    logger.info("Model Chain: restored %s from the RAM cache%s", mc_log_privacy.model_file(entry.checkpoint_name), detail)
 
 
 def invalidate_prepared_state(reason: str = "") -> bool:
@@ -2786,7 +2786,7 @@ def ensure_resident(name: str, modules=None) -> str:
                 # cache. Nothing is merged on top of a blob.
                 _cache.drop(target_key)
                 logger.info("Model Chain: %s carries a cold LoRA and %s — reloading it from "
-                            "disk rather than merging on top of it", entry.checkpoint_name,
+                            "disk rather than merging on top of it", mc_log_privacy.model_file(entry.checkpoint_name),
                             barred)
                 entry = None
 
@@ -2876,7 +2876,7 @@ def reinstate_pending() -> bool:
             # host reads Stage 1 from disk.
             _cache.drop(key)
             logger.info("Model Chain: %s carries a cold LoRA and %s — Stage 1 reloads from "
-                        "disk rather than merging on top of it", entry.checkpoint_name, barred)
+                        "disk rather than merging on top of it", mc_log_privacy.model_file(entry.checkpoint_name), barred)
             capture_stage_2_components()
             _stash_current(stage=STAGE_2)
             _pending_restore = None
@@ -3650,7 +3650,7 @@ def _log_preload_result(result: PreloadResult | None) -> None:
             "Model Chain: %s is in VRAM — %.1f GB resident after %.1fs (%.1f GB moved%s, %s). "
             "It stays there until something needs the room, so the next generation starts "
             "sampling immediately%s",
-            result.checkpoint,
+            mc_log_privacy.model_file(result.checkpoint),
             result.resident_bytes / _GB,
             result.seconds,
             result.moved_bytes / _GB,
@@ -3669,7 +3669,7 @@ def _log_preload_result(result: PreloadResult | None) -> None:
         "will move the rest on demand",
         result.resident_bytes / _GB,
         result.model_bytes / _GB,
-        result.checkpoint,
+        mc_log_privacy.model_file(result.checkpoint),
         result.seconds,
         _moved_at(result),
     )
