@@ -732,7 +732,7 @@ A run stopped before it made anything leaves a soft tile where its picture would
 
 ### Progress
 
-- A Forge run shows a bar and its share, such as "40% · about 12 s left", and Forge's live preview in the card (or in the run's place in the row).
+- A Forge run shows a bar and its share, such as "40% · about 12 s left". There is no live preview: a frame stays empty until its picture comes.
 - A WanGP run shows its status: "In WanGP's queue", "WanGP is making it…" or WanGP's own stage. While WanGP makes it, the card shows the step, WanGP's own line, the share and the time: "Step 12 of 30 · Denoising · 40% · 0:42, about 1:03 left". The steps need Mini Paint NEO's bridge 1.22.0 or newer. An older bridge shows the status words alone.
 - While a re-roll writes its prompt, the card says "Re-rolling its prompt: setting the conversation aside, reading it up to this call…", then "Re-rolling its prompt: writing it again…".
 - A Forge run says "Running in Forge…", then "Keeping N pictures…" while it saves them.
@@ -855,7 +855,7 @@ WanGP's own check may refuse the job in its own words instead.
 
 A reply has one card, whatever its macros made. Along its top is its gallery: every picture and video of every call, in the order the reply wrote its calls, then the runs made after -- **Again**, **Re-roll prompt**, the Reroll's passes -- at the right end.
 
-- As soon as the reply names a macro, the gallery has a frame for each picture that call will make, at the picture's shape, saying "Waiting for image…" or "Waiting for video…". Forge's live preview and then the picture fill the same frame. Frames are only added and filled, never drawn again or taken out.
+- As soon as the reply names a macro, the gallery has a frame for each picture that call will make (the bar's Batch size), at the picture's shape, saying "Waiting for image…" or "Waiting for video…". Only that reply's own picture fills the frame, never one from an earlier reply or version, and the frame stays until the picture has loaded. Frames are only added and filled, never drawn again or taken out.
 - A tap on a picture selects it. The card under the gallery is the selected picture's run: its macro, its status, **Its prompt**, its size and seed line, and its buttons. Until you tap one, the selection follows the run being made. Again and Re-roll prompt hand it back to the run being made.
 - **Stop all images** (or videos) stays on the card while any run of the reply is still to be made, whichever is selected.
 - **In view** sets how many pictures the gallery shows at once, from 1 to as many as fit at 72 pixels each, 3 to start. It is kept by this browser. With more than one picture, a scrubber on the gallery's side moves along it; a swipe or the wheel moves it too.

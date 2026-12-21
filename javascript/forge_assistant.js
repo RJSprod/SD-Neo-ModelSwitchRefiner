@@ -8410,11 +8410,14 @@
             const at = operation.targetIndex;
             const text = operation.text || "";
             const thinking = operation.thinking || "";
+            // Which reply it is: its gallery's frames are filled by that reply's own
+            // pictures alone (the cards' `provisional`).
+            const writing = String(operation.id || "");
             if (at !== undefined && at !== null && at < rows.length) {
-                rows[at] = Object.assign({}, rows[at], {text, thinking, provisional: true});
+                rows[at] = Object.assign({}, rows[at], {text, thinking, provisional: true, operation: writing});
             } else {
                 rows.push({index: rows.length, role: "assistant", text, thinking,
-                           versions: [text], active: 0, provisional: true});
+                           versions: [text], active: 0, provisional: true, operation: writing});
             }
         }
         // The rows as drawn, the reply being written among them, for its gallery's

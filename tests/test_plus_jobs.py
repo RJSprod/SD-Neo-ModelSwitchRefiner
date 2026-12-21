@@ -1021,6 +1021,16 @@ class TestWritingTheResult:
         with pytest.raises(jobs.Refused, match="has not finished"):
             jobs.again(fresh["id"])
 
+    def test_run_again_of_an_early_call_is_no_replys_early_call(self, conversation):
+        # 2026-12-21: a reply being written fills its frames with its own early calls
+        # alone; Again's run is the saved reply's, never an early call of any.
+        first, _ = conversation.ids
+        with jobs._lock:
+            job(first).update({jobs.EARLY: True, jobs.FOR_REPLY: "op-1"})
+            jobs._end_locked(job(first), jobs.DONE)
+        fresh = jobs.again(first)
+        assert not any(mark in fresh for mark in (jobs.EARLY, jobs.FOR_REPLY, jobs.DROPPED))
+
     def test_run_again_runs_at_the_settings_its_call_changed(self, conversation):
         first, _ = conversation.ids
         macros.update(macros.get("krea.cat")["id"], {"editable": ["steps"]})

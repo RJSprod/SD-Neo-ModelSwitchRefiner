@@ -329,11 +329,14 @@ class TestTheReplysWordsStay:
             event("operation_terminal", {phase: "completed", text: "Let me see.", revision: 6});
             // The snapshot asked on the end (asked[3]) has not landed.
             const ended = drawn();
+            const writer = store.snapshot().conversation.messages[3].operation;
             await answer(3, thread(6, ["Hi", "Hello", "And now?", "Let me see."]));
-            console.log(JSON.stringify({ended, landed: drawn()}));
+            console.log(JSON.stringify({ended, writer, landed: drawn()}));
         """)
 
         assert found["ended"]["live"] is False
+        # Which reply it is, so its gallery's frames are its own pictures alone.
+        assert found["writer"] == "op1"
         # Drawn as it was while it was written: provisional, at its place.
         assert found["ended"]["rows"][-1] == [3, "assistant", "Let me see.", False, True]
         assert found["landed"]["rows"][-1] == [3, "assistant", "Let me see.", False, False]

@@ -10,7 +10,7 @@
  *   - a card in each reply for every macro it called: what it is doing, its prompt
  *     (to read, or to change and Run when the thread asks first), the picture or
  *     video it made, Cancel while it runs and Again once it is over -- a Forge
- *     run's progress and live preview from Forge's own progress route;
+ *     run's progress from Forge's own progress route (never its live preview);
  *   - an @ list in the composer: the macros by name, and the conversation's
  *     pictures and videos by number;
  *   - a paperclip, which hands the file to the panel's own (a picture, or a video
@@ -2640,8 +2640,8 @@
     // The room, the Forge Assistant's panel and the WanGP studio each keep one of these for
     // the conversation they draw: a card in every reply for each macro it called -- what it
     // is doing, its prompt (to change and Run when the thread asks first), what it made,
-    // Cancel while it runs and Again once it is over, a Forge run's progress and live
-    // preview -- and the number a picture of yours goes by on your message. What each knows
+    // Cancel while it runs and Again once it is over, a Forge run's progress -- and the
+    // number a picture of yours goes by on your message. What each knows
     // of the thread's jobs is its own, asked after only while it is on screen and one of
     // them runs. Its place tells it the rest:
     //
@@ -2685,6 +2685,11 @@
         // (`paintGallery`).
         this.galleries = new Map();
         this.strips = new Map();
+        // The reply being written at each place in a thread (`p:<thread>:<index>`): the key
+        // of its row, which names the reply (`provisional`), so another reply written there
+        // after it was not saved starts a row of its own, and the reply saved takes its row
+        // over (`takeOver`).
+        this.writingAt = new Map();
         // Your pictures on your messages, as drawn: each figure's name, so the one
         // attached to the next message is marked (`markAttached`).
         this.figures = new Map();
@@ -2905,6 +2910,7 @@
         this.live = new Map();
         this.strips.forEach(dropStrip);
         this.strips = new Map();
+        this.writingAt = new Map();
         this.figures = new Map();
         if (this.mediaWatch) {
             try {
@@ -3056,8 +3062,8 @@
             .filter((job) => job && job.state === "running" && job.lane === "forge" && job.task);
     };
 
-    /** Forge's own progress for a macro's run: how far, how long, and its live
-     *  preview, from the route Forge's progress bar asks. */
+    /** Forge's own progress for a macro's run: how far and how long, from the route
+     *  Forge's progress bar asks. */
     Cards.prototype.progress = function () {
         const running = this.forgeRunning();
         if (!this.shown() || this.progressing || !running.length) return Promise.resolve(false);
@@ -3072,8 +3078,9 @@
                 method: "POST",
                 credentials: "same-origin",
                 headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({id_task: job.task, id_live_preview: live.idPreview === undefined
-                    ? -1 : live.idPreview, live_preview: true}),
+                // How far, never Forge's live preview: a tile is empty until its own
+                // picture comes (`paintLive`).
+                body: JSON.stringify({id_task: job.task, id_live_preview: -1, live_preview: false}),
                 signal: controller ? controller.signal : undefined,
             }).then((response) => (response.ok ? response.json() : null)).then((found) => {
                 if (!found) return;
@@ -3082,12 +3089,6 @@
                     eta: typeof found.eta === "number" ? found.eta : null,
                     text: found.queued ? String(found.textinfo || "Waiting for Forge…") : "",
                 });
-                if (found.live_preview) {
-                    now.preview = found.live_preview;
-                    now.idPreview = found.id_live_preview;
-                } else if (typeof found.id_live_preview === "number" && found.id_live_preview >= 0) {
-                    now.idPreview = found.id_live_preview;
-                }
                 this.live.set(job.id, now);
                 this.paintLive(job.id);
             }).catch(() => null).then(() => window.clearTimeout(timer));
@@ -3231,16 +3232,24 @@
      *  thread's poll brings), else a stand-in, `slot:N` (2026-12-21: "as soon as the
      *  structure of the reply is known, the UI should be painted on display and filled
      *  with waiting state for missing content"). `{ids, slots, call}`: `call` the reply's
-     *  place in its thread, which its saved card takes over (`takeOver`). */
+     *  place in its thread, which its saved card takes over (`takeOver`).
+     *
+     *  Only this reply's own jobs fill its frames: each early job says which reply
+     *  started it (`for_reply`, the operation's id the row carries as `operation`), and one
+     *  its reply did not keep is `dropped` (2026-12-21: "sometimes I see an image that is
+     *  not being created being populated ... ensure that only the images that I want to be
+     *  created get put into the placeholder card"). The thread's other early jobs -- an
+     *  earlier version's, Regenerate's, a reply that was stopped -- were taken by their
+     *  place among the calls, and their pictures shown until the reply was saved. */
     Cards.prototype.provisional = function (row) {
         const view = this.view;
-        const rows = (view && view.conversation && view.conversation.messages) || [];
-        const saved = new Set();
-        rows.forEach((one) => (one.plus_jobs || []).forEach((id) => saved.add(id)));
+        const writing = String((row && row.operation) || "");
         const byStep = new Map();
         this.idsOf().forEach((id) => {
             const job = this.jobs.get(id);
-            if (!job || !job.early || saved.has(id) || job.state === "cancelled" || job.state === "gone") return;
+            if (!job || !job.early || job.dropped || !writing || String(job.for_reply || "") !== writing) return;
+            // One you stopped stays, said so: it is still this reply's.
+            if (job.state === "gone") return;
             const step = Number(job.step) || 0;
             if (step > 0 && !byStep.has(step)) byStep.set(step, id);
         });
@@ -3252,6 +3261,9 @@
             if (named) names.push(named);
         }
         const count = Math.max(names.length, byStep.size ? Math.max.apply(null, Array.from(byStep.keys())) : 0);
+        // A picture macro's run makes the thread's Batch size of pictures, a video one's one
+        // video (mc_plus.batch_for): its frames all there from the first, none added later.
+        const plus = (view && view.conversation && view.conversation.plus) || {};
         const ids = [];
         const slots = new Map();
         for (let at = 0; at < count; at += 1) {
@@ -3262,21 +3274,43 @@
             }
             const slot = "slot:" + at;
             const macro = names[at] ? macroNamed(names[at]) : null;
+            const video = !!macro && (macro.kind === "video" || macro.target === "wangp");
             slots.set(slot, {id: slot, slot: true, state: "queued", outputs: [], macro: names[at] || "",
                              kind: macro && macro.kind, target: macro && macro.target,
+                             batch: macro && !video ? {size: batchValue(plus.batch_size), count: 1} : null,
                              status: "Its call is being written…"});
             ids.push(slot);
         }
-        return {ids, slots, call: "p:" + viewKey(view) + ":" + (Number(row.index) || 0)};
+        // Its row is this reply's: one written at this place before, and not saved, takes
+        // its row away with it -- its frames and what they held are no part of this one.
+        const place = "p:" + viewKey(view) + ":" + (Number(row.index) || 0);
+        const call = place + ":" + writing;
+        const before = this.writingAt.get(place);
+        if (before && before !== call) {
+            dropStrip(this.strips.get(before));
+            this.strips.delete(before);
+            this.chosen.delete(before);
+        }
+        this.writingAt.set(place, call);
+        return {ids, slots, call};
     };
 
     /** The reply just saved takes over the gallery it had while it was written: its
      *  frames, where the reader moved it and the run they tapped -- the same tiles, now
      *  the reply's (`fillStrip` keys a call's first run by its place among the calls). */
     Cards.prototype.takeOver = function (pending, row, group) {
-        const was = "p:" + viewKey(this.view) + ":" + (Number(row.index) || 0);
+        const place = "p:" + viewKey(this.view) + ":" + (Number(row.index) || 0);
+        const was = this.writingAt.get(place);
+        if (!was) return;
+        this.writingAt.delete(place);
         const kept = this.strips.get(was);
-        if (!kept || this.strips.has(group.call)) return;
+        if (!kept || this.strips.has(group.call)) {
+            // The saved reply has a row already: the one it was written in goes.
+            if (kept) dropStrip(kept);
+            this.strips.delete(was);
+            this.chosen.delete(was);
+            return;
+        }
         this.strips.delete(was);
         this.strips.set(group.call, kept);
         kept.call = group.call;
@@ -3501,9 +3535,9 @@
     // pictures it shows at once, kept by this browser. It opens with the card's run in
     // view, and brings the card's run into view whenever it changes -- a run of a count
     // that starts, one turned to -- or the row is drawn again, until the reader moves
-    // the row by hand; the mark, or a turn, has it do so again. The run being made shows
-    // Forge's live preview in its place. A tap on a picture makes its run the card's, a double tap shows it
-    // full screen, and a hold attaches it to your next message.
+    // the row by hand; the mark, or a turn, has it do so again. The run being made keeps
+    // its waiting frame until its picture is there. A tap on a picture makes its run the
+    // card's, a double tap shows it full screen, and a hold attaches it to your next message.
 
     /** A row taken out for good: out of its card, and nothing watching it. */
     function dropStrip(kept) {
@@ -3581,7 +3615,7 @@
         return Math.max(0, width - padding);
     }
 
-    /** A card's lone picture or video, its live preview and a cancelled run's tile as
+    /** A card's lone picture or video and a cancelled run's tile as
      *  tall as a picture of the card's row of runs would be at its width: `--job-tile`
      *  on the card (`CARD_STYLE`), written only when it changed. Whether it changed. */
     function fitCardMedia(card) {
@@ -3696,8 +3730,10 @@
         if (!card.classList.contains("gallery-open")) card.classList.add("gallery-open");
         if (media && !media.hidden) media.hidden = true;
         // What the row is drawn from: each run's pictures, and whether one that made
-        // none has ended ("Nothing made") or not ("Waiting for image").
-        const key = JSON.stringify(this.tilesOf(group).map((tile) => [tile.key, tile.state]));
+        // none has ended ("Nothing made") or not ("Waiting for image") -- and whose each
+        // tile is, which a frame given to a call still being written changes once its job
+        // is there.
+        const key = JSON.stringify(this.tilesOf(group).map((tile) => [tile.key, tile.state, tile.runId]));
         let kept = this.strips.get(call);
         if (!kept || kept.node.ownerDocument !== doc) {
             if (kept) dropStrip(kept);
@@ -3834,16 +3870,22 @@
     /** A tile's frame at its picture's shape, `WxH` (square while it is not known). */
     function shapedFrame(doc, sides, name) {
         const frame = make(doc, "div", "strip-wait" + (name ? " " + name : ""));
-        const [width, height] = String(sides || "0x0").split("x").map(Number);
-        if (width > 0 && height > 0) {
-            frame.style.aspectRatio = width + " / " + height;
-            // A tall picture's frame is the tile's height, a wide one's its width.
-            if (height > width) {
-                frame.style.height = "var(--strip-tile)";
-                frame.style.width = "auto";
-            }
-        }
+        shapeFrame(frame, sides);
         return frame;
+    }
+
+    /** A frame given its picture's shape, `WxH`, in place: square while it is not known. */
+    function shapeFrame(frame, sides) {
+        const [width, height] = String(sides || "0x0").split("x").map(Number);
+        const known = width > 0 && height > 0;
+        const ratio = known ? width + " / " + height : "";
+        // A tall picture's frame is the tile's height, a wide one's its width.
+        const tall = known && height > width;
+        if (frame.style.aspectRatio !== ratio) frame.style.aspectRatio = ratio;
+        const frameHeight = tall ? "var(--strip-tile)" : "";
+        if (frame.style.height !== frameHeight) frame.style.height = frameHeight;
+        const frameWidth = tall ? "auto" : "";
+        if (frame.style.width !== frameWidth) frame.style.width = frameWidth;
     }
 
     /** A frame waiting for a picture or a video: at the picture's shape once its size is
@@ -3872,8 +3914,12 @@
         Array.prototype.forEach.call(row.children, (child) => {
             have.set(child.getAttribute("data-key"), child);
         });
-        const choose = (runId) => () => {
-            this.chosen.set(group.call, runId);
+        // A tap makes the tile's run the card's: read as it is then, so a frame that was
+        // a stand-in before its job came, or a row a saved reply took over, is the run
+        // and the reply it is now.
+        const choose = (item) => () => {
+            const runId = item.getAttribute("data-run");
+            if (runId) this.chosen.set(kept.call, runId);
             this.paint();
         };
         let before = null;
@@ -3888,7 +3934,7 @@
             if (item.getAttribute("data-run") !== tile.runId) item.setAttribute("data-run", tile.runId);
             item.setAttribute("data-at", String(tile.at + 1));
             tile.lone = tiles.length === 1;
-            if (item.getAttribute("data-state") !== tile.state) this.fillTile(item, tile, doc, choose(tile.runId));
+            if (item.getAttribute("data-state") !== tile.state) this.fillTile(item, tile, doc, choose(item));
             else if (item.getAttribute("data-place") !== String(tile.place)) relabel(item, tile.place);
             item.setAttribute("data-place", String(tile.place));
             const next = before ? before.nextSibling : row.firstChild;
@@ -3906,25 +3952,71 @@
     };
 
     /** One tile drawn for what it is now: a picture or video, a frame waiting for one, or
-     *  the mark of a run that ended with nothing. The tile itself stays. */
+     *  the mark of a run that ended with nothing. The tile itself stays, and nothing in it
+     *  is drawn again that need not be (2026-12-21: "It should draw as soon as possible,
+     *  and it should be accurate, and it should never disappear"): a frame still waiting
+     *  takes its picture's shape, or another kind, in place, and a picture that came is
+     *  put in behind its frame, which stays until the picture is there to be seen
+     *  (`output`'s `arrived`) -- never an empty tile between the two. */
     Cards.prototype.fillTile = function (item, tile, doc, choose) {
-        while (item.firstChild) item.removeChild(item.firstChild);
-        item.setAttribute("data-state", tile.state);
+        const was = item.getAttribute("data-state") || "";
         const job = tile.job;
         const output = tile.output;
         const run = "Picture " + tile.place;
-        item.classList.remove("cancelled", "ended");
+        if (!output && was.indexOf("wait|") === 0 && tile.state.indexOf("wait|") === 0) {
+            const frame = item.querySelector(".strip-face > .strip-wait");
+            if (frame) {
+                const parts = tile.state.split("|");
+                const note = parts[1] === "video" ? "Waiting for video" : "Waiting for image";
+                shapeFrame(frame, parts[2]);
+                const words = frame.querySelector(".strip-wait-words");
+                if (words && words.textContent !== note) words.textContent = note;
+                item.setAttribute("data-state", tile.state);
+                item.title = run + " \u00b7 " + note;
+                item.setAttribute("aria-label", item.title);
+                return;
+            }
+        }
         if (output) {
-            item.classList.remove("empty", "waiting");
+            // What the tile showed until now -- its frame waiting, or one that ended --
+            // stays in front until the picture has loaded.
+            const face = was.indexOf("wait|") === 0 ? item.querySelector(".strip-face") : null;
+            Array.prototype.slice.call(item.childNodes).forEach((child) => {
+                if (child !== face) item.removeChild(child);
+            });
+            item.setAttribute("data-state", tile.state);
+            item.classList.remove("cancelled", "ended");
             const named = run + " \u00b7 @" + (output.kind === "video" ? "video." : "image.") + (output.number || "?");
             item.setAttribute("aria-label", named);
             item.removeAttribute("title");
-            item.appendChild(this.output(output, doc, job, tile.n, {chosen: choose, small: !tile.lone, tile: true, title: named}));
+            // The frame taken out once the picture has loaded -- or could not be, said so
+            // in its place -- so the tile is never empty between them. A small copy is
+            // asked for once the tile is near (`whenNear`): until then the frame stays.
+            let figure = null;
+            let arrived = false;
+            const reveal = () => {
+                arrived = true;
+                if (!figure || figure.parentNode !== item) return;
+                if (face && face.parentNode === item) item.removeChild(face);
+                item.classList.remove("empty", "waiting", "arriving");
+            };
+            figure = this.output(output, doc, job, tile.n, {chosen: choose, small: !tile.lone, tile: true,
+                                                              title: named, arrived: face ? reveal : null});
+            item.appendChild(figure);
+            if (!face) {
+                item.classList.remove("empty", "waiting", "arriving");
+                return;
+            }
+            item.classList.add("arriving");
+            if (arrived) reveal();
             return;
         }
+        while (item.firstChild) item.removeChild(item.firstChild);
+        item.setAttribute("data-state", tile.state);
+        item.classList.remove("cancelled", "ended", "arriving");
         item.classList.add("empty");
-        // What the tile shows until its picture comes -- and Forge's live preview over it
-        // while it is made (`runTile`) -- takes the taps: gone with it when it is filled.
+        // What the tile shows until its picture comes takes the taps: gone with it when
+        // it is filled.
         const face = make(doc, "div", "strip-face");
         let note;
         if (tile.state.indexOf("wait|") === 0) {
@@ -4536,11 +4628,16 @@
         if (node.textContent !== what) node.textContent = what;
     };
 
+    // The longest a video's tile keeps its frame once the video's length is known
+    // (`output`'s `arrived`).
+    const ARRIVE_VIDEO_MS = 1500;
+
     /** What a job made, its `index`th: a picture, or a video to play here -- a
      *  double tap shows it full screen, a hold attaches it to your next message --
      *  with the gallery's two saves over it. `options.chosen`: a tap on it, in the
      *  row of Again's runs, makes its run the card's; `options.title`: what a pointer
-     *  resting on it is told, its number when none is given.
+     *  resting on it is told, its number when none is given; `options.arrived`: told
+     *  once it can be seen (`fillTile` keeps a tile's frame until then).
      *
      *  No words under it: the view is kept compact, at the user's word ("I need my
      *  view to be compact, so i cannot waste space on titles / name spamming"). Its
@@ -4558,11 +4655,20 @@
         const ref = {kind: video ? "video" : "image", number: Number(output.number) || 0};
         if (ref.number) figure.setAttribute("data-media", ref.kind + "." + ref.number);
         const chosen = options && typeof options.chosen === "function" ? options.chosen : null;
+        // `options.arrived`: told once, when it can be seen -- loaded, or said to be missing.
+        const arrived = options && typeof options.arrived === "function" ? options.arrived : null;
+        let told = false;
+        const tell = () => {
+            if (told || !arrived) return;
+            told = true;
+            arrived();
+        };
         const missing = () => {
             if (figure.classList.contains("missing")) return;
             figure.classList.add("missing");
             while (figure.firstChild) figure.removeChild(figure.firstChild);
             figure.appendChild(make(doc, "span", "note", video ? "Video unavailable" : "Picture unavailable"));
+            tell();
         };
         const store = this.store();
         if (!output.url || !store || typeof store.picture !== "function") {
@@ -4584,6 +4690,13 @@
             shown.setAttribute("height", String(output.height));
         }
         shown.addEventListener("error", missing);
+        if (arrived && video) {
+            shown.addEventListener("loadeddata", tell, {once: true});
+            // Its length known, its first picture follows: never waited for for long.
+            shown.addEventListener("loadedmetadata", () => window.setTimeout(tell, ARRIVE_VIDEO_MS), {once: true});
+        } else if (arrived) {
+            shown.addEventListener("load", tell, {once: true});
+        }
         const frame = make(doc, "div", "job-frame");
         frame.appendChild(shown);
         // A hold attaches it to your next message, with the prompt it was made from,
@@ -4726,8 +4839,13 @@
         });
     };
 
-    /** A Forge run's progress and live preview, painted into its card in place -- and a
-     *  WanGP video's, or a re-rolled prompt's reading, from the job's own `progress`. */
+    /** A Forge run's progress, painted into its card in place -- and a WanGP video's, or
+     *  a re-rolled prompt's reading, from the job's own `progress`. Only how far: never
+     *  Forge's live preview, which a tile showed while its picture was made, until
+     *  2026-12-21 ("the media should all be empty until real content arrives"). For an
+     *  edit its early steps look like the picture it starts from: a tile seemed to show
+     *  a picture that was not being made. A tile stays its waiting frame until its own
+     *  picture is there (`fillTile`). */
     Cards.prototype.paintLive = function (id) {
         const entry = this.drawnCards.get(id);
         const card = entry && entry.node;
@@ -4740,14 +4858,6 @@
         }
         const running = !!job && job.state === "running";
         const meter = card.querySelector(".job-meter");
-        // Where the picture being made shows: the run's place in the row while the row
-        // shows, else what the card made -- and nowhere else in the card.
-        const place = this.runTile(card, id) || card.querySelector(".job-media");
-        let preview = null;
-        Array.prototype.forEach.call(card.querySelectorAll(".job-preview"), (one) => {
-            if (!preview && live && running && one.parentNode === place) preview = one;
-            else one.parentNode.removeChild(one);
-        });
         if (!live || !running) {
             if (meter) meter.hidden = true;
             return;
@@ -4765,24 +4875,6 @@
             }
             if (text && state.textContent !== text) state.textContent = text;
         }
-        if (live.preview && place && !(job.outputs || []).length) {
-            if (!preview) {
-                preview = make(card.ownerDocument, "img", "job-preview");
-                preview.alt = "Forge's live preview";
-                place.insertBefore(preview, place.firstChild);
-            }
-            if (preview.getAttribute("src") !== live.preview) preview.setAttribute("src", live.preview);
-        }
-    };
-
-    /** A run's empty place in its card's row, while the row shows -- one turned to one
-     *  run at a time is out of the card (`paintGallery`); null otherwise. */
-    Cards.prototype.runTile = function (card, id) {
-        const items = card.querySelectorAll(".job-strip .strip-item.empty");
-        for (let at = 0; at < items.length; at += 1) {
-            if (items[at].getAttribute("data-run") === id) return items[at].querySelector(".strip-face") || items[at];
-        }
-        return null;
     };
 
     /** A job's own progress in its card: the bar filled to its share -- or moving, while
@@ -7710,16 +7802,15 @@
         "  border: 1px solid var(--color-accent, currentColor); }",
         ".job-media:empty { display: none; }",
         ".job-out { margin: 0; display: flex; flex-direction: column; gap: 2px; max-width: 100%; }",
-        ".job-out img, .job-out video, .job-preview { display: block; max-width: 100%; height: auto;",
+        ".job-out img, .job-out video { display: block; max-width: 100%; height: auto;",
         "  max-height: 22em; border-radius: 8px; object-fit: contain; }",
         ".job-out.missing .note { opacity: 0.7; font-size: 0.9em; }",
-        ".job-preview { max-height: 14em; opacity: 0.9; }",
-        // A lone picture or video, and the live preview in its place, as tall as a picture
+        // A lone picture or video as tall as a picture
         // of the row of runs at the card's width (`fitCardMedia`): its shape kept, and
         // never wider than the card.
         ".job-media:not(.many) > .job-out:not(.small) .job-frame > img,",
-        ".job-media:not(.many) > .job-out:not(.small) .job-frame > video,",
-        ".job-media:not(.many) > .job-preview { height: var(--job-tile, 14em); width: auto; max-height: none; }",
+        ".job-media:not(.many) > .job-out:not(.small) .job-frame > video {",
+        "  height: var(--job-tile, 14em); width: auto; max-height: none; }",
         // As small as a tile of the row, its saves are the row's: their glyphs alone.
         ".job.compact-media .job-media:not(.many) .job-saves { top: 4px; left: 4px; right: 4px; }",
         ".job.compact-media .job-media:not(.many) .job-save { min-height: 24px; padding: 0 6px; font-size: 0; }",
@@ -7805,21 +7896,17 @@
         ".strip-item { position: relative; flex: 0 0 var(--strip-tile); width: var(--strip-tile); min-width: 0;",
         "  display: flex; flex-direction: column; gap: 2px; padding-bottom: 5px; }",
         ".strip-item .job-out { width: 100%; }",
+        // A picture that came, behind the frame it waited in until it has loaded (`fillTile`).
+        ".strip-item.arriving > .job-out { position: absolute; left: 0; top: 0; opacity: 0; pointer-events: none; }",
         ".strip-item .job-frame { width: 100%; height: var(--strip-tile); border-radius: 8px;",
         "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
         ".strip-item .job-out img, .strip-item .job-out video { width: 100%; height: 100%;",
         "  max-height: none; object-fit: contain; }",
         ".strip-item.empty { height: calc(var(--strip-tile) + 5px); justify-content: center; align-items: center;",
         "  border-radius: 8px; border: 1px dashed var(--border-color-primary, currentColor); cursor: pointer; }",
-        // The picture being made, in its run's place, as tall as a picture's: the words
-        // under it give way, and the place is as tall as what it holds.
-        ".strip-item.empty .job-preview { width: 100%; height: var(--strip-tile);",
-        "  max-height: none; object-fit: contain; border-radius: 8px; }",
-        ".strip-item.empty .job-preview ~ .strip-note { display: none; }",
-        ".strip-item.empty:has(.job-preview) { height: auto; }",
         // What a tile shows until its picture comes (`fillTile`): the frame of a picture
         // or video still to be made, at its shape once its size is known, words with dots
-        // that move; Forge's live preview over it while it is made.
+        // that move; nothing over it until its own picture is there.
         ".strip-face { display: flex; flex-direction: column; align-items: center; justify-content: center;",
         "  width: 100%; height: 100%; min-height: 0; }",
         ".strip-item.waiting { border: none; }",
@@ -7832,7 +7919,6 @@
         "  animation: mc-plus-dots 1.2s steps(4, end) infinite; }",
         "@keyframes mc-plus-dots { 0% { content: \"\"; } 25% { content: \".\"; } 50% { content: \"..\"; }",
         "  75%, 100% { content: \"...\"; } }",
-        ".strip-face .job-preview ~ .strip-wait { display: none; }",
         // A run that ended with nothing keeps its frame: the frame carries the outline.
         ".strip-item.empty.ended { border: none; background: none; }",
         ".strip-ended { color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8)); }",

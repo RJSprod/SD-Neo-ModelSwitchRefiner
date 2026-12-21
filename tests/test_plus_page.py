@@ -585,7 +585,9 @@ def test_a_job_the_reply_names_before_the_server_has_it_says_starting(page):
     assert page.evaluate("$('.job').dataset.state") == "running"
 
 
-def test_a_running_forge_job_shows_forges_progress_and_live_preview(page):
+def test_a_running_forge_job_shows_forges_progress_and_no_live_preview(page):
+    """Only how far: Forge's live preview is never asked for or drawn (2026-12-21: "the
+    media should all be empty until real content arrives")."""
     progress = []
 
     def answer(route):
@@ -603,16 +605,16 @@ def test_a_running_forge_job_shows_forges_progress_and_live_preview(page):
     page.wait_for_timeout(2000)
     found = page.evaluate("""() => ({state: $(".job-state").textContent,
         meter: !$(".job-meter").hidden, width: $(".job-fill").style.width,
-        preview: $(".job-preview") && $(".job-preview").getAttribute("src")})""")
+        previews: $$(".job-preview").length, pictures: $$(".job img").length})""")
 
     assert progress and progress[0]["id_task"] == "task(plus-0123456789abcdef)"
-    assert progress[0]["live_preview"] is True and progress[0]["id_live_preview"] == -1
+    assert progress[0]["live_preview"] is False and progress[0]["id_live_preview"] == -1
     assert found["state"].startswith("50%") and "about 4 s left" in found["state"]
     assert found["meter"] and found["width"] == "50%"
-    assert found["preview"] == GIF
+    # Even a preview Forge sends unasked is drawn nowhere.
+    assert found["previews"] == 0 and found["pictures"] == 0
     page.wait_for_timeout(1700)
-    # The next ask names the preview it has, so the same picture is not sent again.
-    assert progress[-1]["id_live_preview"] == 7
+    assert all(ask["live_preview"] is False and ask["id_live_preview"] == -1 for ask in progress)
 
 
 def test_the_at_list_offers_macros_and_enter_chooses_without_sending(page):

@@ -615,7 +615,7 @@ def _count_run(job: dict, run: int, job_id: str) -> dict:
     state it is in, at its batch -- one of its size, as its first is given -- its prompt
     re-rolled when its turn comes."""
     fresh = copy.deepcopy(job)
-    for recorded in RAN_KEYS:
+    for recorded in RAN_KEYS + _EARLY_MARKS:
         fresh.pop(recorded, None)
     fresh.update({"id": job_id, "status": "", "error": "", "note": "", "started": 0.0,
                   "finished": 0.0, "task": "", "wangp_job": "", "outputs": [], "size": None,
@@ -877,6 +877,17 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
 
 EARLY = "early"
 """A job's mark: it was started as its reply was written (:func:`start_early`)."""
+FOR_REPLY = "for_reply"
+"""An early job's reply: the id of the operation writing it (2026-12-21: "ensure that only
+the images that I want to be created get put into the placeholder card"). A reply still
+being written fills its gallery with its own early jobs alone, never another reply's --
+an earlier version's, a stopped one's -- that the thread happens to hold."""
+DROPPED = "dropped"
+"""An early job's mark: its reply did not keep it (:func:`drop_early`). What it made, if
+anything, is no reply's, and no reply's gallery shows it."""
+_EARLY_MARKS = (EARLY, FOR_REPLY, DROPPED)
+"""What a copy of a job -- Again, a run of its count -- never carries: it is no early
+call of any reply's."""
 AWAITING = "awaiting"
 """A job's mark: started when its call opened, its words still being written (2026-12-21,
 the user's #2: "start setting up a picture as soon as its call opens"). Its lane takes it
@@ -888,13 +899,14 @@ WAITING_FOR_WORDS = "Its prompt is being written…"
 
 
 def start_early(key, call: dict, job_id: str, step: int, ids: list, awaiting: bool = False,
-                **context) -> bool:
+                reply: str = "", **context) -> bool:
     """Start one call of a reply that is still being written (2026-12-20: images start as
     each call is written, so the picture card is drawing while the model writes the next
     call): the job :func:`create` would make for it, made now, when it runs as written --
     queued, its prompt final, no pass of the model before it. ``ids``: the ids of the
-    reply's calls started so far, this one last. Whether it was started; one that would
-    not run as written is left for :func:`create`. Never raises."""
+    reply's calls started so far, this one last; ``reply``, the id of the operation writing
+    the reply (:data:`FOR_REPLY`). Whether it was started; one that would not run as
+    written is left for :func:`create`. Never raises."""
     import mc_plus
 
     try:
@@ -919,6 +931,7 @@ def start_early(key, call: dict, job_id: str, step: int, ids: list, awaiting: bo
         if "@step" in refs or "@output" in refs:
             return False
         job[EARLY] = True
+        job[FOR_REPLY] = str(reply or "")
         with _lock:
             _jobs[job_id] = job
             _save_locked()
@@ -1134,6 +1147,8 @@ def drop_early(job_ids, why: str) -> None:
             job = _jobs.get(job_id)
             if job is not None:
                 job["written"] = True
+                job[DROPPED] = True
+                _touch(job)
                 _save_locked()
     if job_ids:
         logger.info("Model Chain: Conversation+: %d call(s) started as the reply was written "
@@ -1398,7 +1413,7 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
     fresh.pop("run", None)
     # What it runs with is written when it runs: the old run's LoRAs, seed and size are
     # the old run's.
-    for recorded in RAN_KEYS:
+    for recorded in RAN_KEYS + _EARLY_MARKS:
         fresh.pop(recorded, None)
     # Again is another take: a new seed, whatever the call or the macro fixed. Re-roll
     # prompt keeps the seed the call asked for, so its new prompt is seen on it.

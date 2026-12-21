@@ -251,37 +251,29 @@ def test_a_tap_on_a_run_the_row_cuts_brings_it_in_by_as_little_as_it_takes(page)
 
 
 def live_preview(page):
-    """Forge's progress for the run being made, halfway, with a live preview."""
+    """Forge's progress for the run being made, halfway, with a live preview it sends
+    whether asked or not."""
     page.route("**/internal/progress", lambda route: route.fulfill(content_type="application/json",
                                                                    body=json.dumps({
         "active": True, "queued": False, "completed": False, "progress": 0.5, "eta": 3.2,
         "live_preview": WIDE, "id_live_preview": 7, "textinfo": ""})))
 
 
-def test_the_run_being_made_shows_forges_live_preview_in_its_place(page):
+def test_the_run_being_made_keeps_its_frame_and_shows_no_live_preview(page):
+    """A tile is empty until its own picture comes (2026-12-21: "the media should all be
+    empty until real content arrives"): Forge's live preview, which for an edit looks like
+    the picture it starts from, is drawn nowhere -- the frame stays, saying it waits."""
     live_preview(page)
-    # The second ended with nothing: the third, being made, is not the first empty place.
+    # The second ended with nothing: the third is being made.
     count_of(page, made=1, now=3, size=4, busy=True, ended=(2,))
-    page.wait_for_function("$$('.job-preview').length === 1", timeout=8000)
+    page.wait_for_function("$('.job-fill') && $('.job-fill').style.width === '50%'", timeout=8000)
     found = page.evaluate("""() => { const tile = $$('.strip-item').find((item) => item.dataset.run === 'j3');
-        const shot = tile.querySelector('.job-preview');
-        return {src: shot ? shot.getAttribute('src') : null,
+        return {previews: $$('.job-preview').length, pictures: tile.querySelectorAll('img').length,
                 frame: getComputedStyle(tile.querySelector('.strip-wait')).display,
-                inMedia: !!$('.job-media .job-preview'),
-                tall: shot ? Math.round(shot.getBoundingClientRect().height) : 0,
-                wide: Math.round(tile.getBoundingClientRect().width)}; }""")
-    # In its run's place in the gallery, never in the card's own picture, hidden under it.
-    assert found["src"] == WIDE and found["inMedia"] is False
-    # The frame waiting for it gives way, and it fills its run's place, wide as it is;
-    # the place holds it -- and nothing else, its run said by its title (docs/28 §35).
-    assert found["frame"] == "none" and abs(found["tall"] - found["wide"]) <= 2
-    assert page.evaluate("""() => { const tile = $$('.strip-item').find((item) => item.dataset.run === 'j3');
-        return [tile.querySelector('.job-preview').getBoundingClientRect().bottom
-                    <= tile.getBoundingClientRect().bottom + 1,
-                !tile.querySelector('.strip-label'), tile.title]; }""") == [
-        True, True, "Picture 3 · Waiting for image"]
-    assert page.evaluate("$$('.job-preview').length") == 1
-    # It made its picture: the picture takes its place, and the preview is gone.
+                title: tile.title}; }""")
+    assert found == {"previews": 0, "pictures": 0, "frame": "flex",
+                     "title": "Picture 3 · Waiting for image"}
+    # It made its picture: the picture takes its place.
     jobs_now(page, j3=counted("j3", 3, True))
     found = page.evaluate(ROW, 0)
     assert page.evaluate("$$('.job-preview').length") == 0

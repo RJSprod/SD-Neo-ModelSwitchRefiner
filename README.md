@@ -5519,9 +5519,13 @@ cache when the model's own start runs again ([docs/28 §43 and §56](docs/28-con
      words, `@object.cars/cary.png` shows it the picture, and
      `@object.info.cars/cary.png` hands it that picture's settings as a macro.
 4. **Watch the gallery.** A reply has one card, its gallery along the top: a
-   frame for each picture or video its macros make, waiting at its shape from
-   the moment the model names the macro, then Forge's live preview, then the
-   picture or the video, left to right. Tap one to select it: the card under the
+   frame for each picture or video its macros make -- one for each picture of
+   the thread's Batch size -- waiting at its shape from the moment the model
+   names the macro, then the picture or the video, left to right. A frame holds
+   only what this reply makes, never a picture of an earlier reply or version,
+   and no live preview: it stays until its picture has loaded, so a tile is never
+   empty and never changes size ([docs/28 §96](docs/28-conversation-plus.md)).
+   Tap one to select it: the card under the
    gallery is its -- its status, its prompt, its buttons. **Cancel** stops a run
    and **Again** runs it once more at the gallery's right end. **⬇** and **💾**
    on a picture save it as the gallery's two buttons do. Double tap a picture or
@@ -6588,7 +6592,7 @@ by what it takes. Settings counts once, as it opens
 
 **A picture's size** (2026-12-12: "I want that size to be in sync with the size of media
 that appears in the gallery view. Height-wise, with fixed aspect ratio"). A card's lone
-picture or video, and Forge's live preview in its place, is as tall as a picture of its row
+picture or video is as tall as a picture of its row
 of runs would be at the card's width, its own shape kept. So **In view**, on a row or in
 Settings, sizes both at once, in Conversation+, the Forge Assistant's panel and the WanGP
 studio, and this browser keeps it. It was up to 22 em tall. A picture smaller than 240

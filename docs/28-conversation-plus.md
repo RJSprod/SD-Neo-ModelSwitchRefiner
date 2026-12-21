@@ -59,7 +59,7 @@ short guide with a box to find a topic, and answers to common questions.
    - Name one of your wildcards: `@wildcard.kangles` gives the model a line of
      it, and `.before` or `.after` puts one round the prompt (§34).
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
-   Forge's progress and live preview, then the picture or the video. **Cancel**
+   Forge's progress, then the picture or the video (no live preview: §96). **Cancel**
    stops a run and **Again** runs it once more on the same card: swipe it left
    and right, or press **‹ ›**, to see every run. **⬇** and **💾** on a picture
    save it as the gallery's two buttons do. No names are written under them:
@@ -430,9 +430,9 @@ while it is on screen.
 - **A card is made again only when its job changed**, so a picture already shown
   stays as it is when the thread moves on. What a macro is (its family and kind)
   comes with the macros' list and is written into the card in place.
-- **A running Forge job** shows Forge's own progress and live preview. They come
-  from `/internal/progress`, the route Generate's progress bar asks, with the
-  job's own task id.
+- **A running Forge job** shows Forge's own progress. It comes from
+  `/internal/progress`, the route Generate's progress bar asks, with the job's own
+  task id -- and since §96 with `live_preview: false`: no live preview is drawn.
 - **The page asks after a thread's jobs** every two seconds, but only while one
   is active or the thread is busy, and only while the view is on screen (the
   room in the window, the panel open on its conversation, the studio shown). It
@@ -1674,7 +1674,8 @@ re-roll, the reply's words up to a call, and the action and its refusal.
 > videos, and progress dialog for switching cache, and these are in the places that
 > they belong."
 
-- **A Forge macro's card**: Forge's own progress and live preview, as before (§6).
+- **A Forge macro's card**: Forge's own progress, as before (§6); its live preview is
+  drawn no more (§96).
 - **A WanGP macro's card**: while WanGP makes it, its steps, WanGP's own line, the share
   and the time -- *Step 12 of 30 · Denoising · 40% · 0:42, about 1:03 left* -- over a bar
   that fills (`paintProgress`). A share WanGP has not said draws a bar that sweeps, and
@@ -1931,9 +1932,10 @@ What one run at a time did by itself, the row does too:
   reader's as long as they go on. From then the row stays where it was put, drawn again or
   not, and its mark says where the card's run is; the mark, or a turn by ‹ ›, brings the
   run into view and has the row follow it again (`letGo`). A script's scroll is no hand.
-- **The run being made** shows Forge's live preview in its own place in the row, as tall
+- **The run being made** showed Forge's live preview in its own place in the row, as tall
   as a picture's, the words under it giving way (`runTile`, `paintLive`); turned to one run
-  at a time, the preview is the card's picture again, and only ever in one place.
+  at a time, the preview was the card's picture again, and only ever in one place. **Taken
+  out in §96**: a tile keeps its waiting frame until its own picture is there.
 - **A run that ended with nothing made** says *Nothing made* as soon as it ends: the row is
   drawn again when a run's pictures change and when a run ends (`isOver` in its key).
 
@@ -3061,8 +3063,8 @@ value.
 
 ### 44.3 A lone picture or video at the row's size
 
-A card's lone picture or video -- and Forge's live preview in its place, and the tile a
-stopped run leaves (§46.5) -- is as tall as a picture of the card's row of runs would be at
+A card's lone picture or video -- and the tile a stopped run leaves (§46.5); Forge's live
+preview in its place until §96 -- is as tall as a picture of the card's row of runs would be at
 the card's width, its own shape kept (`fitCardMedia`: `--job-tile` on the card, the
 height of `.job-frame > img` and `> video`). Until now it was at most 22 em tall, as wide
 as the card allowed: "too big". The row's own **In view** and Settings' **In view** are
@@ -5856,8 +5858,8 @@ Each reply has one card (`groupsOf`: one group of every run of every call, in th
 calls were written, then Again's, Re-roll prompt's and the Reroll's runs at the right end). Its
 gallery is the row at the card's top: a frame for each picture each run is to make, at the
 picture's shape -- *Waiting for image…* or *Waiting for video…* with dots (`waitingFrame`) --
-filled in place with the picture, Forge's live preview, or *Cancelled* (`fillStrip`,
-`fillTile`). Frames are only added and filled, never made again or taken out (a reply still
+filled in place with the picture or *Cancelled* (`fillStrip`, `fillTile`; Forge's live
+preview too, until §96). Frames are only added and filled, never made again or taken out (a reply still
 being written keeps even a frame its saved card does not use until it is saved), so nothing
 under it moves as pictures come. Tiles are keyed by their call's place for a call's first run
 (`c<n>:<i>`), so the frame a call being written was given is the one its picture fills, and by
@@ -6113,3 +6115,83 @@ read by nothing.
 the whole view, no grip; the source holds no pad), `tests/test_gallery_quadrant_js.py`
 (`TestNoPad`), `tests/test_gallery_quadrant.py` (the section's three settings).
 
+## 96. A reply's gallery: its own pictures alone, empty until they come, never gone (2026-12-21)
+
+The user: "I'm still noticing some redraw when I request images to be created. In fact,
+sometimes I see an image that is not being created being populated. I think it's the image
+that's being referenced by the notes maybe. I'm not sure. Can you take a look and ensure that
+only the images that I want to be created get put into the placeholder card? Just as well,
+the media should all be empty until real content arrives. It should draw as soon as possible,
+and it should be accurate, and it should never disappear."
+
+### 96.1 What filled a frame with another picture
+
+Two things.
+
+- **Another reply's early calls.** A reply still being written filled its frames (§91.4) with
+  every early call of the thread (§90.3, §91.1) that no saved reply listed, by its place among
+  the calls (`Cards.provisional`). A saved reply lists only the jobs of the version it shows
+  (`mc_plus.with_jobs`), so an earlier version's -- Regenerate's, an earlier reply of a Count
+  -- and a stopped reply's early call that had already finished (`drop_early` cannot cancel a
+  done job) were all candidates, the oldest first: an older run's picture filled the new
+  reply's first frame and was swapped for the right one when the reply was saved. That was the
+  redraw, and the picture "not being created".
+- **Forge's live preview.** The run being made showed Forge's live preview in its tile (§32).
+  For an edit, the early steps' preview is close to the picture it starts from -- the one the
+  message attached or named -- so the tile looked like a picture that was not being made.
+
+### 96.2 A reply's own early calls alone
+
+An early call records the reply that started it, the operation's id (`mc_plus_jobs.FOR_REPLY`,
+`start_early(..., reply=)`, from `_EarlyCalls._start`), and one its reply does not keep is
+marked `dropped` when it is stopped, done or not (`drop_early`, its `seq` moved so a page sees
+it). Again and a run of a count copy a job without either mark, or `early`
+(`_EARLY_MARKS`). The views put the operation's id on the row being written (`operation`: the
+panel's and the room's `render`, the studio's, the store's `drawnConversation` for a reply that
+ended written), and `Cards.provisional` takes only the early calls whose `for_reply` is that
+id and that are not dropped -- a cancelled one of its own stays, said so.
+
+The row being written is keyed by the reply too (`p:<thread>:<index>:<operation>`,
+`writingAt`): a reply at the same place after one that was not saved -- stopped, failed --
+starts a row of its own, the other's frames dropped with it, and the reply saved takes its own
+row over (`takeOver`) or, when it has one already, the row it was written in goes.
+
+### 96.3 Empty until it comes
+
+No live preview is asked for or drawn: the progress route is asked with `live_preview: false`
+and `id_live_preview: -1`, and `paintLive` paints the bar and the state line alone (`runTile`
+and the `.job-preview` styles are gone). A tile is its waiting frame -- *Waiting for image* or
+*Waiting for video* -- until its own picture is there.
+
+### 96.4 Drawn as soon as it can be, and never gone
+
+- **Every frame from the first.** A call still being written has a frame for each picture its
+  run will make: the thread's Batch size for a picture macro, one for a video macro
+  (`provisional`'s slots carry `batch`), so no frame is added when its job comes.
+- **A frame changes in place.** A frame still waiting takes its picture's shape -- the macro's
+  size until the run says its own -- or another kind, without being made again (`fillTile`,
+  `shapeFrame`).
+- **A stand-in becomes its job.** The row's key holds which run each tile is, so a frame given
+  to a call still being written (`slot:N`) becomes its job's when the job comes, though nothing
+  else about it changed; and a tap reads the tile's run and the row's reply as they are then
+  (`choose`). Until now the tile kept the stand-in's run, and a tap on it chose nothing.
+- **The frame stays until the picture can be seen.** A picture that came is put in behind its
+  frame (`.strip-item.arriving`, the picture at no opacity over it), and the frame is taken
+  out once the picture has loaded, or could not be and says *Picture unavailable* in its place
+  (`output`'s `arrived`; a video once its first picture is there, or 1.5 s after its length is
+  known, `ARRIVE_VIDEO_MS`). The tile is never empty between them, and its size does not
+  change. A small copy is asked for once the tile is near the view (`whenNear`), and the frame
+  stays until then.
+
+### 96.5 Tests
+
+`tests/test_plus_reply_gallery_page.py` (another reply's and a dropped early picture never in
+the frame, its own in the same frame; a frame each for the thread's Batch size, kept as the job
+comes, and the next reply at that place with a row of its own; a frame's shape changed in
+place; the frame kept until the picture has loaded, the tile's height unchanged; a picture that
+cannot be loaded taking the frame's place), `tests/test_plus_cards_page.py` (the studio: another
+reply's early picture out of the frames; the panel and the studio wait for the picture to
+arrive), `tests/test_plus_page.py` and `tests/test_plus_row_first_page.py` (the progress asked
+without a preview, none drawn, the frame kept), `tests/test_plus_opening_start.py`
+(`TestAnEarlyJobIsItsRepliesAlone`), `tests/test_plus_jobs.py` (Again of an early call carries
+no mark), `tests/test_assistant_sticks_js.py` (a reply that ended written names its reply).
