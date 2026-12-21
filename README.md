@@ -5405,7 +5405,28 @@ tokens again. Opening a Conversation+ thread gets it ready the same way: the mod
 is loaded if it is not up (*Getting this conversation ready: loading the model…*)
 and the thread is read ahead (*Getting this conversation ready…*), once in 20 s a
 thread, and never while a reply is written ([docs/07 §90](docs/07-llm-studio.md),
-[docs/28 §89](docs/28-conversation-plus.md)).
+[docs/28 §89](docs/28-conversation-plus.md)). A new thread, with nothing to read
+again, has its system prompt read ahead -- the macros and how to call them -- so
+its first message reads only its own words (*Reading ahead how this conversation
+begins…*).
+
+**The thread you are on goes first** (2026-12-21). Only the thread on screen is
+read ahead: opening a Conversation+ thread stops the background reading of every
+other conversation -- one waiting for its turn is dropped, and one reading is
+stopped where it is, what it read staying in llama-server's slot -- and a thread
+opened while the model still loaded for another is not read once it loads.
+**Sending a message** does the same for every view: LLM Studio, the room, the
+panel and the WanGP studio. The other conversations' cache updates stop at once, and
+none of them takes the card until the reply is done. The only update a message
+still waits for is its own conversation's, which reads what the reply would read
+anyway. A re-roll's giving back is left to finish, because it takes seconds. A thread
+whose reading stopped is read again as soon as it is opened again.
+The log says what gave way, in counts
+(*a message was sent: the cache updates of other conversations gave way -- 1 other
+conversation's reading stopped*), and how far a stopped reading had got (*the cache
+update stopped reading a conversation, because a message was sent in another
+conversation, after 84,211 of 185,707 tokens in 104.2s*)
+([docs/07 §91](docs/07-llm-studio.md)).
 
 ### Conversation+
 

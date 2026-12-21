@@ -5655,6 +5655,13 @@ answers `{"ok", "started", "why"}`; a bad key is a 400. A Conversation+ job does
 while the thread is getting ready (`mc_plus_jobs._conversation_busy`), as it does not while a
 reply is written.
 
+Since 2026-12-21 (docs/07 §91) the thread opened is the one on screen. Every other
+conversation's cache update stops first, waiting or reading. A thread opened while the
+model still loaded for another is not read. A thread whose reading stopped is read again
+when it is opened again, even inside the 20 s. A new thread's system prompt is read ahead
+for its first message (*Reading ahead how this conversation begins…*). A message sent in
+any view stops the other conversations' updates the same way.
+
 ### 89.4 Room kept under the reader
 
 In the room and the studio (`javascript/forge_assistant_studio.js`) a reader away from the

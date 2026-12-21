@@ -4478,7 +4478,9 @@ model's rules:
   conversation sent while it is still waiting for its turn: that message takes
   its place (`wait` stops it and goes ahead without a word), because it reads
   the same reply as part of its own prompt -- a message sent once it is reading
-  waits for it, as before. Each update is an `_Update` (done, reading, the
+  waits for it, as before. (Since §91 a message in *another* conversation stops
+  it too, waiting or reading, and no update of another conversation takes the
+  card while a reply is under way.) Each update is an `_Update` (done, reading, the
   stop), and it is marked reading only once it holds the card and the server is
   still the one that wrote the reply.
 - **It did nothing on a template that renders a continued reply differently
@@ -9610,3 +9612,111 @@ Automatic, off a card, what a start gave up and its log line, a real start's lin
 silence at full speed, the Setup's notes, the files named, Use).
 `tests/test_picture_notes_limits.py`, `test_plus_objects_conversation.py` and
 `test_plus_pictures_choice.py` wait for what follows a reply (`drain`) before reading notes.
+
+## 91. The thread you are on goes first (21 December 2026)
+
+The user, after the first start since §90: "I just opened after update, and went to my
+conversation+ and tried to open a new thread with a new message. Its been over two minutes and
+i just see a status message about cache updating. What's going wrong? Also, if I send a new
+message, i really need all the cache loading for none relevant content to be halted. I mean,
+primarily on the initialization state. It looks like its loading cache for a thread im not
+even on."
+
+The logs. The RAM disk is emptied at every start (§86), so every thread was read from
+nothing. Opening the room on one thread loaded the model (22.9 s) and read that thread:
+90,787 tokens in 110.9 s. A second thread, opened 75 s in, waited its turn and was read
+next: 185,707 tokens in 233.7 s. The first thread, opened again, waited behind that, and so
+did the new, empty thread, which had nothing to read once its turn came. The message sent
+into the new thread found the card held by "the cache update" (§40.5: a message in
+another conversation waits for an update that reads). It waited 3.5 minutes. It then
+lost the card again to the first thread's queued update, and waited 2.7 s more for that
+thread's save. Its own 11,109 tokens, the system prompt nearly all of them, read in 12.6 s.
+The guide pause of §90's PR said *LLM run cancelled* in the log, though nothing was
+cancelled.
+
+### 91.1 A message stops the others
+
+`ops.begin` registers the operation, then calls `_others_give_way(key, SENT_WORDS)`, which
+calls `mc_llm_cache_update.give_way(name, SENT)`. Every update of another conversation is
+stopped: its cancel is set and `stopped` records why. One waiting for its turn returns from
+`_Gpu.acquire`. One reading has its request ended where it is, because its stop is now
+the stream's own (`update.cancel.event` handed to `stream_conversation` and `stream_chat`).
+llama-server notices the closed connection at its next progress report and releases the slot.
+What it read stays in that slot, and the conversation's next reading resumes from it if
+nothing else has used the slot. A read-ahead under way (`mc_llm_next_turn.read`) stops the
+same way. Only an update with `holds` set, a re-roll's giving back, is left to finish: it
+takes seconds, and a reply of its own conversation may be waiting for it. If the giving back
+fails and the update reads instead, `holds` is cleared, and a message may stop it like any
+other reading.
+
+The same conversation's update is left alone: §40.5 stands. A reply drops its own update
+while that update still waits, and waits for it while it reads, because it reads the same
+tokens.
+
+### 91.2 Nothing gets in front of a reply
+
+Before it asks for the card, an update calls `_after_replies` and waits, polling, while
+`ops.replying(besides=name)` holds: a reply of another conversation is asked for and not
+yet in a terminal phase. So an update scheduled after the message (a thread opened, the
+macros saved, a regrow) can never take the card first. It says once *a cache update waits
+for a reply in another conversation before it takes the card* (`BEHIND`). An update of the
+reply's own conversation is never held, and neither is one with `holds` set: a reply waits
+for both, so holding either would deadlock. A stopped update counts as gone
+(`pending` is false), and a new update of its conversation takes its place
+(`schedule`: the stopped one marked `replaced`, so its end does not tell the pages the new
+one is done).
+
+### 91.3 The thread on screen
+
+`get_ready(key)` notes the thread as the one on screen (`_on_screen`) and calls
+`_others_give_way(key, OPENED_WORDS)` before anything else, so every other conversation's
+update stops (`OPENED`). The room asks only while it is on screen, once a thread
+(`Plus.getReady`), so that is the thread you are on. If the model has to load first and
+another thread is opened meanwhile, `_open_ready` finds it is no longer on screen
+(`_still_on_screen`) and reads nothing. A thread whose update was stopped has its open time
+forgotten (`_opened_at`), so opening it again reads it at once, inside §90's 20 s.
+
+A new thread has nothing to read again, but its first message begins with the system prompt:
+the character, the macros and the note on how to call them, about 11,000 tokens in the log.
+`_ahead_request` now builds the first message's start for an empty Conversation+ thread
+(`first`, the mark the whole message). The update with no conversation to read hands it
+to `_ahead_alone`, which reads it ahead as §90.3 reads a next message's start. Its line is
+*Reading ahead how this conversation begins…* (`next_turn.FIRST_LINE`), and a message
+waiting for it says *Finishing the read-ahead of how this conversation begins…*
+(`FIRST_WAITING`).
+
+### 91.4 A pause is not a cancel
+
+`sessions.Cancellation.pause(why)` stops a part of a reply that goes on after it, and the
+run's log says *LLM run paused — a conversation reply after X s: why* rather than
+*cancelled* (`_traced(label, events, cancel)`). Two pauses use it: the stop at a chosen
+macro's call (`PAUSED_FOR_GUIDE`) and the one at a lookup (`PAUSED_FOR_NOTES`). The user's
+Stop clears the reason as it cancels (`_Linked._follow`).
+
+### 91.5 What the log says
+
+Counts and seconds alone:
+
+- *a message was sent: the cache updates of other conversations gave way -- 1 other
+  conversation's reading stopped, 2 waiting dropped*.
+- *Conversation+ — a thread was opened: the cache updates of other conversations gave way --
+  …*.
+- *the cache update stopped reading a conversation, because a message was sent in another
+  conversation, after 84,211 of 185,707 tokens in 104.2s*, or *because another conversation
+  was opened*.
+- *a cache update waits for a reply in another conversation before it takes the card*.
+- *Conversation+ — a thread was opened: the model was loaded in X s; another was opened
+  since, so this one is not read*.
+- *the next message's start was read ahead in part: it was stopped X s in*.
+
+### 91.6 Tests
+
+`tests/test_llm_cache_update_gives_way.py` covers:
+
+- what gives way and what does not, a stopped update no longer pending, and a new update taking a stopped one's place;
+- the reading's stop, and a stopped reading's line;
+- updates waiting behind another conversation's reply, never for their own or for a giving back, and `ops.replying`;
+- a send stopping the others, with its log line in counts;
+- an opened thread stopping the others, one overtaken while the model loaded, and a stopped thread read again when it is opened again;
+- the new thread's system prompt read ahead;
+- the pause's log line.

@@ -119,8 +119,17 @@ class Cancellation:
 
     def __init__(self):
         self._event = threading.Event()
+        self.paused = ""
+        """Why a part of a reply was stopped to go on after it -- a Conversation+ reply
+        at a lookup or a chosen macro's guide -- so the console says *paused*, and why,
+        rather than *cancelled*: ``""`` for a stop that is one."""
 
     def cancel(self) -> None:
+        self._event.set()
+
+    def pause(self, why: str) -> None:
+        """Stop this part of a reply, which goes on after it: :attr:`paused`."""
+        self.paused = str(why or "")
         self._event.set()
 
     def reset(self) -> None:
@@ -1830,7 +1839,7 @@ def _role_in(label: str) -> str:
     return mc_llm_roles.SHARED
 
 
-def _traced(label: str, events):
+def _traced(label: str, events, cancel=None):
     """Pass ``events`` through, and narrate the run to the WebUI console.
 
     Every mode is wrapped in this rather than each of them logging for itself,
@@ -1892,8 +1901,13 @@ def _traced(label: str, events):
                             _measured(_role_in(label)))
             elif event.kind == CANCELLED:
                 finished = True
-                logger.info("Model Chain: LLM run cancelled — %s after %.1fs",
-                            label, time.monotonic() - started)
+                paused = str(getattr(cancel, "paused", "") or "")
+                if paused:
+                    logger.info("Model Chain: LLM run paused — %s after %.1fs: %s",
+                                label, time.monotonic() - started, paused)
+                else:
+                    logger.info("Model Chain: LLM run cancelled — %s after %.1fs",
+                                label, time.monotonic() - started)
             elif event.kind == FAILED:
                 finished = True
                 error = event.error
@@ -1995,7 +2009,7 @@ def conversation(request: ChatRequest, cancel: Cancellation):
     reply is named for what it asks (``ChatRequest.purpose``) on the console."""
     purpose = str(getattr(request, "purpose", "") or "")
     label = f"a conversation {purpose} question" if purpose else "a conversation reply"
-    yield from _traced(label, _conversation(request, cancel))
+    yield from _traced(label, _conversation(request, cancel), cancel)
 
 
 def _instructions(variant: str, image: str | None, system: str | None):
