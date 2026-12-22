@@ -1158,6 +1158,14 @@ def _plan_send(store, envelope) -> dict:
     except BaseException:
         _objects_released(planned)
         raise
+    # The two macros or pictures whose LoRAs its @lora.compare asks for (2026-12-22,
+    # mc_plus_compare): read now, and refused here when they cannot be compared.
+    try:
+        compared = _compare_planned(envelope, key, text, before, uploads=uploads, held=held,
+                                    planned=planned)
+    except BaseException:
+        _objects_released(planned)
+        raise
     # Pictures of yours uploaded for it, then the thread's own attached by a long press
     # or a right click on each (the page's `media`), then those its words name:
     # @image.N, @video.N, @video.N.again (mc_llm_media), then its objects' own. Up to
@@ -1167,7 +1175,9 @@ def _plan_send(store, envelope) -> dict:
         for reference in held:
             found_all.append(_resolved_media(key, reference, "attached to it"))
         # @image.N and @video.N are Conversation+'s (2026-12-15): elsewhere they are words.
-        if not learn and _plus_thread(envelope, key):
+        # Those a compare names are its sides: a model that sees no pictures is told their
+        # LoRAs all the same, and one that sees them is shown them as in any message.
+        if not learn and _plus_thread(envelope, key) and not (compared and not _sees()):
             found_all.extend(_named_all(key, text, bool(uploads) or bool(found_all), found_all))
         if planned is not None:
             import mc_plus_objects
@@ -1228,6 +1238,7 @@ def _plan_send(store, envelope) -> dict:
         # The settings an upload carried as it arrived, kept by the record it is kept
         # under (@object.info.attach, mc_plus_attached).
         infos = []
+        kept_as = {}
         if video is not None:
             import mc_llm_video
 
@@ -1239,6 +1250,7 @@ def _plan_send(store, envelope) -> dict:
                 kept = mc_llm_attachments.store(upload.image, conversation.character)
                 _plus_original(key, kept, upload.image)
                 pictures.append((kept, upload.name, None))
+                kept_as[getattr(upload, "token", "")] = kept
                 _kept_settings(infos, planned, upload, kept, "image")
         if video is None and found_all:
             import mc_llm_media
@@ -1255,6 +1267,12 @@ def _plan_send(store, envelope) -> dict:
         pictures = [picture for picture in pictures if picture[0]]
         for record, _name, _made in pictures:
             _number_media(key, record, meta is not None)
+        if compared is not None:
+            import mc_llm_media
+            import mc_plus_compare
+
+            mc_plus_compare.finish(compared, kept_as,
+                                   lambda record: mc_llm_media.number_of(key, record, False))
         first = pictures[0] if pictures else ("", "", None)
         conversation.append(USER, text, image_name=first[1], image_path=first[0],
                             shown_as=shown_as, made_from=first[2] if first[0] else None,
@@ -1262,7 +1280,7 @@ def _plan_send(store, envelope) -> dict:
                                          for record, name, made in pictures[1:]],
                             drawn=drawn,
                             objects=planned.entries() if planned is not None else None,
-                            loras=loras, infos=infos)
+                            loras=loras, infos=infos, compare=compared)
         captured["target_index"] = len(conversation.messages)
         captured["history"] = list(conversation.messages)
         captured["prefix"] = conversation.response_prefix
@@ -1474,12 +1492,12 @@ def _named_all(key: Key, text: str, has_own: bool, attached: list) -> list:
 
 def _thread_history(store, key: Key, text: str) -> list:
     """The thread's messages before this one, for a message that names something in
-    them: ``@object.info.attach``, ``@forge.lora``, ``@image.N.info`` or ``@video.N.info``.
-    ``[]`` for any other, and for a
+    them: ``@object.info.attach``, ``@forge.lora``, ``@lora.compare``, ``@image.N.info`` or
+    ``@video.N.info``. ``[]`` for any other, and for a
     thread that cannot be read: what it names is then refused as not there."""
     lowered = str(text or "").lower()
     if "@object.info.attach" not in lowered and "@forge.lora" not in lowered \
-            and not _names_info(text):
+            and "@lora.compare" not in lowered and not _names_info(text):
         return []
     try:
         conversation, _raw = store_module.read(store, key)
@@ -1614,6 +1632,47 @@ def _loras_planned(envelope, key: Key, text: str, history, planned) -> list | No
         logger.warning("Model Chain: a message's LoRAs could not be read", exc_info=True)
         raise service.Refused(service.INVALID_INPUT,
                               "The LoRAs this message adds could not be read; the log says why.")
+
+
+def _compare_planned(envelope, key: Key, text: str, history, *, uploads=(), held=(), planned=None,
+                     own=()) -> dict | None:
+    """What a Conversation+ message's ``@lora.compare`` compares
+    (:func:`mc_plus_compare.plan`), read now, or None. Refused in the page's words, the
+    message kept in its box."""
+    import mc_llm_conversation_service as service
+
+    try:
+        import mc_plus
+        import mc_plus_compare
+
+        if not mc_plus_compare.names_in(text):
+            return None
+        if not mc_plus.becomes_plus(key, text, asked=(envelope.payload or {}).get("plus") is True):
+            return None
+    except Exception:
+        logger.debug("Model Chain: could not ask whether a message compares LoRAs", exc_info=True)
+        return None
+    try:
+        return mc_plus_compare.plan(key, text, history=history, uploads=uploads, held=held,
+                                    planned=planned, own=own)
+    except mc_plus_compare.CompareRefused as refusal:
+        logger.info("Model Chain: LLM conversation — a message was refused for the LoRAs it compares")
+        raise service.Refused(service.INVALID_INPUT, str(refusal))
+    except Exception:
+        logger.warning("Model Chain: the LoRAs a message compares could not be read", exc_info=True)
+        raise service.Refused(service.INVALID_INPUT,
+                              "The LoRAs this message compares could not be read; the log says why.")
+
+
+def _numbers_of(key: Key, message) -> list:
+    """The numbers of the pictures a message of yours carries, first to last."""
+    try:
+        import mc_plus
+
+        numbers = mc_plus.state(key)["pictures"]
+        return [numbers[record] for record in getattr(message, "records", ()) if record in numbers]
+    except Exception:
+        return []
 
 
 def _objects_planned(envelope, key: Key, text: str, attached=None):
@@ -1990,9 +2049,17 @@ def _plan_resend(store, envelope) -> dict:
         # The LoRAs its new words add, read as a message sent anew reads them.
         loras = _loras_planned(envelope, envelope.conversation, edited,
                                list(conversation.messages[:index]), None)
+        # And what they compare, its own pictures among it.
+        compared = _compare_planned(envelope, envelope.conversation, edited,
+                                    list(conversation.messages[:index + 1]),
+                                    own=_numbers_of(envelope.conversation, conversation.messages[index]))
+        if compared is not None:
+            import mc_plus_compare
+
+            mc_plus_compare.finish(compared, {})
         if envelope.payload.get("in_place"):
-            return _edited_in_place(store, envelope, index, edited, loras)
-        made, revision = _branched(store, envelope, index, edit=edited, loras=loras)
+            return _edited_in_place(store, envelope, index, edited, loras, compared)
+        made, revision = _branched(store, envelope, index, edit=edited, loras=loras, compare=compared)
         return _capture(envelope, _key_of(made), len(made.messages), APPEND, 0, revision,
                         list(made.messages), made.response_prefix, persisted=True,
                         result_revision=revision)
@@ -2009,13 +2076,13 @@ def _plan_resend(store, envelope) -> dict:
                     result_revision=revision)
 
 
-def _edited_in_place(store, envelope, index: int, edited: str, loras) -> dict:
+def _edited_in_place(store, envelope, index: int, edited: str, loras, compared=None) -> dict:
     """An edited message of yours sent again in its own thread: everything after it
     deleted, the message given these words as its one version, and the reply
     written after it -- in one write, so the thread is never seen half done
     (2026-12-14: "If i perform an edit, it should give me option to start a new
     branch, or delete all the messages after and resend the edited message in the
-    same thread"). Its pictures stay; ``loras`` take the old words' place, and its
+    same thread"). Its pictures stay; ``loras`` and ``compared`` take the old words' place, and its
     wildcards draw again, as a message sent anew does. The thread's context window
     keeps pointing at the messages it has left (:func:`mc_llm_window.removed`)."""
     import mc_llm_conversation_service as service
@@ -2036,6 +2103,7 @@ def _edited_in_place(store, envelope, index: int, edited: str, loras) -> dict:
         message.active = 0
         message.drawn = list(drawn or [])
         message.loras = list(loras or [])
+        message.compare = _comparable(compared)
         return True
 
     committed = store_module.transaction(store, key, envelope.expected_revision, change,
@@ -2058,13 +2126,19 @@ def _edited_in_place(store, envelope, index: int, edited: str, loras) -> dict:
                     result_revision=committed.revision)
 
 
-def _branched(store, envelope, index: int, edit: str | None = None, loras=None):
+def _comparable(compared) -> dict | None:
+    from prompt_master.chat.history import compare_of
+
+    return compare_of(compared)
+
+
+def _branched(store, envelope, index: int, edit: str | None = None, loras=None, compare=None):
     import mc_llm_conversation_service as service
 
     committed = service._branch_from(store, envelope.conversation,
                                      envelope.expected_revision, index,
                                      envelope.operation_id, envelope.issued_at,
-                                     envelope.digest(), edit=edit, loras=loras)
+                                     envelope.digest(), edit=edit, loras=loras, compare=compare)
     made = committed.conversation
     service.publish(service.THREAD_CREATED, _key_of(made), revision=committed.revision,
                     branched_from=envelope.conversation.thread_id)
@@ -3301,7 +3375,7 @@ class _EarlyCalls:
         import mc_llm_sessions as sessions
 
         plus = self.plan.get("plus") or {}
-        if not plus.get("plus"):
+        if not plus.get("plus") or plus.get("compare"):
             return False
         if getattr(self.operation, "deep_vision", None) is not None:
             return False
@@ -3550,7 +3624,7 @@ def _with_lookups(operation: Operation, plan: dict):
         """The first call opened in ``part`` from ``after`` on whose macro has no guide
         on the wire yet, with its guide: ``(match, guide, name)``, or None. A name that
         is no macro, or one with a fixed prompt, is not asked about again."""
-        if given >= mc_plus.CHOSEN_GUIDES_MOST:
+        if given >= mc_plus.CHOSEN_GUIDES_MOST or plus.get("compare"):
             return None
         for match in mc_plus.OPENING.finditer(part, after):
             name = mc_plus.opening_name(match).lstrip("@").lower()
@@ -3722,7 +3796,7 @@ def _count_left(envelope, plan: dict) -> int | None:
         return max(carried, 0)
     if envelope.action not in (service.SEND, service.RESEND_FROM_USER):
         return None
-    if not (plan.get("plus") or {}).get("plus"):
+    if not (plan.get("plus") or {}).get("plus") or (plan.get("plus") or {}).get("compare"):
         return None
     try:
         import mc_plus
@@ -5001,6 +5075,12 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
     plus = plan.get("plus") or {}
     if not plus.get("plus"):
         return whole
+    if plus.get("compare"):
+        # A reply to @lora.compare is words, the choosing under them (mc_plus_compare):
+        # nothing runs until you press it.
+        import mc_plus_compare
+
+        return mc_plus_compare.words_alone(whole)
     try:
         import mc_plus
         import mc_plus_jobs

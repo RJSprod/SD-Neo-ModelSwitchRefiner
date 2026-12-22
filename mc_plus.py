@@ -322,16 +322,84 @@ def lora_cleared(key) -> dict:
 
 
 def clear_loras(key, macro_id: str, marker: dict) -> None:
-    """Spend the LoRAs the thread has added to a macro, up to now (``marker``). Kept with
-    the thread's switches, so a branch carries it and a delete takes it away."""
+    """Spend the LoRAs the thread has added to a macro, up to now (``marker``), and those
+    chosen for it there (:func:`choose_loras`): it runs its own again. Kept with the
+    thread's switches, so a branch carries it and a delete takes it away."""
+    _keep_loras(key, macro_id, None, marker)
+
+
+def _keep_loras(key, macro_id: str, loras, marker: dict) -> None:
     with _lock:
         data = _read()
         name = thread_key(key.character, key.thread_id)
         found = data["threads"].get(name) or _blank()
+        kept = found.get("lora_sets") if isinstance(found.get("lora_sets"), dict) else {}
+        if loras is None:
+            kept.pop(str(macro_id), None)
+        else:
+            kept[str(macro_id)] = {"loras": copy.deepcopy(list(loras)), "at": time.time()}
+        found["lora_sets"] = kept
         cleared = found.get("lora_cleared") if isinstance(found.get("lora_cleared"), dict) else {}
         cleared[str(macro_id)] = {"count": int(marker.get("count") or 0),
                                   "digest": str(marker.get("digest") or "")[:64]}
         found["lora_cleared"] = cleared
+        data["threads"][name] = found
+        _write(data)
+
+
+# The LoRAs you chose for a macro in one thread (2026-12-22, mc_plus_compare: "I should see
+# a component that comes back in the sub component of the reply that lets me choose which
+# to keep and apply to my current run"): the whole set, which every run of the macro there
+# uses in place of its own until its own are put back. Naming the macro again does not end
+# it, as it ends what ``@forge.lora`` added.
+
+
+def lora_set(key, macro_id) -> dict | None:
+    """``{loras: [{name, file, weight}], at}``: the LoRAs chosen for ``macro_id`` in
+    ``key``'s thread, and when; None where the macro runs its own."""
+    with _lock:
+        found = _read()["threads"].get(thread_key(key.character, key.thread_id)) or {}
+    kept = found.get("lora_sets") if isinstance(found.get("lora_sets"), dict) else {}
+    chosen = kept.get(str(macro_id))
+    if not isinstance(chosen, dict) or not isinstance(chosen.get("loras"), list):
+        return None
+    try:
+        at = float(chosen.get("at") or 0.0)
+    except (TypeError, ValueError):
+        at = 0.0
+    return {"loras": copy.deepcopy(chosen["loras"]), "at": at}
+
+
+def choose_loras(key, macro_id: str, loras, marker: dict) -> None:
+    """Keep ``loras`` as what ``macro_id`` runs with in the thread, until its own are put
+    back (:func:`clear_loras`); what ``@forge.lora`` had added until now is spent
+    (``marker``), being among them."""
+    _keep_loras(key, macro_id, list(loras or ()), marker)
+
+
+def lora_choice(key, compare_id) -> dict:
+    """What was last chosen on a reply's LoRA compare (:mod:`mc_plus_compare`): ``{picks,
+    macro_id, at}``, or ``{}`` for one nothing was applied from."""
+    with _lock:
+        found = _read()["threads"].get(thread_key(key.character, key.thread_id)) or {}
+    kept = found.get("lora_choices") if isinstance(found.get("lora_choices"), dict) else {}
+    chosen = kept.get(str(compare_id))
+    return copy.deepcopy(chosen) if isinstance(chosen, dict) else {}
+
+
+def keep_lora_choice(key, compare_id: str, choice: dict | None) -> None:
+    """Keep what was chosen on a LoRA compare, or forget it (None): so its reply shows it
+    in every window and after a reload."""
+    with _lock:
+        data = _read()
+        name = thread_key(key.character, key.thread_id)
+        found = data["threads"].get(name) or _blank()
+        kept = found.get("lora_choices") if isinstance(found.get("lora_choices"), dict) else {}
+        if choice is None:
+            kept.pop(str(compare_id), None)
+        else:
+            kept[str(compare_id)] = copy.deepcopy(choice)
+        found["lora_choices"] = kept
         data["threads"][name] = found
         _write(data)
 
@@ -2110,8 +2178,8 @@ def _asked_rows(record: dict, sheet: list, asked) -> tuple:
 
 def data_lines(record: dict, key=None, asked=frozenset(), history=None) -> list:
     """The LoRAs and literals of a macro, for a message that asks about them: the LoRAs
-    it runs with in ``key``'s thread -- its own, with those the thread's ``@forge.lora``
-    added -- and the words it puts in front of the prompt and after it; and the prompt it
+    it runs with in ``key``'s thread -- those chosen for it there, else its own, with those
+    the thread's ``@forge.lora`` added -- and the words it puts in front of the prompt and after it; and the prompt it
     was made with (:func:`mc_plus_macros.made_with`), for one that asks to look at it or edit
     it -- a macro of an object says its prompt in its guide always, and here never again."""
     import mc_plus_macros
@@ -2123,8 +2191,7 @@ def data_lines(record: dict, key=None, asked=frozenset(), history=None) -> list:
             try:
                 import mc_plus_loras
 
-                added = mc_plus_loras.layer(key, history).get(record.get("id")) or []
-                loras = mc_plus_loras.merged(loras, added)
+                loras = mc_plus_loras.running(key, record, history)
             except Exception:
                 logger.debug("Model Chain: could not read a thread's added LoRAs", exc_info=True)
         said = [f"{lora.get('name')} at {lora.get('multiplier') or lora.get('weight')}" for lora in loras]
@@ -2508,6 +2575,7 @@ def decide(key, history, target_kind: str) -> dict:
     the rules for it (:func:`message_rules`) and the reference of each macro named or in
     use; ``canned``: the reply when every macro named has a fixed prompt (D, no
     model); ``refine`` and ``propose``: what a call in the reply does (B, C).
+    ``compare``: it asks for two macros' LoRAs side by side, and runs nothing.
     ``mentioned``, ``words`` and ``picture``: the macros the message itself names, its
     words and the ``@image.N`` it carries -- what :func:`settle` calls a named macro
     the reply did not call with; ``pinned``: the thread's pin when the message names
@@ -2519,7 +2587,7 @@ def decide(key, history, target_kind: str) -> dict:
 
     found = {"plus": False, "named": [], "guided": [], "guides": "", "canned": None, "refine": False,
              "propose": False, "mentioned": [], "pinned": "", "words": "", "picture": "",
-             "check": False, "wildcards": [], "bbox": False, "refer": {}}
+             "check": False, "wildcards": [], "bbox": False, "refer": {}, "compare": False}
     if not is_plus(key):
         return found
     settings = state(key)
@@ -2533,9 +2601,21 @@ def decide(key, history, target_kind: str) -> dict:
         # part had them.
         asked = next((message for message in reversed(history or [])
                       if getattr(message, "role", "") == "user"), None)
-        if asked is not None:
+        if asked is not None and getattr(asked, "compare", None):
+            import mc_plus_compare
+
+            found.update(compare=True, guides=mc_plus_compare.block(asked.compare))
+        elif asked is not None:
             found["guides"] = "\n\n".join(message_rules(key, asked, found["bbox"],
                                                          history=history))
+        return found
+    compared = getattr(last, "compare", None)
+    if compared:
+        # @lora.compare: the macros it names are looked at and never run, and the reply is
+        # words, the choosing under them (mc_plus_compare).
+        import mc_plus_compare
+
+        found.update(compare=True, guides=mc_plus_compare.block(compared))
         return found
     named = mentions(last.text)
     picture = ""

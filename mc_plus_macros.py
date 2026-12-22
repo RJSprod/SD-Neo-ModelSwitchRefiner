@@ -193,11 +193,13 @@ WANGP_NAMES = {"num_inference_steps": "steps", "video_length": "frames", "guidan
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object", "deepvision",
-            "token")
+            "token", "lora")
 """First parts a name may not have, being the conversation's own words: ``@image.N``,
 ``@video.N``, ``@output.last``, ``@step.K``, ``@media``, the list of the thread's
-pictures and videos (:mod:`mc_llm_media`), and ``@wildcard.NAME``, a line of the user's
-wildcard file (:func:`mc_plus.wildcard_refs`)."""
+pictures and videos (:mod:`mc_llm_media`), ``@wildcard.NAME``, a line of the user's
+wildcard file (:func:`mc_plus.wildcard_refs`), and ``@lora.compare``
+(:mod:`mc_plus_compare`). A macro called ``lora.`` something before 2026-12-22 still runs by
+its name: only a new one may not take it."""
 MAX_LABEL = 120
 MAX_GUIDE = 6000
 MAX_FIXED = 24000

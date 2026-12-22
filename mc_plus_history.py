@@ -39,6 +39,8 @@ WINDOW = 50
 TOOL_WORDS = ("deepvision", "wildcard", "forge", "object", "token")
 """First parts that are tools of their own, not your macros'."""
 MEDIA_WORDS = ("image", "video")
+TOOL_NAMES = ("lora.compare",)
+"""Tools named whole: a macro of yours may be called ``lora.`` something else."""
 
 # An @ name: dotted parts, a part either a word or a quoted name with spaces (a LoRA's, an
 # attachment's), never inside a word or an address.
@@ -111,7 +113,7 @@ def used(text, macros=None) -> tuple:
             if len(parts) > 1 and parts[1].isdigit():
                 media.append(f"{first}.{int(parts[1])}")
             continue
-        if first in TOOL_WORDS:
+        if first in TOOL_WORDS or name in TOOL_NAMES:
             if first == "forge" and (len(parts) < 3 or parts[1] != "lora"):
                 continue
             if first in ("wildcard", "object") and len(parts) < 2:

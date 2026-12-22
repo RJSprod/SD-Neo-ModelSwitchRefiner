@@ -1547,6 +1547,43 @@
         return found;
     }
 
+    // -- @lora.compare: what a message can compare (forge_assistant_compare.js) ---------- //
+
+    /** The LoRA compare's half of this page, or null where it did not load. */
+    function loraCompare() {
+        return NS.loraCompare && typeof NS.loraCompare.Panel === "function" ? NS.loraCompare : null;
+    }
+
+    // What the message being written can compare with what it names already: asked for once
+    // a message, its uploads and the pictures held for it among what it names, and again a
+    // while after. `asking` is the newest one asked: an older answer is dropped.
+    const compareFiles = {key: "", found: null, error: "", at: 0, asking: "", loading: null};
+
+    /** What the list of a compare is asked for: the thread, every other @ name of the
+     *  message, and what is attached to it. */
+    function compareKeyOf(view, text, start, tokens, held) {
+        const rest = text.slice(0, start) + text.slice(start).replace(/^@[a-z0-9._-]*/i, "");
+        return JSON.stringify([draftKeyOf(view), (rest.match(/@[a-z0-9][a-z0-9._-]*/gi) || []).join(" ").toLowerCase(),
+                               tokens, held]);
+    }
+
+    function loadCompare(view, key, tokens, held) {
+        if (compareFiles.loading && compareFiles.asking === key) return compareFiles.loading;
+        compareFiles.asking = key;
+        const selection = (view && view.selection) || {};
+        const asked = api("/loras/compare", {json: {character: selection.character || "", thread: selection.thread || "",
+                                                    text: JSON.parse(key)[1], tokens, held}})
+            .then((found) => ({found, error: ""}), (error) => ({found: null, error: failure(error, "What can be "
+                + "compared could not be listed.")})).then((answer) => {
+                if (compareFiles.asking === key) Object.assign(compareFiles, answer, {key, at: Date.now()});
+                return compareFiles;
+            }).finally(() => {
+                if (compareFiles.loading === asked) compareFiles.loading = null;
+            });
+        compareFiles.loading = asked;
+        return asked;
+    }
+
     // -- @object.info.attach: what you attached in this thread --------------------------- //
 
     const ATTACH_WORD_DETAIL = "A picture or video you attached in this conversation, by its settings";
@@ -2931,8 +2968,74 @@
         // tall as a picture of its row of runs would be (`fitCardMedia`).
         this.mediaWatch = null;
         this.watched = new Set();
+        // The LoRA compares of the thread's replies, by the compare's id
+        // (forge_assistant_compare.js): each keeps its node, and what is being chosen on
+        // it, through every redraw.
+        this.compares = new Map();
         EVERY_CARDS.add(this);
     }
+
+    /** What a LoRA compare and the Lora Viewer are given of this place. */
+    Cards.prototype.compareEnv = function () {
+        return {
+            doc: () => this.ask("doc"),
+            api,
+            loraPicture,
+            picture: (url) => {
+                const store = this.store();
+                return store && typeof store.picture === "function" ? store.picture(url)
+                    : Promise.reject(new Error("There is no picture."));
+            },
+            tell: (text, kind) => this.tell(text, kind),
+            selection: () => {
+                const selection = (this.view && this.view.selection) || {};
+                return {character: String(selection.character || ""), thread: String(selection.thread || "")};
+            },
+            // The reply read again with what it holds now, and a run of it asked after.
+            done: (found) => {
+                if (found && found.job) {
+                    this.mergeJob(found.job);
+                    if (this.view) this.busyByKey.set(viewKey(this.view), true);
+                }
+                // A macro saved, or a new one: the lists that show them read them again.
+                loadCatalog(true).catch(() => null);
+                const store = this.store();
+                if (store && typeof store.refresh === "function") {
+                    Promise.resolve(store.refresh()).catch(() => null);
+                }
+                this.afterJob();
+                this.schedule();
+            },
+        };
+    };
+
+    /** A reply's LoRA compare: what the message before it asked for, drawn under its
+     *  words -- while they are still being written too. */
+    Cards.prototype.compareOf = function (data, writing) {
+        const compare = loraCompare();
+        if (!compare || !data || !data.id) return null;
+        let panel = this.compares.get(data.id);
+        if (!panel) {
+            panel = new compare.Panel(this.compareEnv());
+            this.compares.set(data.id, panel);
+        }
+        try {
+            return panel.update(data, writing);
+        } catch (error) {
+            console.warn("Conversation+: a LoRA compare could not be drawn", error);
+            return null;
+        }
+    };
+
+    /** The LoRAs button of a card: the Lora Viewer on what its macro runs with here. */
+    Cards.prototype.openLoras = function (macro, job, opener) {
+        const compare = loraCompare();
+        if (!compare) {
+            this.tell("The LoRAs could not be opened. Reload the page.", "warn");
+            return Promise.resolve(false);
+        }
+        return compare.openMacro(this.compareEnv(), macro, job || "", opener);
+    };
 
     Cards.prototype.ask = function (name) {
         const hook = this.owner[name];
@@ -3349,18 +3452,27 @@
         this.drawnCards.forEach((entry) => {
             if (entry.call) before.set(entry.call, entry);
         });
+        // The LoRA compare your message asked for, for the reply after it.
+        let asked = null;
         bubbles.forEach((entry) => {
             const node = entry && entry.node;
             const row = entry && entry.row;
             if (!node || !row) return;
             if (row.role === "user") {
+                asked = row.lora_compare || null;
                 if (this.paintBadge(node, row, doc)) moved = true;
                 return;
+            }
+            const compared = asked ? this.compareOf(asked, !!row.provisional) : null;
+            // The bubble holding one is as wide as its view lets a bubble be.
+            if (node.hasAttribute("data-compare") !== !!compared) {
+                node.toggleAttribute("data-compare", !!compared);
+                moved = true;
             }
             const pending = row.provisional ? this.provisional(row) : null;
             const ids = pending ? pending.ids : (Array.isArray(row.plus_jobs) ? row.plus_jobs : []);
             const said = pending ? "" : (typeof row.plus_note === "string" ? row.plus_note : "");
-            if (!ids.length && !said) {
+            if (!ids.length && !said && !compared) {
                 if (this.unhold(node)) moved = true;
                 return;
             }
@@ -3396,6 +3508,7 @@
                 drawn.set(id, {node: card, key, call: group.call, ids: group.ids, bubble: node, row});
                 return card;
             });
+            if (compared) wanted.unshift(compared);
             if (said) wanted.push(this.madeNothing(box, said, doc));
             Array.prototype.slice.call(box.children).forEach((child) => {
                 if (wanted.indexOf(child) !== -1) return;
@@ -5002,9 +5115,14 @@
                     ? "the call asked for seed=\"" + job.seed_asked + "\"" : "the macro keeps it");
             card.appendChild(line);
         }
-        // The LoRAs this conversation's @forge.lora add to the macro, which this run uses
-        // over the macro's own (mc_plus_loras).
-        const added = threadLorasWords(job);
+        // The LoRAs chosen for the macro in this conversation, which this run uses in place
+        // of its own (mc_plus_compare); and those its @forge.lora add, over either
+        // (mc_plus_loras).
+        if (Array.isArray(job.thread_set)) {
+            card.appendChild(make(doc, "div", "job-changes job-loras job-loras-chosen", "LoRAs chosen in this "
+                + "conversation: " + (lorasWords(job.thread_set) || "none")));
+        }
+        const added = lorasWords(job.thread_loras);
         if (added) card.appendChild(make(doc, "div", "job-changes job-loras", "LoRAs from this conversation: " + added));
 
         // What a run made is in its reply's gallery, at the card's top (`paintGallery`): the
@@ -5068,6 +5186,20 @@
                     + "conversation, with a new seed, and run it, as many times as the bar's Reroll "
                     + "says. The conversation is brought back after each.");
             }
+        }
+        // Its macro's LoRAs in this conversation, seen, changed and run (2026-12-22: "so I
+        // can directly edit or add LoRa while still in the conversation+ mode"): a Forge
+        // macro's -- a WanGP one's can have a strength for each step.
+        if (loraCompare() && job.lane === "forge" && job.macro && isOver(job) && job.state !== "gone"
+            && !job.starting) {
+            const loras = button(doc, "job-act job-act-loras", undefined, "The LoRAs @" + job.macro + " runs with in "
+                + "this conversation: see, change or add, and run it again with them");
+            loras.appendChild(loraCompare().icon(doc, "sliders", 14));
+            loras.appendChild(make(doc, "span", "", "LoRAs"));
+            loras.addEventListener("click", () => {
+                if (!loras.disabled) this.openLoras(job.macro_id || job.macro, job.id, loras);
+            });
+            acts.appendChild(loras);
         }
         if (acts.firstChild) card.appendChild(acts);
         return card;
@@ -5506,10 +5638,10 @@
         return parts.length ? parts.join(" \u00b7 ") : String(job.status || "");
     }
 
-    /** The LoRAs the thread's @forge.lora add to a job's macro, as its card says them:
-     *  "realism.safetensors -0.5 · detail.safetensors 0.8", or "". */
-    function threadLorasWords(job) {
-        const added = Array.isArray(job && job.thread_loras) ? job.thread_loras : [];
+    /** LoRAs as a card says them -- those the thread's @forge.lora add to its macro, those
+     *  chosen for it there: "realism.safetensors -0.5 · detail.safetensors 0.8", or "". */
+    function lorasWords(entries) {
+        const added = Array.isArray(entries) ? entries : [];
         return added.filter((one) => one && (one.file || one.name))
             .map((one) => String(one.file || one.name) + " " + weightWords(one.weight))
             .join(" \u00b7 ");
@@ -5798,9 +5930,18 @@
         };
 
         /** In Learn's conversation a word is a word: no @ list of the conversation's
-         *  pictures opens (mc_media.js's `quiet`). */
+         *  pictures opens (mc_media.js's `quiet`). Nor in a message with @lora.compare,
+         *  whose list is what can be compared. */
         Plus.prototype.quietMedia = function () {
-            return this.inLearn();
+            return this.inLearn() || this.comparing();
+        };
+
+        /** Whether the message being written asks for a LoRA compare: its @ list is then
+         *  what can be compared, and the conversation's own list of pictures stays shut. */
+        Plus.prototype.comparing = function () {
+            const compare = loraCompare();
+            const input = this.nodes && this.nodes.input;
+            return !!(compare && input && compare.comparing(input.value));
         };
 
         /** Ask about this: the character's Learn conversation, made on the server when
@@ -6194,6 +6335,19 @@
             plusbar.appendChild(bbox.node);
             plusbar.appendChild(pinLabel);
             plusbar.appendChild(batchNode);
+            // LoRAs: how many the macro in use runs with here -- the pin, else the Forge macro
+            // that ran last -- and the Lora Viewer on them (2026-12-22).
+            const loras = button(doc, "bar-loras");
+            loras.hidden = true;
+            if (loraCompare()) loras.appendChild(loraCompare().icon(doc, "sliders", 16));
+            const lorasText = make(doc, "span", "", "LoRAs");
+            loras.appendChild(lorasText);
+            this.on(loras, "click", () => {
+                const found = this.view && this.plusOf(this.view).loras;
+                const cards = this.plusCards();
+                if (found && cards) cards.openLoras(found.macro_id, "", loras);
+            });
+            plusbar.appendChild(loras);
 
             const banner = make(doc, "div", "banner");
             banner.hidden = true;
@@ -6309,7 +6463,7 @@
             Object.assign(nodes, {head, gallery, macros, learn, plusbar, lastrow, lastText,
                                   topbar, llmMenu, llmChip,
                                   ask: ask.input, askNode: ask.node,
-                                  bbox: bbox.input, bboxNode: bbox.node, pin, batchNode, batchSize, batchReroll, batchCount, banner, bannerText, freshPlus,
+                                  bbox: bbox.input, bboxNode: bbox.node, pin, loras, lorasText, batchNode, batchSize, batchReroll, batchCount, banner, bannerText, freshPlus,
                                   openMacros, bannerLearn, list, composer, clip, file,
                                   learnbar, learnText, learnBack, learnStart});
             this.wirePlus();
@@ -6791,6 +6945,15 @@
             nodes.bboxNode.classList.toggle("off", !thread);
             this.renderPin(plus, thread && !busy);
             this.renderBatch(plus, thread && !busy);
+            const loras = thread && loraCompare() ? plus.loras : null;
+            nodes.loras.hidden = !loras;
+            if (loras) {
+                const words = "LoRAs " + (Number(loras.count) || 0);
+                if (nodes.lorasText.textContent !== words) nodes.lorasText.textContent = words;
+                nodes.loras.classList.toggle("chosen", !!loras.chosen);
+                nodes.loras.title = "The LoRAs @" + loras.macro + " runs with in this conversation"
+                    + (loras.chosen ? ", as you chose them" : "") + ": see, change or add";
+            }
             this.renderBanner(view, plus, thread);
         };
 
@@ -7623,7 +7786,8 @@
             // @media, @image and @video are the conversation's own list, with
             // its pictures (mc_media.js): this list stands aside for them.
             const media = window.mcMedia;
-            if (media && typeof media.query === "function" && media.query(input.value, caret)) {
+            const comparing = this.comparing();
+            if (!comparing && media && typeof media.query === "function" && media.query(input.value, caret)) {
                 this.closeAt();
                 return;
             }
@@ -7632,6 +7796,7 @@
                 this.closeAt();
                 return;
             }
+            if (comparing && this.view && this.compareAt(found, input.value)) return;
             if (!catalog.at) loadCatalog(false).then(() => this.updateAt()).catch(() => null);
             // Forge's LoRAs the macros the message goes to can load: asked for with the
             // message, its uploads among it, and again when what it names changes.
@@ -7678,7 +7843,8 @@
                 loadSpatial(false).then(() => this.updateAt()).catch(() => null);
             }
             const loraWord = loraMatches(found.query, [], loraFiles.fallback).concat(
-                deepMatches(found.query), tokenMatches(found.query));
+                deepMatches(found.query), tokenMatches(found.query),
+                loraCompare() ? loraCompare().wordRow(found.query) : []);
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
             const manage = naming && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
             if (this.view && historyStale(this.view)) {
@@ -7699,9 +7865,48 @@
             this.showAt(found, rows);
         };
 
+        /** In a message with @lora.compare, the list of what it can compare: your macros of
+         *  Forge's and this conversation's pictures, only those of the model of the one it
+         *  names already. False for a word the list has nothing for, which is another
+         *  tool's. */
+        Plus.prototype.compareAt = function (found, text) {
+            const compare = loraCompare();
+            // The word itself, being typed or changed, is the list's own row.
+            if (found.query && compare.wordRow(found.query).length) return false;
+            const tokens = this.uploadTokens();
+            const held = this.cards ? this.cards.attachedRefs().filter((ref) => !ref.thread) : [];
+            const key = compareKeyOf(this.view, text, found.start, tokens, held);
+            if (compareFiles.key !== key || Date.now() - compareFiles.at >= CATALOG_FRESH_MS) {
+                loadCompare(this.view, key, tokens, held).then(() => this.updateAt()).catch(() => null);
+            }
+            if (compareFiles.key !== key) {
+                this.showAt(found, [{name: "", kind: "note", label: "Reading what can be compared\u2026"}]);
+                return true;
+            }
+            if (compareFiles.error) {
+                this.showAt(found, [{name: "", kind: "note", label: compareFiles.error}]);
+                return true;
+            }
+            // Two are named already: there is nothing more to add.
+            if (compareFiles.found.full) {
+                this.closeAt();
+                return true;
+            }
+            const rows = compare.offeredRows(found.query, compareFiles.found);
+            if (!rows.length) {
+                if (found.query) return false;
+                rows.push({name: "", kind: "note", label: compareFiles.found.with
+                    ? "Nothing else here is " + compareFiles.found.label + "."
+                    : "You have no macro of Forge's yet: press Macros\u2026 to make one."});
+            }
+            this.showAt(found, rows, compare.offeredTitle(compareFiles.found));
+            return true;
+        };
+
         /** The list drawn with `rows` for the @ word `found`, or put away when there are
-         *  none. */
-        Plus.prototype.showAt = function (found, rows) {
+         *  none; `title`, `{text, side}`, over them. */
+        Plus.prototype.showAt = function (found, rows, title) {
+            this.atTitle = title || null;
             if (!rows.length) {
                 this.closeAt();
                 return;
@@ -7720,10 +7925,17 @@
             const list = this.nodes.list;
             const doc = this.doc;
             while (list.firstChild) list.removeChild(list.firstChild);
+            if (this.atTitle) {
+                const title = make(doc, "div", "at-title");
+                title.setAttribute("aria-hidden", "true");
+                title.appendChild(make(doc, "span", "", this.atTitle.text));
+                title.appendChild(make(doc, "span", "", this.atTitle.side));
+                list.appendChild(title);
+            }
             this.atRows.forEach((row, at) => {
                 const node = make(doc, "div", "at-row" + (row.kind === "reference" ? " reference" : "")
                     + (row.kind === "wildcard-manage" ? " manage" : "")
-                    + (row.kind === "lora" || row.kind === "attached" ? " named" : "")
+                    + (row.kind === "lora" || row.kind === "attached" || row.kind === "compare" ? " named" : "")
                     + (row.kind === "note" ? " note" : ""));
                 node.setAttribute("role", "option");
                 node.setAttribute("data-at", String(at));
@@ -7773,11 +7985,17 @@
                             if (thumb.parentNode) thumb.parentNode.removeChild(thumb);
                         });
                     }
+                } else if (row.kind === "compare") {
+                    // A macro has no picture of its own.
+                    const slot = make(doc, "span", "at-thumb at-initials", "@");
+                    slot.setAttribute("aria-hidden", "true");
+                    node.appendChild(slot);
                 }
-                if (row.kind === "lora" || row.kind === "attached") {
+                if (row.kind === "lora" || row.kind === "attached" || row.kind === "compare") {
                     // A file's name and what it is, a line each: a name can be long.
                     const words = make(doc, "span", "at-words");
-                    words.appendChild(make(doc, "span", "at-name", row.label || row.name));
+                    words.appendChild(make(doc, "span", "at-name", row.label
+                        || (row.kind === "compare" ? "@" : "") + row.name));
                     if (row.detail) words.appendChild(make(doc, "span", "at-detail", row.detail));
                     node.appendChild(words);
                 } else {
@@ -7787,7 +8005,7 @@
                 list.appendChild(node);
             });
             list.hidden = false;
-            const chosen = list.children[this.atIndex];
+            const chosen = list.querySelector("[data-at=\"" + this.atIndex + "\"]");
             if (chosen && typeof chosen.scrollIntoView === "function") {
                 try {
                     chosen.scrollIntoView({block: "nearest"});
@@ -8188,6 +8406,16 @@
         // The Wildcards manager's row stands apart from the names it lists.
         ".at-row.manage { border-top: 1px solid var(--border-color-primary, currentColor); }",
         ".at-row.manage .at-name { font-weight: 500; color: var(--color-accent, inherit); }",
+        ".at-title { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; font-size: 0.85em;",
+        "  color: var(--body-text-color-subdued, inherit);",
+        "  border-bottom: 1px solid var(--border-color-primary, currentColor); }",
+        ".bar-loras { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px;",
+        "  margin-left: auto; font: inherit; font-size: 0.9em; color: inherit; cursor: pointer; border-radius: 999px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--button-secondary-background-fill, transparent); white-space: nowrap; }",
+        ".bar-loras[hidden] { display: none; }",
+        ".bar-loras.chosen { border-color: var(--color-accent, currentColor); }",
+        ".bar-loras:disabled { cursor: default; opacity: 0.5; }",
         ".at-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
         "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
         // Any message is tapped for its actions here, and the two that lose
@@ -8235,6 +8463,9 @@
         // actually is").
         ".bubble.has-ways { position: relative; }",
         ".studio.plus .bubble.has-ways { max-width: min(var(--forge-assistant-bubble, 75%), calc(100% - 46px)); }",
+        // A LoRA compare has the whole width: on a wide screen its sliders beside its names.
+        ".studio.plus .bubble[data-compare] { max-width: 100%; }",
+        ".studio.plus .bubble.has-ways[data-compare] { max-width: calc(100% - 46px); }",
         "@media (max-width: 480px) {",
         "  .studio.plus .bubble.has-ways { max-width: min(max(var(--forge-assistant-bubble, 75%), 90%),",
         "      calc(100% - 46px)); } }",
@@ -8354,6 +8585,7 @@
         "  background: var(--button-secondary-background-fill, transparent); }",
         ".job-act.primary { font-weight: 600; border-color: var(--color-accent, currentColor); }",
         ".job-act:disabled { cursor: default; opacity: 0.5; }",
+        ".job-act-loras { display: inline-flex; align-items: center; gap: 5px; }",
         // Again's runs: the pager, and the swipe along what was made.
         ".job-pager { display: flex; align-items: center; justify-content: center; gap: 8px;",
         "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); font-variant-numeric: tabular-nums; }",
@@ -8516,7 +8748,7 @@
         "  border-radius: var(--radius-sm, 6px); border: 1px solid var(--border-color-primary, rgba(127, 127, 127, 0.35));",
         "  background: var(--background-fill-primary, rgba(127, 127, 127, 0.9)); color: var(--body-text-color, inherit); }",
         "@media (prefers-reduced-motion: reduce) { .strip-handle { transition: none; } }",
-    ].join("\n");
+    ].join("\n") + "\n" + ((NS.loraCompare && NS.loraCompare.STYLE) || "");
 
     // -- the full-screen viewer's style: in its own shadow root ------------------------------ //
 

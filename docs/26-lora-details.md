@@ -605,3 +605,34 @@ diff patches -- and the test was extended).
   source, not against a generation.
 - A mix is the two ranks together; a smaller file would need an SVD and would
   no longer be exact. Not built.
+
+---
+
+## 11. The viewer opened on a macro's LoRAs (2026-12-22)
+
+> "bring over the Laura viewer from the text to image page. so I can directly edit or add
+> LoRa while still in the conversation+ mode"
+
+`window.mcLoraViewer.openFor(source, opener)` opens the same dialog on a list handed to it
+instead of on the prompt boxes. `source`: `line` (what it is of, *For @moss.photo*), `loras`
+(its rows, `{name, weight, label}`), `names` (what **Add a LoRA…** lists, `{name, tag}`),
+`weight`, `placeholder`, `empty`, `words` (the prompt a trigger word is looked for in),
+`applyLabel`, `runLabel` with `runTitle` and `runs` (false greys it), `menu` (`{label, named,
+act(loras, name)}`) and `apply(loras, run)`. `apply` and `act` answer a promise: the viewer is
+locked while it is on its way, closes when it is kept, and stays open with its changes and
+the reason when it is refused. The function says whether the viewer opened.
+
+| | On Txt2Img and Img2Img | For a macro |
+|---|---|---|
+| Its rows | the tags of the Prompt and the Literal boxes | the list handed over |
+| Add a LoRA… | the UI Preset's folders | the LoRAs that macro's model can load |
+| The buttons | Cancel, Apply | ⋯, Apply, Apply & run, and a ✕ at the top |
+| Apply | writes the tags | hands the list back |
+| Announced to the Forge Assistant | as a dialog: the panel is put away | as a sheet: the panel stays |
+
+The pictures and trigger words come from `/model-chain/lora-viewer/details` either way. A
+change of what `source` or an act takes is made in `javascript/forge_assistant_compare.js`
+too, its one caller.
+
+Tests: `tests/test_plus_compare_page.py`; `tests/test_lora_viewer_js.py` holds the prompt's
+side unchanged.

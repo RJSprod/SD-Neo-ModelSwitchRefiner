@@ -6719,3 +6719,117 @@ roller, pass by pass, as §79 says.
 the lane while its reply is written leaves its runs queued for the roller; one done before
 the reply ends leaves the next run for the lane; each state of a call gives its runs the
 state they should have.
+
+## 103. `@lora.compare`, and the Lora Viewer in a conversation (2026-12-22)
+
+> "I want you to create a new tool for like LoRa compare. When I use this macro, it should
+> make the LLM reply with a brand new subcomponent. So just like how gallery has a black
+> subcomponent within the reply ... I need to attach two different macros that have the exact
+> same base model. Maybe I do it by having 2 different images, or I call the macro out
+> exactly. And that's either, for example, Moss image, ref, or edit. They all share the same
+> base model ... I should see a component that comes back in the sub component of the reply
+> that lets me choose which to keep and apply to my current run. So I might want to keep all
+> the LoRa of the first macro and 2 of the LoRa from a image that contains a macro ... it
+> would be a shortcut path for me to basically update the current run or apply a macro run
+> that has updated LoRa. I was also thinking about a way in which we need to bring over the
+> Laura viewer from the text to image page. so I can directly edit or add LoRa while still
+> in the conversation+ mode. Please think this all through and submit to me mock UI."
+
+A mock came first (artifact *LoRA compare*), then "Yes, build it like the mock, PR and
+merge", with three choices put to the user and kept as they were:
+
+| Question | Decision |
+|---|---|
+| How long do the chosen LoRAs last? | Until the macro's own are put back, or saved. Naming the macro again does not end them, as it ends `@forge.lora`'s: they were chosen on purpose, one by one |
+| Which macro gets them? | The first one named, with a switch to the other |
+| WanGP's macros? | Not in this version: a WanGP LoRA can have a strength a step or a phase (§23), which one chip a side cannot show |
+
+### 103.1 What is compared
+
+`mc_plus_compare.py`. `plan` reads a message at Send, with the thread's history: what it
+names in the order it names them (`_named`: a macro, `@image.N`, an `@object.info` file, an
+attachment's settings, `@image.N.info`), then what is attached to it, uploads first, then
+holds; an edited message's own pictures only where its new words name fewer than two. The
+same thing named twice is one. A side is one of three:
+
+- **a macro** (`_macro_side`): what it runs with here now (`mc_plus_loras.running`);
+- **a picture a Forge macro made** (`_made_side`): that run's `ran_loras`, and that macro;
+- **a picture's own settings** (`_settings_side`): a temporary macro of them, as
+  `@object.info` makes one, whether its two names differ or not.
+
+Two families are refused, as are one side, three, a WanGP macro, a video, a picture with no
+settings, a picture held in another thread, and `@forge.lora` beside it. The plan --
+`{id, family, a, b, rows}` -- is kept on the message (`Message.compare`), so it shows what
+was so when it was asked, whatever the macros become. `rows_of` puts the LoRAs of both in
+one list, those in both first, one LoRA by any of its names being one row.
+
+### 103.2 The reply
+
+`mc_plus.decide` gives the reply `block`: each side with its LoRAs, their strengths and
+their cards' trigger words, and that the panel below the reply is where the choosing
+happens. It is for that request alone. A compare never runs anything: no call is read from
+its reply (`words_alone` takes one out), none is started early (§90.3), no chosen guide is
+put on its wire (§90.2), the check after a reply that called nothing is not asked, and the
+Count does not repeat it. In every later prompt the word reads *[LoRA compare]*, and the
+macros it names are not named again for `@forge.lora`'s layer. The pictures it names are
+shown to a model that sees pictures, as in any message, and left out for one that does not,
+which would otherwise be refused.
+
+### 103.3 The LoRAs chosen for a macro in a thread
+
+`mc_plus.choose_loras` keeps them in the thread's state (`lora_sets`, by the macro's id) and
+spends what `@forge.lora` had added until then, so one sent later goes on top and one from
+before does not come back. `mc_plus_loras.chosen_for` and `running`
+are the one place that says what a macro runs with; a run, the guide's values, `.update`,
+`.new` and the compare ask it. A chosen set **replaces** the macro's LoRAs, an empty one
+included, where the layer adds to them. `.update` and `.new` save the chosen set when it is
+newer than the last run. A job keeps it as `thread_set`, and its card says *LoRAs chosen in
+this conversation: …*, or *none* after it. A branch carries the
+set with the rest of the thread's state; a deleted thread forgets it.
+
+### 103.4 Apply & run
+
+`run` makes the picture again with the prompt and **the seed as they were**, so that what
+differs is the LoRAs; **Again** on the card draws a new seed, as it always has. On a compare
+the run goes under the compare's own reply (`mc_plus_jobs.add_run`), a second one on the
+same card; from a card's **LoRAs** it goes on that card (`again(keep_seed=)`). What is run
+is the first of: the compared picture this macro made, its newest run in the thread, the
+other compared picture's prompt, the prompt a picture's settings hold, the one the macro was
+made with. A layout prompt goes to a macro that takes none in words. With none of them, or
+no reference picture for a MOSS Ref macro, the LoRAs are applied and the sentence says that
+nothing was run.
+
+### 103.5 The routes
+
+| Route | What |
+|---|---|
+| `POST …/plus/loras/compare` | what can be compared, for the @ list: macros and pictures of the model of what the message holds already |
+| `POST …/plus/loras/macro` | a macro's LoRAs here, for the viewer, and the LoRAs its model can load |
+| `POST …/plus/loras/use` | `apply`, `own`, `save` or `new`, with `run` |
+
+Every LoRA is checked as `@forge.lora` checks one: Forge has it, this model can load it (one
+the macro or the compare has already is taken at their word), -10 to 10.
+
+### 103.6 The page
+
+`javascript/forge_assistant_compare.js` draws the compare inside the cards' shadow root
+(`Cards.compares`), so the room, the panel and the studio have it at once, before the
+reply's own card. It is made once and moved with its bubble, so a choice, a slider and a
+typed name outlive a redraw. Its bubble takes the view's whole width (`data-compare`), and
+from 640 px of its own the rows have a column a side. A press inside it is never a tap on
+the message.
+
+The viewer is Txt2Img's own (docs/26 §11): `mcLoraViewer.openFor`. The bar's **LoRAs** says
+how many the macro in use runs with; the card's is on every finished Forge card.
+
+The @ list has a `@lora.compare` row, and once the word is in the box it goes on to what can
+be compared with what is named already, its picture beside each.
+
+### 103.7 Tests
+
+`tests/test_plus_compare.py` (what it reads, each side, the refusals, the reply, applying,
+saving, the run, the viewer, the list, what a message, an edit and a branch keep, the log)
+and `tests/test_plus_compare_page.py` (Chromium: the panel, its choices, what it posts, the
+fold, the viewer, the card's and the bar's buttons, the list, a phone, the Forge
+Assistant's panel). Not run on the user's machine, against a real Forge or with a real chat
+model.

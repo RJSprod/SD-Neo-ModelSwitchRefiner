@@ -854,6 +854,9 @@ def _named_ids(key, message, catalog) -> set:
     import mc_plus
 
     found = set()
+    if getattr(message, "compare", None):
+        # @lora.compare names a macro to look at its LoRAs, never to start it again.
+        return found
     text = without(getattr(message, "text", "") or "")
     for match in mc_plus.MENTION.finditer(text):
         name = match.group(1).lower().rstrip(".")
@@ -979,6 +982,52 @@ def merged(own, added, networks=None) -> list:
     return result
 
 
+def chosen_for(key, macro_id) -> list | None:
+    """The LoRAs chosen for a macro in ``key``'s thread (:func:`mc_plus.choose_loras`),
+    ``{name, file, weight}`` each, or None where it runs its own. Never raises."""
+    if key is None:
+        return None
+    try:
+        import mc_plus
+
+        found = mc_plus.lora_set(key, macro_id)
+    except Exception:
+        logger.debug("Model Chain: a thread's chosen LoRAs could not be read", exc_info=True)
+        return None
+    if found is None:
+        return None
+    kept = []
+    for entry in found["loras"]:
+        if not isinstance(entry, dict) or not str(entry.get("name") or "").strip():
+            continue
+        try:
+            weight = round(float(entry.get("weight")), 3)
+        except (TypeError, ValueError):
+            continue
+        if MIN_WEIGHT <= weight <= MAX_WEIGHT:
+            name = str(entry["name"]).strip()[:MAX_NAME]
+            kept.append({"name": name, "file": str(entry.get("file") or name)[:MAX_NAME],
+                         "weight": weight})
+    return kept
+
+
+def running(key, record, history, networks=None) -> list:
+    """The LoRAs a Forge macro runs with in ``key``'s thread now, ``{name, weight}`` each:
+    those chosen for it there (:func:`chosen_for`), else its own -- with what the thread's
+    ``@forge.lora`` have added since put in."""
+    base = chosen_for(key, record.get("id"))
+    if base is None:
+        base = record.get("loras") or []
+    added = layer(key, history, networks).get(record.get("id")) or []
+    return merged(base, added, networks)
+
+
+def spent_marker(history) -> dict:
+    """Where the thread's ``@forge.lora`` are spent up to, as it stands (:func:`_cut`)."""
+    users = [message for message in history or () if getattr(message, "role", "") == "user"]
+    return {"count": len(users), "digest": _digest(users[-1].text) if users else ""}
+
+
 def words(entries) -> str:
     """``realism.safetensors -0.5, detail.safetensors 0.8``: LoRAs as a card and a status
     line say them."""
@@ -992,8 +1041,9 @@ def words(entries) -> str:
 def as_sent(key, history) -> list:
     """``history`` as every prompt of a Conversation+ thread sends it: each
     ``@forge.lora`` of a message of yours said in its place as what it did -- ``[LoRA
-    realism.safetensors at -0.5, added to @krea.photo for this conversation]`` -- and
-    each ``@NAME.update`` as nothing to act on. Copies; never raises."""
+    realism.safetensors at -0.5, added to @krea.photo for this conversation]`` -- each
+    ``@lora.compare`` as what the page showed for it, and each ``@NAME.update`` as nothing
+    to act on. Copies; never raises."""
     history = list(history or ())
     try:
         import mc_plus
@@ -1005,10 +1055,15 @@ def as_sent(key, history) -> list:
     shown = []
     for message in history:
         text = str(getattr(message, "text", "") or "")
-        if getattr(message, "role", "") != "user" or not names_in(text):
+        compared = getattr(message, "compare", None)
+        if getattr(message, "role", "") != "user" or not (names_in(text) or compared):
             shown.append(message)
             continue
         try:
+            if compared:
+                import mc_plus_compare
+
+                text = mc_plus_compare.labelled(text)
             entries = entries_of(getattr(message, "loras", None))
             copied = copy.copy(message)
             copied.versions = list(message.versions)
@@ -1045,8 +1100,10 @@ NOTE = (
     "[LoRAs]\n"
     "A [LoRA FILE at W, added to @MACRO for this conversation] in a message is a LoRA the "
     "user added to that macro with @forge.lora: every run of the macro in this conversation "
-    "uses it, until the user names the macro again. The extension applies it for you: "
-    "never write a LoRA or a <lora:...> tag in a call or a prompt."
+    "uses it, until the user names the macro again. A [LoRA compare] in a message is a panel "
+    "the page showed under your reply, where the user chose the LoRAs of a macro. The "
+    "extension applies them for you: never write a LoRA or a <lora:...> tag in a call or a "
+    "prompt."
 )
 """What a Conversation+ thread's system prompt says about ``@forge.lora``: the same in
 every prompt, so llama-server's cache of one serves the next."""
@@ -1067,7 +1124,9 @@ def current_setup(key, record, history, *, last_run=None, networks=None, extra=N
     setting the call changed, and its seed where a call fixed one, for that run or the
     thread ("save it only when that run's seed was fixed on purpose", so a macro that
     draws a new seed each run goes on doing so; ``seed="new"`` saves a new one each run
-    again); the macro's own LoRAs with the thread's when it has not run here. ``extra``:
+    again); the macro's own LoRAs with the thread's when it has not run here. LoRAs chosen
+    for it since that run (:mod:`mc_plus_compare`) are what it runs now, and are taken in
+    place of that run's. ``extra``:
     LoRAs the message that saves it adds, ``{name, weight}`` each, put in last
     (2026-12-12: "take a macro from an uploaded attached image and add a lora all in the
     same prompt"). A WanGP macro's LoRAs are its own as it runs them: they are kept.
@@ -1082,10 +1141,11 @@ def current_setup(key, record, history, *, last_run=None, networks=None, extra=N
     if isinstance(ran, list):
         ran = {"loras": ran}
     loras = None
-    if ran is None:
+    chosen = _chosen_since(key, record["id"], ran) if forge else False
+    if ran is None or chosen:
         thread_loras = layer(key, history, networks).get(record["id"], []) if forge else []
-        if thread_loras:
-            loras = merged(record.get("loras") or [], thread_loras, networks)
+        if thread_loras or chosen:
+            loras = running(key, record, history, networks)
     elif forge and isinstance(ran.get("loras"), list):
         loras = [{"name": str(item["name"]), "weight": float(item["weight"])}
                  for item in ran["loras"] if isinstance(item, dict) and item.get("name")]
@@ -1112,6 +1172,20 @@ def current_setup(key, record, history, *, last_run=None, networks=None, extra=N
         if saved != (record.get("saved") or {}):
             changes["saved"] = saved
     return {"changes": changes, "said": said, "loras": loras, "ran": ran is not None}
+
+
+def _chosen_since(key, macro_id, ran) -> bool:
+    """Whether LoRAs were chosen for a macro in the thread after ``ran``, its last run."""
+    if key is None:
+        return False
+    try:
+        import mc_plus
+
+        found = mc_plus.lora_set(key, macro_id)
+        return found is not None and (ran is None or found["at"] > float(ran.get("at") or 0.0))
+    except Exception:
+        logger.debug("Model Chain: a thread's chosen LoRAs could not be read", exc_info=True)
+        return False
 
 
 def update_plan(key, record, history, *, last_run=None, networks=None, extra=None) -> dict:
@@ -1143,11 +1217,9 @@ def write_update(key, plan: dict, history) -> dict:
         saved_record = macros.update(record["id"], changes)
     except macros.Refused as refusal:
         raise LoraRefused(str(refusal))
-    if loras is not None:
-        users = [message for message in history or () if getattr(message, "role", "") == "user"]
-        marker = {"count": len(users), "digest": _digest(users[-1].text) if users else ""}
-        if key is not None:
-            mc_plus.clear_loras(key, record["id"], marker)
+    if loras is not None and key is not None:
+        # Its own now: what was chosen for it here goes with what was added.
+        mc_plus.clear_loras(key, record["id"], spent_marker(history))
     kept = saved_record.get("loras") or []
     logger.info("Model Chain: Conversation+ saved @%s's last run into it (%s)", saved_record["name"],
                 ", ".join(part for part, present in (

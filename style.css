@@ -10548,6 +10548,12 @@
     word-break: break-word;
 }
 
+/* A reply holding a LoRA compare (forge_assistant_compare.js) has the panel's width.
+   Over the bubble width setting, which the script writes inline on every bubble. */
+.forge-assistant-bubble[data-compare] {
+    max-width: 100% !important;
+}
+
 /* Yours on the right, the character's on the left -- the same distinction the
    tab's avatars already make, kept when the avatars are off -- and told apart
    by the fill as well, as LLM Studio's are: yours a step from the page towards
@@ -14475,6 +14481,128 @@ div.form > div.mc-lv-launch {
 .mc-lv-foot button:hover,
 .mc-lv-text:hover {
     background: var(--mc-lv-button-hover);
+}
+
+/* -- on a macro's LoRAs in a conversation (openFor): what it is of, its ... menu,
+      and Apply & run ------------------------------------------------------------ */
+
+.mc-lv-source {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 16px;
+    border-bottom: 1px solid var(--mc-lv-line);
+    font-size: 13px;
+}
+
+.mc-lv-source[hidden],
+.mc-lv-menu[hidden],
+.mc-lv-foot button[hidden],
+.mc-lv-head button[hidden] {
+    display: none;
+}
+
+.mc-lv-source-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mc-lv-changed {
+    flex: none;
+    color: var(--mc-lv-subdued);
+}
+
+.mc-lv-menu {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    margin: 0 12px 8px;
+    border: 1px solid var(--mc-lv-line);
+    border-radius: 12px;
+    background: var(--mc-lv-field);
+    overflow: hidden;
+}
+
+.mc-lv-menu > * + * {
+    border-top: 1px solid var(--mc-lv-line);
+}
+
+.mc-lv .mc-lv-menu-item {
+    min-height: 44px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.mc-lv .mc-lv-menu-item + .mc-lv-menu-item {
+    border-top: 1px solid var(--mc-lv-line);
+}
+
+.mc-lv .mc-lv-menu-item:hover {
+    background: var(--mc-lv-button-hover);
+}
+
+.mc-lv-menu-name {
+    display: flex;
+    gap: 8px;
+    padding: 8px;
+}
+
+.mc-lv .mc-lv-name-input {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--mc-lv-line);
+    border-radius: 10px;
+    background: var(--mc-lv-surface);
+    color: var(--mc-lv-text);
+    font: inherit;
+    font-size: 16px;
+}
+
+.mc-lv .mc-lv-menu-save {
+    flex: none;
+    height: 44px;
+    padding: 0 16px;
+    border: 1px solid var(--mc-lv-line);
+    border-radius: 10px;
+    background: var(--mc-lv-button);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.mc-lv-foot .mc-lv-more-acts {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 46px;
+    padding: 0;
+}
+
+.mc-lv-foot button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.mc-lv-foot .mc-lv-button-run,
+.mc-lv-foot .mc-lv-button-apply.mc-lv-primary {
+    background: var(--mc-lv-text);
+    border-color: var(--mc-lv-text);
+    color: var(--mc-lv-surface);
+}
+
+.mc-lv[data-tab="conversation"] .mc-lv-button-apply:not(.mc-lv-primary) {
+    background: var(--mc-lv-button);
+    border-color: var(--mc-lv-line);
 }
 
 .mc-lv-foot .mc-lv-button-apply {

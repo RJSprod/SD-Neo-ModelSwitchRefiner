@@ -61,6 +61,21 @@ wrote into it), each a request and its answer -- nothing is held open
                                             alone, saved and sent nowhere -- a new macro of
                                             what a macro runs now, the LoRAs put in
                                             (``mc_plus_new``); ``{said, saved, used}``
+    POST   {PREFIX}/loras/compare           ``{character, thread, text, tokens, held}``: what
+                                            can go beside what a message with ``@lora.compare``
+                                            names already, for its list
+                                            (``mc_plus_compare.offered``)
+    POST   {PREFIX}/loras/macro             ``{character, thread, macro}``: the LoRAs a Forge
+                                            macro runs with in the thread, for the Lora Viewer
+                                            (``mc_plus_compare.viewer``), and ``fits``, those
+                                            its model can load, for its add box
+    POST   {PREFIX}/loras/use               ``{character, thread, macro, do, loras, compare,
+                                            run, job, name}``: what a LoRA compare or the
+                                            viewer chose -- ``apply`` it in the thread (and
+                                            ``run`` it), put the macro's ``own`` back,
+                                            ``save`` it into the macro or as a ``new`` one;
+                                            ``{said, macro, job, ran, compare}``, the last
+                                            the compare as its reply draws it now
     GET    {PREFIX}/attached?character&thread  the thread's pictures and videos of yours,
                                             for the ``@object.info.attach.`` list
                                             (``mc_plus_attached``)
@@ -137,6 +152,9 @@ OBJECT_PICTURE_ROUTE = f"{PREFIX}/objects/picture"
 LORAS_ROUTE = f"{PREFIX}/loras"
 LORA_PICTURE_ROUTE = f"{PREFIX}/loras/picture"
 LORA_SAVE_ROUTE = f"{PREFIX}/loras/save"
+LORA_COMPARE_ROUTE = f"{PREFIX}/loras/compare"
+LORA_MACRO_ROUTE = f"{PREFIX}/loras/macro"
+LORA_USE_ROUTE = f"{PREFIX}/loras/use"
 SAVE_MESSAGE_ROUTE = f"{PREFIX}/save"
 ATTACHED_ROUTE = f"{PREFIX}/attached"
 LEARN_ROUTE = f"{PREFIX}/learn"
@@ -152,7 +170,8 @@ RESUME_ROUTE = f"{PREFIX}/resume"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
-          SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE, LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
+          LORA_COMPARE_ROUTE, LORA_MACRO_ROUTE, LORA_USE_ROUTE, SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE,
+          LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
           LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE, STRIP_ROUTE, TOKENS_ROUTE,
           MADE_NOTES_ROUTE, READY_ROUTE, RESUME_ROUTE)
 
@@ -789,6 +808,118 @@ def lora_save(body: dict) -> tuple:
             return _error(str(said), 404, said.code)
         return _error(str(said), 409)
     return 200, {"ok": True, **found}
+
+
+def _thread_read(body) -> tuple:
+    """``(key, conversation)`` of the Conversation+ thread a page names; raises
+    :class:`Refused`."""
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store_module
+    import mc_plus
+
+    key = _key(body.get("character"), body.get("thread"))
+    if not mc_plus.is_plus(key):
+        raise Refused("That is not a Conversation+ thread.")
+    try:
+        conversation, _raw = store_module.read(service.chats(), key)
+    except Exception:
+        logger.warning("Model Chain: a thread could not be read for its LoRAs", exc_info=True)
+        raise Refused("This conversation could not be read.")
+    return key, conversation
+
+
+def lora_compare(body: dict) -> tuple:
+    """The page's list after ``@lora.compare`` (:func:`mc_plus_compare.offered`)."""
+    import mc_plus_compare
+
+    body = body if isinstance(body, dict) else {}
+    try:
+        key, conversation = _thread_read(body)
+    except Refused as said:
+        return _error(str(said))
+    held = [one for one in body.get("held") or () if isinstance(one, dict)][:16]
+    try:
+        found = mc_plus_compare.offered(key, str(body.get("text") or "")[:20000],
+                                        list(conversation.messages),
+                                        _staged_uploads(body.get("tokens")), held)
+    except Exception:
+        logger.warning("Model Chain: what a LoRA compare can name could not be listed",
+                       exc_info=True)
+        return _error("What can be compared could not be listed; the log says why.")
+    return 200, {"ok": True, **found}
+
+
+def lora_macro(body: dict) -> tuple:
+    """The Lora Viewer of a macro in a conversation (:func:`mc_plus_compare.viewer`), with
+    ``fits``: every LoRA its model can load, for the viewer's add box."""
+    import mc_plus_compare
+
+    body = body if isinstance(body, dict) else {}
+    try:
+        key, conversation = _thread_read(body)
+        found = mc_plus_compare.viewer(key, body.get("macro"), list(conversation.messages))
+        fits = mc_plus_compare.fits(found["family"])
+    except (Refused, mc_plus_compare.CompareRefused) as said:
+        return _error(str(said), 409)
+    except Exception:
+        logger.warning("Model Chain: a macro's LoRAs could not be read for the Lora Viewer",
+                       exc_info=True)
+        return _error("This macro's LoRAs could not be read; the log says why.")
+    return 200, {"ok": True, **found, "fits": fits, "default": _default_weight()}
+
+
+def _default_weight() -> float:
+    import mc_plus_loras
+
+    return mc_plus_loras.DEFAULT_WEIGHT
+
+
+LORA_USES = ("apply", "own", "save", "new")
+
+
+def lora_use(body: dict) -> tuple:
+    """What was chosen on a LoRA compare or in the Lora Viewer, done: ``said`` is the status
+    line's sentence; with ``run``, the job it started, or why it did not (``ran`` false)."""
+    import mc_plus_compare as compare
+
+    body = body if isinstance(body, dict) else {}
+    do = str(body.get("do") or "")
+    if do not in LORA_USES:
+        return _error("Say what to do with those LoRAs.")
+    asked = str(body.get("compare") or "")[:40]
+    macro, loras = body.get("macro"), body.get("loras")
+    answer = {"ok": True, "ran": False}
+    try:
+        key, conversation = _thread_read(body)
+        history = list(conversation.messages)
+        if do == "own":
+            found = compare.put_back(key, macro, history, compare=asked)
+        elif do == "save":
+            found = compare.save(key, macro, loras, history, compare=asked)
+        elif do == "new":
+            found = compare.save_new(key, macro, loras, history, name=str(body.get("name") or ""),
+                                     compare=asked)
+        else:
+            found = compare.apply(key, macro, loras, history, compare=asked)
+    except (Refused, compare.CompareRefused) as said:
+        return _error(str(said), 409)
+    except Exception:
+        logger.warning("Model Chain: chosen LoRAs could not be kept", exc_info=True)
+        return _error("Those LoRAs could not be kept; the log says why.")
+    answer.update(said=found["said"], macro=found["record"]["name"])
+    if do == "apply" and body.get("run") is True:
+        try:
+            answer["job"] = compare.run(key, found["record"], conversation, index=found["index"],
+                                        compared=found["compared"], job=str(body.get("job") or "")[:40])
+            answer["ran"] = True
+        except compare.CompareRefused as said:
+            answer["said"] = str(said)
+        except Exception:
+            logger.warning("Model Chain: a run with chosen LoRAs could not be started", exc_info=True)
+            answer["said"] = "Applied, and not run: it could not be started; the log says why."
+    if asked:
+        answer["compare"] = compare.view_of(key, history, asked)
+    return 200, answer
 
 
 def save_message(body: dict) -> tuple:
@@ -1474,6 +1605,16 @@ def install(_demo=None, app=None) -> bool:
         body = await _json_body(request)
         return answered(await _offload(lora_save, body))
 
+    def lora_route(answer):
+        async def route(request: Request):  # type: ignore[valid-type]
+            refused = gate(request)
+            if refused is not None:
+                return refused
+            body = await _json_body(request)
+            return answered(await _offload(answer, body))
+
+        return route
+
     async def save_message_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1579,6 +1720,9 @@ def install(_demo=None, app=None) -> bool:
                                        (LORAS_ROUTE, loras_route, ["GET", "POST"]),
                                        (LORA_PICTURE_ROUTE, lora_picture_route, ["GET"]),
                                        (LORA_SAVE_ROUTE, lora_save_route, ["POST"]),
+                                       (LORA_COMPARE_ROUTE, lora_route(lora_compare), ["POST"]),
+                                       (LORA_MACRO_ROUTE, lora_route(lora_macro), ["POST"]),
+                                       (LORA_USE_ROUTE, lora_route(lora_use), ["POST"]),
                                        (SAVE_MESSAGE_ROUTE, save_message_route, ["POST"]),
                                        (ATTACHED_ROUTE, attached_route, ["GET"]),
                                        (LEARN_ROUTE, learn_route, ["POST"]),
@@ -1601,14 +1745,14 @@ def install(_demo=None, app=None) -> bool:
 
 __all__ = ["ATTACHED_ROUTE", "CLEARED", "GUIDE_DEFAULTS_ROUTE", "HISTORY_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
            "LANES", "LANE_ROUTE", "LEARN_CLOSE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE",
-           "LORA_PICTURE_ROUTE",
+           "LORA_COMPARE_ROUTE", "LORA_MACRO_ROUTE", "LORA_PICTURE_ROUTE", "LORA_USE_ROUTE",
            "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "MADE_NOTES_ROUTE",
            "OUTPUT_ROUTE", "PREFIX", "READY_ROUTE", "RESUME_ROUTE", "ROUTES", "SAVE_MESSAGE_ROUTE", "SAVE_ROUTE",
            "SETTINGS_ROUTE", "SNAPSHOT_ROUTE",
            "THREADS_ROUTE",
            "THREAD_ROUTE", "attached", "guide", "guide_default_set", "history", "history_clear", "install", "lane_stop", "learn", "learn_close",
            "lora_save", "made_notes", "made_notes_set",
-           "loras", "save_message", "settings", "settings_answer", "settings_set",
+           "lora_compare", "lora_macro", "lora_use", "loras", "save_message", "settings", "settings_answer", "settings_set",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",
            "output_save", "ready", "retake", "snapshot", "thread_set", "thread_state", "threads",
            "where_now"]
