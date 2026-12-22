@@ -236,3 +236,72 @@ class TestTheCountsNextReply:
         assert len(model.requests) == 1
         # Asked once: only a thread that changed or was busy is tried again.
         assert len(tried) == 1
+
+
+class TestACallStartedAsItsReplyWasWritten:
+    """2026-12-22: "something broke in re roll logic, now re roll does not produce images,
+    just waiting". A call started as its reply was written (start_early) was running in
+    Forge by the time the reply was saved and its runs made, and each run was a copy of it
+    in that state: born running, so no lane or roller took it, and the card waited. At
+    20:55 the same reply of three calls re-rolled two of them a pass: the first was the
+    one running. A run waits its turn whatever its call is doing."""
+
+    def sent(self, plus, monkeypatch, then, reroll=3):
+        from test_plus_chosen_guides import Model as Pieces
+
+        macro("krea.cat")
+        mc_plus.set_state(key_of(plus), reroll=reroll)
+        Pieces(monkeypatch, ['<macro name="krea.cat">a grey cat</macro>', "\nMore words."],
+               between=lambda index: index == 0 and then())
+        send(plus, "@krea.cat a cat")
+        return passes(plus)
+
+    def test_its_runs_are_queued_for_the_roller_while_it_runs(self, plus, monkeypatch):
+        monkeypatch.setattr(jobs, "_ensure_threads", lambda: None)
+        import mc_llm_sessions as sessions
+
+        monkeypatch.setattr(sessions, "apart_from_images", lambda role="": True)
+        taken = []
+
+        def take():
+            job = jobs._next("forge")
+            taken.append(job)
+
+        made = self.sent(plus, monkeypatch, take)
+        (first,) = taken
+        assert first[jobs.EARLY] is True and first["state"] == jobs.RUNNING
+        assert sorted(made) == [1, 2, 3]
+        assert made[1][0]["id"] == first["id"] and made[1][0]["state"] == jobs.RUNNING
+        later = [made[run][0] for run in (2, 3)]
+        assert all(job["state"] == jobs.QUEUED and job["pass_wait"] for job in later)
+        with jobs._lock:
+            pending = jobs._pending(jobs._root(later[0]))
+        assert {job["id"] for job in pending} == {job["id"] for job in later}
+
+    def test_and_once_it_is_done_the_lane_takes_the_next(self, plus, monkeypatch):
+        monkeypatch.setattr(jobs, "_ensure_threads", lambda: None)
+        import mc_llm_sessions as sessions
+
+        monkeypatch.setattr(sessions, "apart_from_images", lambda role="": True)
+
+        def take_and_finish():
+            job = jobs._next("forge")
+            with jobs._lock:
+                jobs._end_locked(job, jobs.DONE)
+
+        made = self.sent(plus, monkeypatch, take_and_finish)
+        assert made[1][0]["state"] == jobs.DONE
+        later = [made[run][0] for run in (2, 3)]
+        assert all(job["state"] == jobs.QUEUED and not job["outputs"] for job in later)
+        assert jobs._next("forge")["id"] == later[0]["id"]
+
+    def test_a_call_that_could_not_run_makes_runs_that_cannot(self):
+        job = {"id": "a" * 16, "state": jobs.FAILED, "error": "No picture.", "finished": 5.0,
+               "draft": "x", "prompt": "x"}
+        run = jobs._count_run(job, 2, "b" * 16)
+        assert run["state"] == jobs.FAILED and run["error"] == "No picture."
+        assert jobs._count_run(dict(job, state=jobs.PROPOSED, error=""), 2, "c" * 16)["state"] \
+            == jobs.PROPOSED
+        for state in (jobs.QUEUED, jobs.WRITING, jobs.RUNNING, jobs.DONE):
+            assert jobs._count_run(dict(job, state=state, error=""), 2, "d" * 16)["state"] \
+                == jobs.QUEUED

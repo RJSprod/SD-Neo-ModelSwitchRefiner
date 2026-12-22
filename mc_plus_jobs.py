@@ -611,9 +611,10 @@ def _thread_reroll(key) -> int:
 
 
 def _count_run(job: dict, run: int, job_id: str) -> dict:
-    """Run ``run`` of ``job``'s count (:func:`count_runs`): its call once more, in the
-    state it is in, at its batch -- one of its size, as its first is given -- its prompt
-    re-rolled when its turn comes."""
+    """Run ``run`` of ``job``'s count (:func:`count_runs`): its call once more, at its
+    batch -- one of its size, as its first is given -- its prompt re-rolled when its turn
+    comes. Queued, or waiting for Run where its call is; a call that could not run makes
+    a run that cannot either."""
     fresh = copy.deepcopy(job)
     for recorded in RAN_KEYS + _EARLY_MARKS:
         fresh.pop(recorded, None)
@@ -625,9 +626,15 @@ def _count_run(job: dict, run: int, job_id: str) -> dict:
                   "run": run,
                   # Its prompt is written ahead of its lane, pass by pass (:func:`_roll`).
                   "pass_wait": True})
-    if job["state"] in OVER:
+    if job["state"] in OVER and job["state"] != DONE:
         # A call that could not run: neither can its count.
         fresh.update(error=job.get("error") or "", finished=job.get("finished") or 0.0)
+    elif job["state"] != PROPOSED:
+        # A call started as its reply was written (:func:`start_early`) is being written,
+        # run or done by the time its runs are made: they wait their turn all the same.
+        # Copied as it was, a run was born running and no lane or roller took it
+        # (2026-12-22: "now re roll does not produce images, just waiting").
+        fresh["state"] = QUEUED
     return fresh
 
 

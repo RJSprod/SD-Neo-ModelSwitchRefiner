@@ -6684,3 +6684,26 @@ each. The older tests now hold the same: `test_plus.py`'s note and settings,
 `test_plus_wildcards.py`'s rules with the message, `test_plus_system_rewarm.py`'s BBox and
 ticks reading nothing again, `test_plus_sizes.py` and `test_plus_seeds.py`'s rules in the
 reference, `test_plus_objects*.py`'s line and note.
+
+## 102. A Reroll run of a call started early waits its turn (2026-12-22)
+
+The user, with the thread's Reroll at 3: "something broke in re roll logic, now re roll does
+not produce images, just waiting". From their log: a reply of one call, started as it was
+written (§90.3), ran once, and its two re-rolled runs never ran; llama-server was asked
+nothing after the reply. Earlier that evening a reply of three calls at Reroll 5 re-rolled
+two calls a pass, and a restart later cut short four runs: the first call's.
+
+Each run after the first is a copy of its call made when the reply is saved
+(`mc_plus_jobs._count_run`, from `create` with `count_runs`). It kept its call's state. A
+call started early is usually being drawn by then, or done, so its runs were born
+*running* or *done*: the lanes take a queued job alone (`_next`), and the roller writes a
+queued run's prompt alone (`_pending`), so they stood on the card, waiting, until a restart
+cut them short. Since this round a run is queued whatever its call is doing, waits for Run
+where its call does (Ask first), and only a call that could not run (failed, not started,
+cancelled, dismissed) makes runs that cannot either. Its prompt is then written by the
+roller, pass by pass, as §79 says.
+
+`tests/test_plus_reroll_passes.py`'s `TestACallStartedAsItsReplyWasWritten`: a call taken by
+the lane while its reply is written leaves its runs queued for the roller; one done before
+the reply ends leaves the next run for the lane; each state of a call gives its runs the
+state they should have.
