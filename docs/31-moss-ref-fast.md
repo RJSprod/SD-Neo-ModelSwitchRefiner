@@ -96,8 +96,13 @@ it is taken. Forge's edit setting is not asked for, kept or handed over.
 - The model is told so in its note, and in its reference to name the same picture again for
   more pictures of the character, not one the macro made.
 - An adapter gone since is said on the card before Forge loads anything.
-- Its how-to-prompt text is its own (`mc_plus_guides`, `("moss", "ref")`).
-- BBox writes no layout for it.
+- Its how-to-prompt text is its own (`mc_plus_guides`, `("moss", "ref")`): one line of tags,
+  the finished picture as if new, never an edit, never how the person looks (§8).
+- With BBox on it is called with a layout, by a rule of its own (`mc_plus_layout.REF_RULE`,
+  `rule_for`): the captions of the person and their parts say only pose, expression and gaze.
+  The rule ends the macro's guide after `LAYOUT_REMINDER` (`reminder`), the refine pass's
+  rules (`refine`) and `@deepvision.layout`'s question (`ops._layout_rules`); every other
+  macro is asked as before.
 - A picture made with it is a MOSS Ref macro from `@object.info` and `@object.info.attach`.
 - Retake snapshot wants the switch on again, and refuses in a sentence.
 
@@ -114,5 +119,40 @@ also runs Forge's own sampler round it. Run it whenever Forge changes
 The pinned file was downloaded, stopped, taken up again, checked and read. The accordion was
 built with Forge's own components on Gradio 4.40.
 
-**Not run:** the real model with the real adapter, a GPU, an INT8 or GGUF checkpoint. Likeness,
-speed and VRAM are for the user's card to say.
+The real model with the real adapter was run on a processor after the merge (§8).
+**Not run:** a GPU, an INT8 or GGUF checkpoint. Speed and VRAM are for the user's card to say.
+
+## 8. How to prompt it, and BBox, on the real model (2026-12-22)
+
+After the merge: "only the face is changing, and i'm not able to create a new image of the
+person in the reference in a new pose." Run through `mc_moss_ref` as it is, with MOSS-Image
+Base, the adapter and an 8-step turbo LoRA at CFG 1, one seed a prompt, small pictures, one
+reference (a woman in a white cyborg suit, in a café):
+
+| Prompt | What came |
+| --- | --- |
+| "Change her pose ... Keep everything else the same" | The reference again, only the face changed: the report. |
+| Sentences ("The woman stands on a windy beach ...") | New pose and place; the outfit and most of the likeness lost, at strength 1 and 0.7. |
+| Tags, the person never described | New pose; face, hair and outfit kept. The same at CFG 4 without the turbo LoRA. |
+
+The adapter makes a new picture while looking at the reference; it edits nothing. The prompts
+its author keeps in their sample pictures are all such tags. The default guide had asked for
+literal sentences and "the woman"; it asks for the tags since, at the user's word once the
+same form had worked for them. A macro made before keeps its own text until **Use system
+default** is pressed in its editor. Naming a new place did not always replace the reference's:
+the café stayed once.
+
+BBox had been left off as untried ("Do you think we can use BBOX with this mode?"). The same
+scene, a person at the left with both arms up and a red bicycle at the right, written by
+`mc_plus_layout.moss_prompt`:
+
+| Layout | Placement | Likeness |
+| --- | --- | --- |
+| Boxes for the person, their parts and the bicycle; pose words only | In the boxes | Face, collar and chest lens kept |
+| The same, hair and clothes described | In the boxes | The face near, the outfit gone |
+| One box for the person | In the boxes, the head beside where the parts had put it | The outfit gone |
+| No layout, the tags alone | "At the left" ignored | Most of the outfit kept |
+
+So the layout is allowed (`LAYOUT_KINDS`) and its rule keeps how the person looks out of it.
+Not checked: how well a chat model writes one by the rule, more than one seed a layout, a
+second person, who the one reference does not hold.

@@ -1990,6 +1990,7 @@ prompt (`mc_plus_layout.py`).
 macros -- Img2Img, and Txt2Img with ImageStitch, as Txt2Img's Spatial Layout works beside
 ImageStitch -- and MOSS-Image's new image macros alone: OpenMOSS's guide calls layouts
 "experimental and text to image only", so a MOSS-Image edit macro is called with words.
+(Since 2026-12-22 a MOSS Ref macro takes one too, by a rule of its own: docs/31 §6, §8.)
 Every other macro is called as before.
 
 **What the model writes.** One line of JSON, the same for both models, which is all the

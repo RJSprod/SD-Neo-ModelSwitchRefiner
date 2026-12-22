@@ -98,12 +98,17 @@ SYSTEM_GUIDES = {
         "words. Text to show: in double quotes. 60 to 150 words."
     ),
     ("moss", REF): (
-        "MOSS-Image, new picture of the character in the reference picture. English. The "
-        "reference supplies the face, hair, body, clothes and drawing style: do not describe "
-        "them, except what must change. Name the character simply: the woman, the man, the "
-        "character. Write the new scene in literal sentences. Order: action and pose; "
-        "expression; place in the frame; background; light; camera. No weights, brackets, or "
-        "quality and intensity words. Text to show: in double quotes. 40 to 120 words."
+        # Tags, as the adapter's author writes them: sentences lost the outfit on the real
+        # model, and "change her pose, keep the rest" made the reference again (docs/31 §8).
+        "MOSS-Image, new picture of the person in the reference picture. English. One line of "
+        "short comma-separated tags, no sentences, in this order: solo; framing (full body, "
+        "cowboy shot, upper body or portrait); pose and action, and anything held; expression "
+        "and gaze; place; light. Describe the finished picture as if new: for \"make her "
+        "stand\", write \"standing\". Never write change, edit, keep, same or reference. Do not "
+        "describe the face, hair, body or clothes, except what the user wants different. Face "
+        "visible unless asked otherwise. No weights, brackets or quality words. 20 to 40 "
+        "words. Example: solo, full body, sitting on a skateboard, leaning forward, playful "
+        "grin, looking at viewer, sunlit skatepark, bright daylight"
     ),
     # ------------------------------------------------------------------- SDXL --
     ("sdxl", IMAGE): (
