@@ -91,6 +91,8 @@ import threading
 import time
 import weakref
 
+import mc_moss_ref
+
 logger = logging.getLogger("model_chain")
 
 TABS = ("txt2img", "img2img")
@@ -834,6 +836,9 @@ def _with_references(p) -> bool:
     ImageStitch's switched on with pictures in it, as ImageStitch itself asks."""
     if getattr(p, "init_images", None):
         return True
+    if getattr(p, "_mc_moss_ref", None) is not None:
+        # MOSS Ref Fast reads ImageStitch's picture its own way, not Forge's edit mode.
+        return False
     import mc_references
 
     found = mc_references.stitch_arguments(p)
@@ -1287,7 +1292,8 @@ def positions(tab: str) -> dict:
 
 
 def read(tab: str, values: list, descriptors: list) -> dict:
-    """What a snapshot shows the user: the prompt, the size, the LoRAs, ImageStitch."""
+    """What a snapshot shows the user: the prompt, the size, the LoRAs, ImageStitch, and
+    ``ref``, whether MOSS Ref Fast is on (:mod:`mc_moss_ref`)."""
     place = positions(tab)
 
     def value(name, fallback=None):
@@ -1304,11 +1310,21 @@ def read(tab: str, values: list, descriptors: list) -> dict:
         size = {"width": width, "height": height}
     except (TypeError, ValueError):
         size = None
-    stitch = False
+    stitch = ref = False
     for descriptor, held in zip(descriptors, values):
         if descriptor.get("script") == STITCH_TITLE and descriptor.get("arg") == 0:
             stitch = bool(held) and held != SKIP
-    return {"prompt": text, "loras": loras, "size": size, "stitch": stitch}
+        elif descriptor.get("elem_id") == mc_moss_ref.SWITCH_ID:
+            ref = held is True
+    return {"prompt": text, "loras": loras, "size": size, "stitch": stitch, "ref": ref}
+
+
+def ref_adapter(tab: str, args: list) -> str:
+    """The adapter a run of ``args`` gives MOSS Ref Fast (:mod:`mc_moss_ref`)."""
+    for descriptor, held in zip(describe(tab), args):
+        if descriptor.get("elem_id") == mc_moss_ref.ADAPTER_ID:
+            return str(held or "")
+    return ""
 
 
 # -------------------------------------------------------------------- literals --

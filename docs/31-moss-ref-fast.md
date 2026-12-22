@@ -1,0 +1,118 @@
+# MOSS Ref Fast: a character reference for MOSS-Image
+
+2026-12-22, of dawn66668888's [ComfyUI-MOSS-Ref-Fast](https://github.com/dawn66668888/ComfyUI-MOSS-Ref-Fast):
+"okay build it. i want to still imagestitch to provide the reference, but i want this new set
+of options in its own accordion on the text to image tab. also, this should safe a new macro
+type for moss, so not image or edit, but ref"; and "please also make it so the lora can be
+downloaded in a setup step in the settings menu."
+
+## 1. What it is, and why it is not a LoRA
+
+One file of 430 MB for MOSS-Image-Base that keeps a character from one reference picture. Its
+format says `moss-asym-dual/1` and it holds three things a LoRA loader has no place for:
+
+- `ref.layers.N.*`: low-rank weights on every linear of a block, for the reference alone.
+- `tgt.layers.N.*`: low-rank weights on the attention, for the picture's own tokens alone.
+- `role`, added to the time embedding while the reference is read, and `r_kbias`, a bias on
+  part of the reference's keys.
+
+Forge's LoRA loader knows none of those key names, so as `<lora:...>` it does nothing. Merged,
+both sets would act on everything at once. Ordinary MOSS-Image LoRAs work beside it: they are
+in the model it runs.
+
+It is also not Forge's own edit mode, which reads a picture at every step with the
+Moss-Image-Edit LoRA. This reads its picture **once**, and every step looks at what was kept.
+
+## 2. What a generation does (`mc_moss_ref.py`)
+
+1. `begin` (the script's `process`): the adapter, ImageStitch's first picture, its latent.
+2. `before_sampling` (`process_before_every_sampling`, so Hires fix's pass too): a wrapper on a
+   **clone** of the generation's UNet (`Session.attach`).
+3. The first model call reads the reference at time zero with `ref` on and keeps each block's
+   keys and values (`_read`).
+4. Every call runs each block with those beside its own, and `tgt` on the picture's tokens
+   (`_run_block`). The keys are turned to their place from the ones kept (`_Shift`): the
+   prompt's length along the frame axis, and just under the picture along the height, so a
+   batch of prompts and a hires pass read nothing again.
+5. `end` (`postprocess`): what it put on the card goes. The next generation ends it too, when
+   the last was stopped.
+
+Nothing of Forge's is patched. Forge Neo's MOSS-Image asks
+`transformer_options["patches_replace"]["dit"][("single_block", i)]` for each block, and its
+sampler calls `model_options["model_function_wrapper"]` round each model call.
+
+**The negative prompt** does not read the reference unless its box is ticked, the author's
+default. With positive and negative in one call, only the positive's rows look.
+
+**What stops a generation** -- no adapter, no picture, an adapter for another number of layers,
+a Forge whose MOSS-Image is built another way -- is raised from the first model call, never
+from a hook: Forge reports a script's error to its console and makes the picture anyway,
+without the reference and with nothing on the page.
+
+**With another model loaded** it does nothing and says so in the log.
+
+## 3. ImageStitch
+
+It gives the picture and is switched off for that generation (`take_picture`), or Forge would
+read the picture too, for its own edit mode. What it encoded before is dropped, with its memo
+(the ImageStitch trap in CLAUDE.md). Forge's own **[Moss-Image] Reference Method** is neither
+read nor changed. Several pictures: the first is used and the result says so. A Stage 2 on
+**Pass Through ImageStitch** still gets them (`mc_references.stitch_arguments`). Stage 2 runs
+no scripts, so it does not look at the reference itself.
+
+## 4. The adapter
+
+Settings → **Model Chain: MOSS Ref Fast** → **Download (430 MB)** (`mc_moss_ref_setup.py`,
+`javascript/mc_moss_ref.js`): one file at one commit of the author's Hugging Face page, checked
+by size and SHA-256, into `models/moss_ref`. Cancel keeps what came, and the next press goes
+on. Nothing is downloaded unless pressed.
+
+Any file of the format is listed, whatever its name, from `models/moss_ref`; from the LoRA
+folders, where the author's own instructions put it, only a file named with "moss" and "ref"
+is opened to look. No adapter chosen is the newest by name.
+
+**Licence.** Neither the author's repository nor the Hugging Face page carries one. All code
+here was written from the file's format and MOSS-Image's structure; nothing of the node is
+copied, and its weights are not in this repository.
+
+## 5. The controls (`scripts/model_chain_moss_ref.py`)
+
+Txt2Img alone, beside ImageStitch: the switch, **Adapter**, **Reference strength** (1),
+**Reference size (megapixels)** (0.5; the picture keeps its shape and is never enlarged),
+**Stop reading it after (share of the steps)** (1) and **Negative prompt reads it too (CFG
+above 1)** (off). They are the author's defaults, and are written into the picture as
+`MOSS Ref adapter`, `strength`, `size`, `end` and `negative`; a paste puts them back, and turns
+it off for a picture made without it. The reference picture is not in the infotext.
+
+## 6. The macro kind `ref`
+
+A snapshot of Txt2Img with MOSS-Image and the switch on is a **MOSS Ref** macro, and nothing
+else (`mc_plus_macros.kinds_for`, `mc_plus_api._forge_hold`). ImageStitch need not be on when
+it is taken. Forge's edit setting is not asked for, kept or handed over.
+
+- It reads **one** picture and needs it: the call's, your message's first, else your newest
+  earlier one; with none at all its card says so. A plain edit runs with none, but this without
+  its reference makes a stranger.
+- The model is told so in its note, and in its reference to name the same picture again for
+  more pictures of the character, not one the macro made.
+- An adapter gone since is said on the card before Forge loads anything.
+- Its how-to-prompt text is its own (`mc_plus_guides`, `("moss", "ref")`).
+- BBox writes no layout for it.
+- A picture made with it is a MOSS Ref macro from `@object.info` and `@object.info.attach`.
+- Retake snapshot wants the switch on again, and refuses in a sentence.
+
+## 7. What was checked, and what was not
+
+`tests/live/moss_ref_model_live.py` (opt-in through `tests/test_moss_ref_model_live.py`,
+`MC_TORCH_PYTHON` and `MC_FORGE_ROOT`) runs it on Forge Neo's own MOSS-Image, two small layers
+of random numbers, against what the author's node made of the same numbers on ComfyUI
+(`tests/fixtures/moss_ref_node.npz`): within 2e-6 for the positive alone, both prompts in one
+call, a lower strength, a larger picture, and checkpoints with one or three QKV linears. It
+also runs Forge's own sampler round it. Run it whenever Forge changes
+`backend/nn/moss_image.py`.
+
+The pinned file was downloaded, stopped, taken up again, checked and read. The accordion was
+built with Forge's own components on Gradio 4.40.
+
+**Not run:** the real model with the real adapter, a GPU, an INT8 or GGUF checkpoint. Likeness,
+speed and VRAM are for the user's card to say.

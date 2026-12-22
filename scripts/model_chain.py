@@ -35,6 +35,7 @@ import mc_gallery_quadrant
 import mc_katex
 import mc_lora_viewer
 import mc_wildcards_api
+import mc_moss_ref_setup
 import mc_wildcards_fill
 import mc_hint
 import mc_infotext
@@ -1272,6 +1273,15 @@ try:
         shared.options_section(mc_wildcards_api.SECTION, mc_wildcards_api.settings(shared)))
 except Exception:
     errors.report("Model Chain: could not register the Wildcards settings section",
+                  exc_info=True)
+
+# MOSS Ref Fast: its adapter's one-time download, a row the page draws
+# (mc_moss_ref_setup); its controls are its own script's, on Txt2Img.
+try:
+    shared.options_templates.update(
+        shared.options_section(mc_moss_ref_setup.SECTION, mc_moss_ref_setup.settings(shared)))
+except Exception:
+    errors.report("Model Chain: could not register the MOSS Ref Fast settings section",
                   exc_info=True)
 
 # Objects: the folder Conversation+'s @object reads, its kinds and their share of the
@@ -4691,6 +4701,8 @@ try:
     # when the Dynamic Prompts extension is enabled too, since both fill wildcards.
     script_callbacks.on_app_started(mc_wildcards_api.install)
     script_callbacks.on_app_started(mc_wildcards_api.note_dynamic_prompts)
+    # MOSS Ref Fast's download and its progress (mc_moss_ref_setup).
+    script_callbacks.on_app_started(mc_moss_ref_setup.install)
     # The vendored KaTeX, for the Forge Assistant's panel to typeset math with
     # the same version LLM Studio's Chatbot uses (mc_katex; vendor/katex).
     script_callbacks.on_app_started(mc_katex.install)

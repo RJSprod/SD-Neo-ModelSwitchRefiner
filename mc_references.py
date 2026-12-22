@@ -117,6 +117,12 @@ def stitch_arguments(p):
     Returns None when ImageStitch is not present or its arguments cannot be
     located, which the caller reports as a non-fatal notice.
     """
+    # MOSS Ref Fast takes ImageStitch's picture for its own reading and switches it off for
+    # the generation (mc_moss_ref.take_picture): what the user set is what it held before.
+    held = getattr(p, "_mc_moss_ref_stitch", None)
+    if held is not None:
+        return held
+
     script = find_stitch_script(p)
     if script is None:
         return None

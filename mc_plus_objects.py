@@ -1688,7 +1688,11 @@ def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
     # The reference settings it was made under, where the picture says (its own record, or
     # a key only a picture made with them carries); the Settings page's as it is now where
     # it does not. Forge writes neither into a picture (mc_plus_forge.record_references).
-    references, taken = forge.picture_references(family, params, forge.references_now(family))
+    # A picture made with MOSS Ref Fast is a MOSS Ref macro, which reads its picture its own
+    # way (mc_moss_ref): Forge's reference settings are none of its.
+    ref = family == macros.MOSS and tab == macros.TXT2IMG and bool(read.get("ref"))
+    references, taken = forge.picture_references(family, params,
+                                                 {} if ref else forge.references_now(family))
     if taken:
         logger.info("Model Chain: a macro of a picture's settings runs under the reference "
                     "settings the picture was made with: %s",
@@ -1705,7 +1709,7 @@ def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
     sheet.extend(forge.reference_rows(references))
     prompt, wildcards = forge.take_wildcards(read["prompt"])
     literals = forge.snapshot_literals(frozen, wildcards)
-    kind = macros.EDIT if tab == macros.IMG2IMG else macros.IMAGE
+    kind = macros.REF if ref else macros.EDIT if tab == macros.IMG2IMG else macros.IMAGE
     settings = {"tab": tab, "checkpoint": title, "modules": modules, "frozen": frozen,
                 "options": held, "references": {key: found["value"] for key, found in references.items()}}
     record = macros.temporary(
@@ -1713,7 +1717,7 @@ def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
         label=f"the settings of {item.name}", size=read["size"], loras=read["loras"],
         sheet=sheet, literals=literals,
         # SDXL reads no ImageStitch picture: its Txt2Img settings make pictures of words.
-        optional_picture=tab == macros.TXT2IMG and family != macros.SDXL,
+        optional_picture=tab == macros.TXT2IMG and family != macros.SDXL and not ref, stitch=ref,
         source=item.name, own_prompt=prompt)
     return record, _forge_about(record, prompt, wildcards, tab)
 
@@ -1733,6 +1737,12 @@ def _forge_about(record: dict, prompt: str, wildcards: list, tab: str) -> str:
         lines.append("Its wildcards, drawn anew for every picture, are put after the prompt "
                      "you write: " + " ".join(wildcards))
     call = record["name"]
+    if record["kind"] == macros.REF:
+        lines.append("It makes a new picture of the character in a reference picture, which this "
+                     f'picture does not carry: call it as <macro name="{call}" picture="@image.N">'
+                     "the prompt</macro>, naming the reference.")
+        lines.append(_again_words(call, prompt, ' picture="@image.N"'))
+        return "\n".join(line for line in lines if line)
     if tab == macros.IMG2IMG:
         lines.append(f'It changes a picture: call it as <macro name="{call}" picture="@image.N">'
                      "the prompt</macro>; without a picture named it changes the newest of the "
