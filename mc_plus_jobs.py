@@ -134,8 +134,11 @@ DRAWN_SEED_TOP = 999999999
 """The seeds Conversation+ draws itself, nine digits or fewer, which both lanes take."""
 NEW_SEED = ("new", "random", "-1")
 """What a call writes for a new seed: one fixed on the macro is not used this run."""
-RAN_KEYS = ("ran_loras", "ran", "seed", "seed_fixed", "seed_asked", "seed_here")
-"""What a job records as it runs, which a copy of it -- Again, a count's run -- makes afresh."""
+RAN_KEYS = ("ran_loras", "ran", "seed", "seed_fixed", "seed_asked", "seed_here", "seed_kept")
+"""What a job records as it runs, which a copy of it -- Again, a count's run -- makes afresh;
+and the seed a run of Apply & run keeps (:func:`with_loras`), which is that run's alone."""
+CHOSEN_LORAS = "The same prompt and seed, with the LoRAs you chose."
+"""What the card of a run made by Apply & run says (:mod:`mc_plus_compare`)."""
 SEED_IN_INFO = re.compile(r"(?:^|[\s,])Seed:\s*(\d{1,10})(?=,|\s|$)", re.MULTILINE)
 SIZE_IN_INFO = re.compile(r"(?:^|[\s,])Size:\s*(\d{1,5})\s*x\s*(\d{1,5})(?=,|\s|$)",
                           re.MULTILINE)
@@ -802,6 +805,9 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
         "thread_loras": (copy.deepcopy((loras or {}).get(record["id"]) or [])
                          if record and record.get("target") in mc_plus.FORGE_TARGETS
                          else None),
+        # The LoRAs chosen for its macro in the thread, in place of its own, or None where it
+        # runs its own (mc_plus_compare).
+        "thread_set": _chosen_loras(key, record),
         "layout": False,
         "note": "",
         "written": False,
@@ -880,6 +886,40 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
             # press Run, a fixed prompt included.
             job["state"] = PROPOSED
     return job
+
+
+def _chosen_loras(key, record) -> list | None:
+    """The LoRAs chosen for a Forge macro in the thread (:func:`mc_plus_loras.chosen_for`)."""
+    import mc_plus
+    import mc_plus_loras
+
+    if not record or record.get("target") not in mc_plus.FORGE_TARGETS:
+        return None
+    return mc_plus_loras.chosen_for(key, record["id"])
+
+
+def _loras_now(job: dict, key, record) -> None:
+    """``job``, about to run what an earlier one ran -- Again, a Re-roll, one that waited for
+    Run -- given the LoRAs its macro runs with in the thread now, where some were chosen for
+    it there, or were when it was made and its own have been put back since. Else it keeps
+    what its reply was written with."""
+    import mc_plus_loras
+
+    chosen = _chosen_loras(key, record)
+    if chosen is None and not isinstance(job.get("thread_set"), list):
+        return
+    history = []
+    try:
+        import mc_llm_conversation_service as service
+        import mc_llm_conversation_store as store_module
+
+        conversation, _ = store_module.read(service.chats(), key)
+        history = list(conversation.messages)
+    except Exception:
+        logger.debug("Model Chain: a thread could not be read for the LoRAs it adds",
+                     exc_info=True)
+    job["thread_set"] = chosen
+    job["thread_loras"] = copy.deepcopy(mc_plus_loras.layer(key, history).get(record["id"]) or [])
 
 
 EARLY = "early"
@@ -1200,6 +1240,9 @@ def run(job_id: str, prompt: str | None = None) -> dict:
             raise Refused("That job is not waiting for Run.")
         waiting = sorted(_in_count(job, (PROPOSED,)), key=lambda other: int(other.get("run") or 1))
     record = macros.get(job.get("macro_id")) or macros.get(job.get("macro"))
+    if record is not None:
+        for one in [job] + waiting:
+            _loras_now(one, _key(job), record)
     batch = mc_plus.batch_for(_key(job), record) if record else job.get("batch")
     more, past = [], []
     if isinstance(batch, dict) and rerolls_its_count(record):
@@ -1375,7 +1418,7 @@ def wrote(job: dict) -> str:
     return WROTE_REFINE if job.get("chosen") or not str(job.get("draft") or "").strip() else WROTE_REPLY
 
 
-def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
+def again(job_id: str, reroll: bool = False, thread: str = "", keep_seed: bool = False) -> dict:
     """Run a job's call once more: a new job on the same reply, with the prompt the
     last one ran (or its draft, written again, when it never got one).
 
@@ -1395,7 +1438,10 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
     replies it copied, and their runs again are the branch's. An edit is given the
     picture the message its reply answers carried, whatever its call named, as its first
     run was (:func:`_only_your_pictures`; 2026-12-14: "when I retry a previously run
-    generation ... the retry is not using my input image")."""
+    generation ... the retry is not using my input image").
+
+    ``keep_seed``: at the seed the last one ran at, for a run whose LoRAs you chose
+    (:mod:`mc_plus_compare`), so what is different is the LoRAs."""
     import mc_llm_conversation_service as service
     from mc_llm_conversation_store import Receipt, StoreRefusal, ThreadBusy, transaction
 
@@ -1424,9 +1470,12 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
         fresh.pop(recorded, None)
     # Again is another take: a new seed, whatever the call or the macro fixed. Re-roll
     # prompt keeps the seed the call asked for, so its new prompt is seen on it.
-    fresh["seed_new"] = not reroll
+    fresh["seed_new"] = not reroll and not keep_seed
+    if keep_seed and _is_seed(old.get("seed")):
+        fresh["seed_kept"] = old["seed"]
     fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "",
-                  "note": " ".join(part for part in (old.get("worked_from") or "",
+                  "note": " ".join(part for part in (CHOSEN_LORAS if keep_seed else "",
+                                                     old.get("worked_from") or "",
                                                      mc_plus.batch_note(_key(old), record) if record else "")
                                    if part),
                   "created": time.time(), "started": 0.0, "finished": 0.0, "task": "",
@@ -1445,6 +1494,8 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
 
         key = Key(character=key.character, thread_id=str(thread).strip())
         fresh["thread_id"] = key.thread_id
+    if record is not None:
+        _loras_now(fresh, key, record)
     # The card's Reroll: the bar's Reroll of the thread pressed in, that many runs on the
     # card, every one with its prompt re-rolled. Again is one run, a new seed.
     made = [fresh]
@@ -1484,6 +1535,159 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
                 f", {len(made)} runs, each with its prompt re-rolled" if len(made) > 1 else "")
     _wake()
     return describe(fresh)
+
+
+def newest_run(key, macro_id: str, shown=None) -> dict | None:
+    """The newest run of a macro ``key``'s thread shows that has ended with a prompt it ran
+    -- one that failed among them, which a change of its LoRAs may be for -- as it is kept,
+    or None (:mod:`mc_plus_compare`). ``shown``: the ids of the jobs its replies show, read
+    from the thread when not given."""
+    _load()
+    shown = _shown_in(key) if shown is None else set(shown)
+    with _lock:
+        mine = [job for job in _jobs.values()
+                if job.get("macro_id") == macro_id and job["state"] in (DONE, FAILED, CANCELLED)
+                and (str(job.get("prompt") or "").strip() or job.get("fixed"))
+                and not job.get(DROPPED)
+                and ((job.get("character") == key.character and job.get("thread_id") == key.thread_id)
+                     or job["id"] in shown)]
+        if not mine:
+            return None
+        return copy.deepcopy(max(mine, key=lambda job: (float(job.get("started") or 0.0),
+                                                        float(job.get("created") or 0.0))))
+
+
+def run_in_reply(conversation, index: int, macro_id: str) -> str:
+    """The id of the newest run of a macro that the reply at ``index`` shows, or ``""``."""
+    import mc_plus
+
+    messages = list(getattr(conversation, "messages", None) or ())
+    if not 0 <= index < len(messages):
+        return ""
+    ids = mc_plus.reply_jobs(conversation).get(mc_plus.digest(messages[index].text)) or []
+    with _lock:
+        mine = [_jobs[item] for item in ids if item in _jobs and _jobs[item].get("macro_id") == macro_id
+                and _jobs[item]["state"] in OVER]
+    return max(mine, key=lambda job: float(job.get("created") or 0.0))["id"] if mine else ""
+
+
+def named_inputs(job: dict) -> dict:
+    """``job``'s pictures as another reply can name them: ``@image.N`` each, a word that
+    is its own reply's or its own moment's (``@step.1``, ``@output.last``) read as the
+    picture it was."""
+    import mc_plus
+
+    def number_of(output_job):
+        return next((int(item["number"]) for item in (output_job or {}).get("outputs") or []
+                     if item.get("kind") == "image" and item.get("number")), 0)
+
+    found = {}
+    for slot, raw in (job.get("inputs") or {}).items():
+        words = []
+        for ref in mc_plus.picture_refs(raw):
+            match = mc_plus.REFERENCE.match(ref)
+            if match.group(1):
+                words.append(ref)
+                continue
+            with _lock:
+                if match.group(4):
+                    siblings = job.get("siblings") or []
+                    at = int(match.group(5))
+                    number = number_of(_jobs.get(siblings[at - 1])) if 1 <= at <= len(siblings) else 0
+                else:
+                    before = [other for other in _jobs.values()
+                              if other.get("character") == job.get("character")
+                              and other.get("thread_id") == job.get("thread_id")
+                              and other["state"] == DONE and other["id"] != job.get("id")
+                              and float(other.get("finished") or 0.0) <= float(job.get("started") or 0.0)
+                              and number_of(other)]
+                    number = number_of(max(before, key=lambda other: float(other.get("finished") or 0.0))) \
+                        if before else 0
+            if number:
+                words.append(f"@image.{number}")
+        if words:
+            found[slot] = " ".join(words)
+    return found
+
+
+def add_run(key, record: dict, index: int, source: dict) -> dict:
+    """A run of ``record`` put in the reply at ``index``, which made none of it yet: its call
+    written at the reply's end, as the model would have written it, and run
+    (:mod:`mc_plus_compare`'s Apply & run). ``source``: what to run -- ``prompt``,
+    ``inputs``, ``changes``, ``seed``, and the ``wildcards``, ``given`` and ``bbox`` it was
+    first run with. Raises :class:`Refused`."""
+    import mc_llm_conversation_service as service
+    import mc_llm_thinking
+    from mc_llm_conversation_store import Receipt, StoreRefusal, ThreadBusy, transaction
+    from prompt_master.chat.history import ASSISTANT
+
+    import mc_plus
+    import mc_plus_macros as macros
+
+    _load()
+    prompt = str(source.get("prompt") or "").strip()[:MAX_PROMPT]
+    fixed = record["prompt"]["mode"] == macros.FIXED
+    changes = {name: value for name, value in _allowed(record, source.get("changes")).items()
+               if name != "seed"}
+    inputs = dict(source.get("inputs") or {}) if macros.takes_pictures(record) else {}
+    job_id = new_id()
+    made = {}
+
+    def change(conversation):
+        messages = conversation.messages
+        if not 0 <= index < len(messages) or messages[index].role != ASSISTANT:
+            raise Refused("The reply it belongs to is gone.")
+        message = messages[index]
+        text = message.text
+        mc_plus.adopt_jobs(conversation)
+        kept = mc_plus.reply_jobs(conversation).get(mc_plus.digest(text)) or []
+        changed = text.rstrip() + "\n\n" + mc_plus.written(
+            record["name"], "" if fixed else prompt, inputs, fixed, changes)
+        call = mc_plus.calls(changed)[-1]
+        step = len(mc_plus.calls(changed))
+        # Its place among the reply's calls, and each other call's first run in its own.
+        ids = [""] * step
+        with _lock:
+            for item in kept:
+                other = _jobs.get(item)
+                at = int((other or {}).get("step") or 0)
+                if other is not None and 1 <= at < step and call_of(other) == item:
+                    ids[at - 1] = item
+        ids[-1] = job_id
+        context = _context(named=(record["name"],), given=source.get("given") or "",
+                           wildcards=source.get("wildcards"), bbox=bool(source.get("bbox")))
+        job = _job_for_call(key, call, job_id, step, ids, context, time.time())
+        if job["state"] == QUEUED and not job.get("fixed"):
+            job.update(prompt=prompt, refine=False, wrote=WROTE_REPLY)
+        if _is_seed(source.get("seed")):
+            job["seed_kept"] = int(source["seed"])
+        job["note"] = " ".join(part for part in (CHOSEN_LORAS, job.get("note") or "") if part)
+        reasoning = mc_llm_thinking.reasoning_for(conversation, text)
+        message.versions[message.active] = changed
+        mc_plus.keep_jobs(conversation, changed, [job_id], replace=text)
+        if reasoning:
+            mc_llm_thinking.keep(conversation, changed, reasoning)
+        made["job"] = job
+        return True
+
+    try:
+        committed = transaction(service.chats(), key, _unchecked(), change,
+                                receipt=Receipt(operation_id=f"plus-{job_id}-chosen",
+                                                action="plus_chosen"))
+    except ThreadBusy:
+        raise Refused("A reply is being written in this conversation. Press again when it is done.")
+    except StoreRefusal as refusal:
+        raise Refused(str(refusal) or "The conversation could not be changed.")
+    job = made["job"]
+    with _lock:
+        _jobs[job_id] = job
+        _save_locked()
+    service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
+    logger.info("Model Chain: Conversation+ job for @%s run with the LoRAs chosen for it",
+                _logged(record["name"]))
+    _say_failure(job)
+    _wake()
+    return describe(job)
 
 
 def forget(key, shown=None) -> None:
@@ -1708,6 +1912,9 @@ def _pictures_before(key, conversation, reply) -> list:
 
         messages = list(getattr(conversation, "messages", None) or ())
         at = next(index for index, message in enumerate(messages) if message is reply)
+        if at and getattr(messages[at - 1], "compare", None):
+            # Pictures it named to compare the LoRAs of, not to edit.
+            return []
         return ops._your_pictures(key, messages[:at])
     except Exception:
         logger.debug("Model Chain: could not read the pictures a reply's message carried",
@@ -2172,6 +2379,10 @@ def _snapshot_size(record: dict) -> tuple | None:
 # ---------------------------------------------------------------------- seeds --
 
 
+def _is_seed(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def _draw_seed() -> int:
     return secrets.randbelow(DRAWN_SEED_TOP + 1)
 
@@ -2194,6 +2405,8 @@ def _seed_for(job: dict, record: dict) -> dict:
     import mc_plus_macros as macros
 
     key = _key(job)
+    if _is_seed(job.get("seed_kept")):
+        return {"value": int(job["seed_kept"]), "fixed": False, "asked": "", "here": False, "note": ""}
     asked = "" if job.get("seed_new") else (job.get("changes") or {}).get("seed")
     if asked not in (None, ""):
         word = str(asked).strip().lower()
@@ -3256,10 +3469,12 @@ def _say_forge_failed(record: dict, said: str, error: BaseException) -> None:
 
 
 def _loras_for(job: dict, record: dict) -> list:
-    """The LoRAs a Forge run uses: its macro's, with the thread's ``@forge.lora`` put in
+    """The LoRAs a Forge run uses: its macro's, or those chosen for it in the thread
+    (``thread_set``), with the thread's ``@forge.lora`` put in
     (:func:`mc_plus_loras.merged`) -- kept with the job as it runs (``ran_loras``), which
     ``@NAME.update`` saves into the macro."""
-    own = list(record.get("loras") or [])
+    chosen = job.get("thread_set")
+    own = list(chosen) if isinstance(chosen, list) else list(record.get("loras") or [])
     added = job.get("thread_loras") or []
     if added:
         import mc_plus_loras
@@ -3277,8 +3492,9 @@ def _loras_for(job: dict, record: dict) -> list:
 def last_run(key, macro_id: str) -> dict | None:
     """What the newest run of ``macro_id`` in ``key``'s thread ran with, which
     ``@NAME.update`` saves into the macro: ``{size, size_asked, seed, seed_fixed,
-    seed_asked, seed_here, changes, loras}`` -- ``loras`` None for a WanGP run, whose LoRAs are its
-    macro's own -- or None for a macro that has not run there."""
+    seed_asked, seed_here, changes, loras, at}`` -- ``at`` when it started, ``loras`` None for
+    a WanGP run, whose LoRAs are its macro's own -- or None for a macro that has not run
+    there."""
     _load()
     with _lock:
         mine = [job for job in _jobs.values()
@@ -3291,6 +3507,7 @@ def last_run(key, macro_id: str) -> dict | None:
                                         float(job.get("created") or 0.0)))
     found = copy.deepcopy(newest.get("ran")) if isinstance(newest.get("ran"), dict) else {}
     found["loras"] = copy.deepcopy(newest["ran_loras"]) if isinstance(newest.get("ran_loras"), list) else None
+    found["at"] = float(newest.get("started") or newest.get("created") or 0.0)
     return found
 
 

@@ -274,7 +274,7 @@ class TestTheValuesAskedFor:
 
         record = macro("krea.cat", sheet=SHEET, loras=[{"name": "Fur", "weight": 0.7}],
                        literals={"positive": "masterpiece", "negative": "__mood__"})
-        monkeypatch.setattr(mc_plus_loras, "layer", lambda found_key, history: {
+        monkeypatch.setattr(mc_plus_loras, "layer", lambda found_key, history, networks=None: {
             record["id"]: [{"name": "Grain", "file": "Grain", "weight": 0.4}]})
         lines = mc_plus.data_lines(record, key, asked("which loras and literals?"), history=[])
         assert lines == ["Its LoRAs: Fur at 0.7; Grain at 0.4.",

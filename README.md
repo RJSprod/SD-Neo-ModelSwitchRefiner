@@ -5768,6 +5768,49 @@ metadata, LoRA Details' library, then its tensors' names), saying why, a strengt
 at -0.5, added to @krea.photo for this conversation]* and never writes one into a call; a
 card says *LoRAs from this conversation: …* ([docs/28 §38](docs/28-conversation-plus.md)).
 
+**@lora.compare** (2026-12-22: "I want you to create a new tool for like LoRa compare ... it
+should make the LLM reply with a brand new subcomponent ... that lets me choose which to
+keep and apply to my current run. So I might want to keep all the LoRa of the first macro
+and 2 of the LoRa from a image that contains a macro"). `@lora.compare` and two of these puts
+their LoRAs side by side under the reply: a macro of yours (`@moss.photo`), a picture of the
+conversation (`@image.7`), a picture attached to the message, or a picture's settings
+(`@object.info.cat.png`, `@object.info.attach.cat.png`, `@image.7.info`). `@lora.compare
+@moss.photo @image.7`; or attach two pictures and send `@lora.compare` alone. The two have to
+be of one model, whatever their kind: MOSS-Image's new image, edit and ref macros compare
+with one another. A macro is what it runs with here now; a picture a macro made is that run,
+its LoRAs and the macro that made it; any other picture is the LoRAs in its own settings.
+
+- **The reply** is the character's words about the two -- ask it something, such as "which
+  suits a portrait?" -- and the *LoRA compare* under them. It never runs a macro. The model
+  is told each side's LoRAs, their strengths and what their cards say triggers them, for
+  that reply alone.
+- **Choosing.** The first one named is kept as it is to start with. Each LoRA has a row with
+  its picture and its strength on side **A** and side **B**: press a strength to keep the
+  LoRA at it, press it again to leave the LoRA out. A kept one has a slider and a box, -10 to
+  10, for a strength of your own. **Keep all** on a side keeps every LoRA of that side beside
+  what is kept already; **Add another LoRA…** opens the Lora Viewer on what is kept.
+- **Using them.** **Use them in** names the macro that gets them, the first one named until
+  you press the other. **Apply & run** makes its picture again in this reply, the prompt and
+  the seed as they were, so what differs is the LoRAs. **Apply** runs nothing. **⋯** saves
+  them: **Save into @moss.photo**, for every conversation, or **Save as a new macro…**.
+- **For this conversation.** What you applied is what every run of that macro in this thread
+  uses, a message that names it again included, until **Put its own back** or a save. A
+  `@forge.lora` sent after adds to it. The compare folds to one line that says what was
+  chosen; **Change** opens it again.
+- **Refused at Send**, the message kept in its box: one thing named, or three; two models; a
+  WanGP macro, whose LoRAs can have a strength for each step; a video; a picture with no
+  settings; `@forge.lora` in the same message.
+
+**The Lora Viewer in a conversation** (2026-12-22: "bring over the Laura viewer from the
+text to image page. so I can directly edit or add LoRa while still in the conversation+
+mode"). **LoRAs** on a finished Forge card, and **LoRAs 3** on the top bar -- the pinned
+Forge macro's, else the last Forge macro run's -- open Txt2Img's Lora Viewer on what that
+macro runs with in the conversation: its slider, box, trigger words and bin, and **Add a
+LoRA…** listing the LoRAs that macro's model can load. **Apply & run**, **Apply**, and **⋯**
+with **Save into**, **Save as a new macro…** and **Put its own back** do as the compare's do.
+Nothing is written into Forge's prompt boxes. Both are in the room, the Forge Assistant's
+panel and the WanGP studio ([docs/28 §103](docs/28-conversation-plus.md)).
+
 **@NAME.update** (2026-12-11: "If i type "@krea.photo.update" that should update the macro
 to the last run ... The confirmation message should just show up as a quick status"; and
 2026-12-12: "all of the settings should be capable of being recorded as default by
@@ -11620,6 +11663,11 @@ the dialog layer Mini Paint NEO's popup and the Forge Assistant share
 which would interrupt a running generation, and the assistant's, which would
 leave focus mode.
 
+Conversation+ opens the same viewer on a macro's LoRAs (since 2026-12-22;
+*The Lora Viewer in a conversation*, under *Conversation+*): what it lists comes
+from the macro, not from the prompt boxes, and Apply hands the list back to the
+conversation. On Txt2Img and Img2Img nothing about it changed.
+
 ## Settings in accordions, and the Settings Manager
 
 On Txt2Img and Img2Img, everything under the prompt boxes — the Prompt, the
@@ -11991,6 +12039,7 @@ javascript/model_chain_theme.js      the theme's page work: header, split view, 
 javascript/model_chain_night.js      the quieter night mode's one attribute
 javascript/model_chain_lora_details.js  the LoRA dialog's chips, clipboard, cards and preset watcher
 javascript/model_chain_lora_viewer.js   the LoRA viewer: the Lora Viewer button under the Prompt and the dialog
+javascript/forge_assistant_compare.js   @lora.compare's panel under a reply, and the viewer on a macro's LoRAs
 javascript/model_chain_settings_manager.js   the settings under the prompts as accordions, and the Settings Manager
 javascript/model_chain_columns.js     Txt2Img's and Img2Img's two columns swapped by a double tap on Forge's divider
 javascript/mc_wildcards.js            the wildcards folder's manager, in Settings and on the pop-over

@@ -6228,3 +6228,18 @@ elsewhere stays held until it is opened again.
 
 Checks: `tests/test_plus_reply_gallery_page.py` and `tests/test_plus_viewer_zones_page.py`
 (Chromium, through the room, which is a studio).
+
+## 3.83 A LoRA compare in a reply, and the Lora Viewer, in the panel and the studio (2026-12-22)
+
+`@lora.compare` (docs/28 §103) puts a panel of choices in a reply, drawn in the cards' own
+root, so the Forge Assistant's panel and the WanGP studio have it with the room. In the
+panel its bubble takes the panel's width whatever *Bubble width* says (`data-compare` on the
+bubble, over the inline width the script writes on each), because two columns of strengths
+do not fit three quarters of it. A press in it is the compare's and never shows the
+message's actions.
+
+**LoRAs** on a card opens the page's Lora Viewer over the panel. The viewer is not outside
+the panel (`NOT_OUTSIDE`), so a tap in it does not put the panel away, and it announces
+itself as a sheet does (`sheet: true`), so the panel stays open under it.
+
+Checks: `tests/test_plus_compare_page.py`.

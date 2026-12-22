@@ -1479,7 +1479,7 @@ def _drawn_for(text) -> list:
 
 def _branch_from(store, key: Key, expected, index: int, operation_id: str,
                  issued_at: str, digest: str, edit: str | None = None, loras=None,
-                 version: int | None = None):
+                 version: int | None = None, compare=None):
     """The shared half of every branching action. Returns the new conversation.
 
     Used by Branch from here, by mid-thread Regenerate, by Continue on an
@@ -1492,7 +1492,8 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     2026-12-11: "If I edit my message ... a branch is created and I arrive at
     that new branch. The old thread stays as is"). Written in the same write
     that makes the branch, as the message's one version; its pictures stay, and
-    ``loras`` -- what its new words' ``@forge.lora`` add -- take the old words' place.
+    ``loras`` -- what its new words' ``@forge.lora`` add -- and ``compare``, what their
+    ``@lora.compare`` compares, take the old words' place.
     """
     if _learn(key):
         import mc_plus_learn
@@ -1516,6 +1517,8 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     made = Key(character=key.character, thread_id=identifier)
     receipt = Receipt(operation_id=operation_id, action=BRANCH, issued_at=issued_at,
                       payload_digest=digest, resulting_conversation=identifier)
+    from prompt_master.chat.history import compare_of
+
     # An edited message's wildcards draw again, as a message sent anew does
     # (mc_plus.drawn_for); a branch otherwise keeps every message's own lines.
     drawn = _drawn_for(edit) if edit is not None else None
@@ -1541,6 +1544,7 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
             edited.active = 0
             edited.drawn = list(drawn or [])
             edited.loras = list(loras or [])
+            edited.compare = compare_of(compare)
         return copy
 
     committed = store_module.create(store, made, branch, receipt=receipt)
@@ -1625,12 +1629,16 @@ def _plus_of(key: Key, views: list, conversation) -> dict:
                         if isinstance(entry, dict)]
                 if more:
                     view["plus_more"] = more
+        import mc_plus_compare
+
+        mc_plus_compare.with_compares(views, key, conversation)
         ids = [job_id for view in views for job_id in view.get("plus_jobs") or []]
         return {"on": True, "ask_first": settings["ask_first"], "pin": settings["pin"],
                 "batch_size": settings["batch_size"], "batch_count": settings["batch_count"],
                 "reroll": settings["reroll"], "bbox": settings["bbox"],
                 "jobs": {job["id"]: job for job in mc_plus_jobs.for_ids(ids)},
                 "busy": mc_plus_jobs.busy(key),
+                "loras": mc_plus_compare.current(key, conversation.messages),
                 "forks": _forks_of(key, conversation)}
     except Exception:
         logger.debug("Model Chain: could not read a thread's Conversation+ state", exc_info=True)

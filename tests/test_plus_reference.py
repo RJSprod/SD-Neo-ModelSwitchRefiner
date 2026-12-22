@@ -139,8 +139,9 @@ def test_it_stays_within_its_words():
     read-ahead and Ready, 2026-12-20; 24,400 until one gallery a reply, full screen's zones
     and another thread's work waiting for yours, 2026-12-21; 25,000 until a waiting frame's
     own progress, the same day; 25,100 until MOSS Ref macros, 2026-12-22; 25,400 until how
-    one is prompted and its BBox, the same day.)"""
-    assert len(text().split()) <= 25_600
+    one is prompted and its BBox, the same day; 25,600 until ``@lora.compare`` and the Lora
+    Viewer in a conversation, the same day.)"""
+    assert len(text().split()) <= 26_200
 
 
 def test_it_names_nothing_of_the_code():
@@ -358,9 +359,9 @@ def test_its_macro_names_read_as_a_message_names_them():
     assert [match.group(1) for match in mc_plus.MENTION.finditer(
         "@krea.portrait a fox asleep in the snow")] == ["krea.portrait"]
     assert set(mc_plus_macros.RESERVED) == {"image", "video", "output", "step", "media",
-                                            "wildcard", "object", "deepvision", "token"}
+                                            "wildcard", "object", "deepvision", "token", "lora"}
     assert ("`image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, "
-            "`deepvision` or `token`") in text()
+            "`deepvision`, `token` or `lora`") in text()
 
 
 def test_its_wildcards_read_as_a_message_names_them():
@@ -407,3 +408,17 @@ def test_its_breakers_are_the_rooms_own_buttons():
     for label in ("Stop", "Stop & send", "Stopping…", "Stop all images", "Stop all videos"):
         assert f"**{label}**" in text(), label
         assert f'"{label}"' in page, label
+
+
+def test_the_compare_it_writes_reads_as_a_message_does():
+    """``@lora.compare`` (docs/28 §103): the word, what may stand beside it, and the range."""
+    import mc_plus_compare
+
+    said = "@lora.compare @moss.photo @image.7"
+    assert f"`{said}`" in text() and mc_plus_compare.names_in(said)
+    assert mc_plus_compare.without(said) == "@moss.photo @image.7"
+    assert mc_plus_loras.names_in("@forge.lora.a.safetensors") and mc_plus_compare.WORD == "lora.compare"
+    assert f"a slider and a box, {mc_plus_loras.MIN_WEIGHT:g} to {mc_plus_loras.MAX_WEIGHT:g}" in text()
+    # A macro of the video models has none, and the guides say so.
+    guide = (ROOT / "guides" / "conversation-plus.md").read_text(encoding="utf-8")
+    assert "WanGP macros can't be compared yet." in guide and f"`{said}`" in guide

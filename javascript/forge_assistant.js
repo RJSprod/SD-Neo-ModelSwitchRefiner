@@ -96,7 +96,7 @@
     // dialogs on the body, and a dialog anybody opened is where the hand is
     // meant to be (`noticeCover` spares the same).
     const NOT_OUTSIDE = ".forge-assistant-docked-column, dialog, [role=\"dialog\"], "
-        + "[aria-modal=\"true\"], #lightboxModal";
+        + "[aria-modal=\"true\"], #lightboxModal, .mc-lv-scrim";
     const FOCUS_BAR_CLASS = "forge-assistant-focus-bar";
     const FOCUS_KEEP_CLASS = "forge-assistant-focus-keep";
     // The Conversation tab's open bridge: a box for a thread's id and a

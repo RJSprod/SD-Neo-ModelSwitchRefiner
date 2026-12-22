@@ -61,7 +61,9 @@ def test_the_bar_has_batch_size_reroll_and_count_from_one_to_ten(page):
     assert found["disabled"] == [False, False, False]
     # Beside Ask first, BBox and Pin.
     assert page.evaluate("[...$('.plusbar').children].map((n) => n.className.split(' ')[0])") == \
-        ["switch", "switch", "pin", "batch"]
+        ["switch", "switch", "pin", "batch", "bar-loras"]
+    # The LoRAs button only once a macro has run here, or one is pinned (2026-12-22).
+    assert page.evaluate("$('.plusbar .bar-loras').hidden")
 
 
 def test_a_choice_is_the_threads_and_the_bar_shows_what_the_thread_keeps(page):

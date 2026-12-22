@@ -153,7 +153,7 @@ def test_the_panel_shows_a_replys_card_with_what_it_made_and_its_call_by_name_on
     assert found["src"] == GIF and found["caption"] is False
     assert found["alt"] == "@image.1" and found["title"] == "Picture 1 \u00b7 @image.1"
     # A finished card whose prompt the model wrote can re-roll it (docs/28 §24).
-    assert found["acts"] == ["Again", "Re-roll prompt"]
+    assert found["acts"] == ["Again", "Re-roll prompt", "LoRAs"]
     assert "forge-assistant-text" in found["after"]
     assert found["before"] and "forge-assistant-actions" in found["before"]
     # A reply's lone picture is asked for whole, once -- the card's own hidden place for it

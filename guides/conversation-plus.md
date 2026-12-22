@@ -495,6 +495,24 @@ Add a Forge LoRA to a Krea 2 or MOSS-Image macro:
 - A LoRA's model is its card's **Preset**, else the folders that preset shows. One
   for another model is not listed, and is refused.
 
+## Comparing LoRAs
+
+Send `@lora.compare @moss.photo @image.7` to see two sets of LoRAs side by side.
+
+- Name two: a macro, a picture's number, or a picture you attach. They must use the
+  same model. MOSS-Image's image, edit and ref macros count as one.
+- The reply holds a **LoRA compare**. Press a strength to keep that LoRA. Press it
+  again to leave it out. A kept one has a slider.
+- **Add another LoRA…** opens the Lora Viewer to find more.
+- **Apply & run** makes the picture again, with the same prompt and seed. **Apply**
+  only sets the LoRAs.
+- They go to the first macro you named. **Use them in** switches to the other.
+- They stay for this conversation until you press **Put its own back**. Press **⋯** to
+  save them into the macro, or as a new one.
+- **LoRAs** on a card, or on the top bar, opens the Lora Viewer for that macro. Change,
+  add or remove its LoRAs there.
+- WanGP macros can't be compared yet.
+
 ## Saving a run into a macro
 
 Send `@krea.photo.update` alone to save its last run here into it.

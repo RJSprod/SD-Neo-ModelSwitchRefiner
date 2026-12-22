@@ -50,6 +50,17 @@
 // Escape), the row's details asked again since its activation text or
 // Preferred weight may have changed.
 //
+// From a conversation
+// -------------------
+// Conversation+ opens the same viewer on a macro's LoRAs (`openFor`, 2026-12-22: "a way
+// in which we need to bring over the Laura viewer from the text to image page. so I can
+// directly edit or add LoRa while still in the conversation+ mode"): its rows are the
+// ones it is given and not a prompt's tags, the names its box adds are the ones its
+// opener says that macro's model can load, and what is chosen is handed back to the
+// opener -- Apply, Apply & run, and what its ... menu holds -- which answers whether it
+// was kept. Nothing on Txt2Img or Img2Img is read or written then, and the assistant's
+// panel, which it may have been opened from, stays where it is under it.
+//
 // What it reads and writes
 // ------------------------
 // The tags are read here, from the boxes, the moment the viewer opens, so the
@@ -96,7 +107,7 @@
 
     if (window.mcLoraViewer) return;
 
-    const VERSION = 1;
+    const VERSION = 2;
     const ROUTE = "/model-chain/lora-viewer/details";
     const NAMES_ROUTE = "/model-chain/lora-viewer/names";
     const SUGGESTIONS = 8;   // the most names the add box shows at once
@@ -149,6 +160,8 @@
         "plus": '<path d="M5 12h14"/><path d="M12 5v14"/>',
         "triangle-alert": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
         "search": '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+        "x": '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+        "ellipsis": '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
         "info": '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
     };
 
@@ -300,6 +313,9 @@
         aside: false, popupWatch: null,
         // A press made outside the viewer, until its click says it was a tap.
         outside: null,
+        // What a conversation opened it on (`openFor`), or null for a tab's prompt;
+        // and whether what was chosen is being kept.
+        source: null, keeping: false,
     };
 
     function build() {
@@ -316,11 +332,15 @@
         dialog.setAttribute("aria-labelledby", "mc-lora-viewer-title");
         dialog.innerHTML =
             '<div class="mc-lv-head">'
-            + '<div class="mc-lv-title"><b id="mc-lora-viewer-title">LoRAs</b>'
+            + '<div class="mc-lv-title"><b id="mc-lora-viewer-title"></b>'
             + '<span class="mc-lv-count"></span></div>'
             + '<button type="button" class="mc-lv-text mc-lv-reset-all" hidden>'
             + icon("rotate-ccw") + "<span>Reset all</span></button>"
+            + '<button type="button" class="mc-lv-icon-button mc-lv-close" aria-label="Close" hidden>'
+            + icon("x") + "</button>"
             + "</div>"
+            + '<div class="mc-lv-source" hidden><span class="mc-lv-source-text"></span>'
+            + '<span class="mc-lv-changed"></span></div>'
             + '<div class="mc-lv-add">'
             + '<label class="mc-lv-add-field">' + icon("search")
             + '<input class="mc-lv-add-input" type="text" role="combobox" aria-autocomplete="list" '
@@ -333,9 +353,13 @@
             + '<div class="mc-lv-status" hidden><span></span>'
             + '<button type="button" class="mc-lv-text mc-lv-retry"><span>Try again</span></button></div>'
             + '<div class="mc-lv-list" role="list"></div>'
+            + '<div class="mc-lv-menu" hidden></div>'
             + '<div class="mc-lv-foot">'
+            + '<button type="button" class="mc-lv-more-acts" aria-label="More" title="More" '
+            + 'aria-expanded="false" hidden>' + icon("ellipsis") + "</button>"
             + '<button type="button" class="mc-lv-button-cancel">Cancel</button>'
             + '<button type="button" class="mc-lv-button-apply">Apply</button>'
+            + '<button type="button" class="mc-lv-button-run" hidden></button>'
             + "</div>";
         const toast = make("div", "mc-lv-toast");
         toast.hidden = true;
@@ -356,9 +380,25 @@
             suggest: dialog.querySelector(".mc-lv-suggest"),
             cancel: dialog.querySelector(".mc-lv-button-cancel"),
             apply: dialog.querySelector(".mc-lv-button-apply"),
+            title: dialog.querySelector("#mc-lora-viewer-title"),
+            close: dialog.querySelector(".mc-lv-close"),
+            source: dialog.querySelector(".mc-lv-source"),
+            sourceText: dialog.querySelector(".mc-lv-source-text"),
+            changed: dialog.querySelector(".mc-lv-changed"),
+            menu: dialog.querySelector(".mc-lv-menu"),
+            more: dialog.querySelector(".mc-lv-more-acts"),
+            run: dialog.querySelector(".mc-lv-button-run"),
         };
         nodes.cancel.addEventListener("click", function () { close(false); });
-        nodes.apply.addEventListener("click", function () { close(true); });
+        nodes.close.addEventListener("click", function () { close(false); });
+        nodes.apply.addEventListener("click", function () {
+            if (state.source) keep(function (loras) { return state.source.apply(loras, false); });
+            else close(true);
+        });
+        nodes.run.addEventListener("click", function () {
+            keep(function (loras) { return state.source.apply(loras, true); });
+        });
+        nodes.more.addEventListener("click", function () { showMenu(nodes.menu.hidden); });
         nodes.resetAll.addEventListener("click", resetAll);
         nodes.retry.addEventListener("click", function () { loadDetails(); });
         bindAdd(nodes);
@@ -375,7 +415,8 @@
         nodes.list.textContent = "";
         if (!state.rows.length) {
             const empty = make("div", "mc-lv-empty");
-            empty.appendChild(make("b", "", state.tab === "img2img"
+            empty.appendChild(make("b", "", state.source ? state.source.empty || "No LoRAs."
+                : state.tab === "img2img"
                 ? "No LoRAs in the prompt."
                 : "No LoRAs in the prompt or the Literal boxes."));
             empty.appendChild(make("span", "", "Add one with the box above."));
@@ -385,9 +426,16 @@
             state.rows.forEach(function (row, index) { fragment.appendChild(rowNode(row, index)); });
             nodes.list.appendChild(fragment);
         }
-        const count = state.rows.length;
-        nodes.count.textContent = count === 1 ? "1 in this prompt" : count + " in this prompt";
+        countRows();
         tally();
+    }
+
+    function countRows() {
+        const count = state.rows.length;
+        state.nodes.count.textContent = state.source
+            ? (function (left) { return left === 1 ? "1 LoRA" : left + " LoRAs"; })(
+                state.rows.filter(function (row) { return !row.removed; }).length)
+            : (count === 1 ? "1 in this prompt" : count + " in this prompt");
     }
 
     function rowNode(row, index) {
@@ -433,7 +481,7 @@
         };
         row.el.name.textContent = row.name;
         row.el.name.title = row.name;
-        row.el.box.textContent = row.added ? "New in " + row.box.label : row.box.label;
+        row.el.box.textContent = row.label || (row.added ? "New in " + row.box.label : row.box.label);
         if (row.added) node.setAttribute("data-added", "");
         row.el.weight.setAttribute("aria-label", "Weight of " + row.name);
         row.el.track.setAttribute("aria-label", "Weight of " + row.name);
@@ -486,10 +534,15 @@
 
     function tally() {
         const count = changes().length;
+        state.nodes.resetAll.hidden = !count;
+        if (state.source) {
+            state.nodes.changed.textContent = count ? count + " changed" : "";
+            countRows();
+            return;
+        }
         state.nodes.apply.textContent = count
             ? "Apply " + count + (count === 1 ? " change" : " changes")
             : "Apply";
-        state.nodes.resetAll.hidden = !count;
     }
 
     function setWeight(row, value) {
@@ -518,10 +571,9 @@
             button.title = row.removed ? "Add it after all" : "Do not add it";
             return;
         }
-        button.setAttribute("aria-label", row.removed
-            ? "Keep " + row.name
-            : "Remove " + row.name + " from " + row.box.label);
-        button.title = row.removed ? "Keep it" : "Remove from " + row.box.label + " on Apply";
+        const from = state.source ? "" : " from " + row.box.label;
+        button.setAttribute("aria-label", row.removed ? "Keep " + row.name : "Remove " + row.name + from);
+        button.title = row.removed ? "Keep it" : state.source ? "Leave it out" : "Remove" + from + " on Apply";
     }
 
     // Every change undone: the weights back, nothing marked, nothing added.
@@ -1043,7 +1095,7 @@
     }
 
     // The names, once a viewer: listed when the box is first used, with a
-    // deadline, and shown as soon as they arrive.
+    // deadline, and shown as soon as they arrive. A conversation's come with it.
     function listNames() {
         if (state.names || state.namesRequest) return;
         const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -1120,6 +1172,7 @@
     }
 
     function promptBox() {
+        if (state.source) return state.boxes[0];
         const id = TABS[state.tab] ? TABS[state.tab].boxes[0].id : "";
         for (let i = 0; i < state.boxes.length; i += 1) {
             if (state.boxes[i].id === id) return state.boxes[i];
@@ -1179,10 +1232,11 @@
             if (here) {
                 const mark = make("span", "mc-lv-option-in");
                 mark.innerHTML = icon("check");
-                mark.appendChild(make("span", "", "In the prompt"));
+                mark.appendChild(make("span", "", state.source ? "In the list" : "In the prompt"));
                 option.appendChild(mark);
             }
-            option.title = here ? lora.name + " is in the prompt already" : "Add " + lora.name;
+            option.title = here ? lora.name + (state.source ? " is in the list already" : " is in the prompt already")
+                : "Add " + lora.name;
             nodes.suggest.appendChild(option);
         });
         nodes.suggest.hidden = false;
@@ -1218,8 +1272,10 @@
         }
     }
 
-    // Forge's default weight for a tag a card adds without a preferred one.
+    // Forge's default weight for a tag a card adds without a preferred one; a
+    // conversation's is what @forge.lora adds one at.
     function defaultWeight() {
+        if (state.source && Number.isFinite(state.source.weight)) return state.source.weight;
         try {
             const value = Number(window.opts && window.opts.extra_networks_default_multiplier);
             if (Number.isFinite(value) && value !== 0) return value;
@@ -1252,6 +1308,7 @@
             box: box, start: -1, end: -1, kind: "lora", rawName: tag, name: tag,
             weight: weight, orig: weight, tail: "", fixed: false,
             removed: false, editing: false, el: null, added: true, touched: false,
+            label: state.source ? "Added" : "",
         };
         const first = !state.rows.length;
         state.rows.push(row);
@@ -1259,8 +1316,7 @@
             renderRows();
         } else {
             nodes.list.appendChild(rowNode(row, state.rows.length - 1));
-            const count = state.rows.length;
-            nodes.count.textContent = count + " in this prompt";
+            countRows();
             tally();
         }
         if (row.el && row.el.row.scrollIntoView) row.el.row.scrollIntoView({block: "nearest"});
@@ -1510,7 +1566,12 @@
         event.preventDefault();
         event.stopPropagation();
         if (event.stopImmediatePropagation) event.stopImmediatePropagation();
-        // The add box's suggestions go first, and then what was typed.
+        // The menu goes first, then the add box's suggestions, then what was typed.
+        if (state.nodes && !state.nodes.menu.hidden) {
+            showMenu(false);
+            state.nodes.more.focus({preventScroll: true});
+            return;
+        }
         const add = state.nodes && state.nodes.add;
         if (add && document.activeElement === add && (!state.nodes.suggest.hidden || add.value)) {
             if (!state.nodes.suggest.hidden) hideSuggestions();
@@ -1618,7 +1679,10 @@
     function announce(open) {
         try {
             document.dispatchEvent(new CustomEvent(OVERLAY, {
-                detail: {name: "lora-viewer", open: open, modal: true},
+                // Over a conversation it is as the pop-over is: the assistant's panel it
+                // may have been opened from stays under it.
+                detail: Object.assign({name: "lora-viewer", open: open, modal: true},
+                                      state.source ? {sheet: true} : {}),
             }));
         } catch (error) {
             /* nobody listening is fine */
@@ -1628,29 +1692,85 @@
     function open(tab) {
         if (!TABS[tab]) return false;
         if (state.open) close(false);
-        const nodes = build();
-        state.tab = tab;
+        build();
+        state.source = null;
         state.boxes = boxesOf(tab);
         state.rows = readRows(state.boxes);
-        state.filled = [];
         state.names = null;
-        state.known = {};
         state.button = byId("mc-lora-viewer-" + tab);
+        return show(tab);
+    }
+
+    /** The viewer on a conversation's macro. `source`: `line` what it is of, `loras` its
+     *  rows, `{name, weight, label}` each (`name` the one its tag has), `names` what the
+     *  box can add, `{name, tag}` each, `placeholder` and `empty` for that box and for no
+     *  rows, `weight` what one with no preferred weight is added at, `words` the prompt a
+     *  trigger is looked for in, `applyLabel`, `runLabel` ("" for no such button) with
+     *  `runTitle` and `runs` (false: greyed), `menu` the ... menu's entries, `{label,
+     *  named, act(loras, name)}`, and `apply(loras, run)`. `apply` and `act` answer a
+     *  promise: kept, and the viewer closes, or refused with an error, said in it.
+     *  `opener`: what the focus goes back to. */
+    function openFor(source, opener) {
+        if (!source || typeof source.apply !== "function") return false;
+        if (state.open) close(false);
+        build();
+        state.source = source;
+        const box = {id: "source", label: "", literal: false, field: null, text: String(source.words || "")};
+        state.boxes = [box];
+        state.rows = (source.loras || []).map(function (lora) {
+            const weight = Number(lora.weight);
+            return {
+                box: box, start: -1, end: -1, kind: "lora", rawName: String(lora.name), name: String(lora.name),
+                weight: weight, orig: weight, tail: "", fixed: false, removed: false, editing: false, el: null,
+                label: String(lora.label || ""),
+            };
+        });
+        state.names = {loras: source.names || [], preset: "", filtered: false};
+        state.button = opener || null;
+        return show("txt2img");
+    }
+
+    function show(tab) {
+        const nodes = state.nodes;
+        const source = state.source;
+        state.tab = tab;
+        state.filled = [];
+        state.known = {};
+        state.keeping = false;
         state.open = true;
+        nodes.title.textContent = source ? "Lora Viewer" : "LoRAs";
+        nodes.source.hidden = !source;
+        nodes.sourceText.textContent = source ? String(source.line || "") : "";
+        nodes.close.hidden = !source;
+        nodes.cancel.hidden = !!source;
+        nodes.run.hidden = !(source && source.runLabel);
+        nodes.run.textContent = source ? String(source.runLabel || "") : "";
+        nodes.run.title = source ? String(source.runTitle || "") : "";
+        nodes.apply.classList.toggle("mc-lv-primary", !!source && !source.runLabel);
+        if (source) nodes.apply.textContent = source.applyLabel || "Apply";
+        nodes.more.hidden = !(source && (source.menu || []).length);
+        nodes.add.placeholder = source ? String(source.placeholder || "Add a LoRA\u2026") : "Add a LoRA\u2026";
+        nodes.add.setAttribute("aria-label", source ? nodes.add.placeholder.replace(/\u2026$/, "")
+            : "Add a LoRA from this preset's folders");
+        nodes.status.hidden = true;
+        showMenu(false);
+        lock(false);
         renderRows();
         nodes.scrim.hidden = false;
         nodes.dialog.hidden = false;
-        nodes.dialog.setAttribute("data-tab", tab);
+        nodes.dialog.setAttribute("data-tab", source ? "conversation" : tab);
         if (state.button) state.button.setAttribute("aria-expanded", "true");
         listen(true);
-        watchTab(tab);
+        if (!source) watchTab(tab);
         measure();
         announce(true);
         try {
             // The add box, ready to type into: inside the press that opened the
             // viewer, so a phone's keyboard comes up with it. Its focus lists
-            // the names (listNames), so the first letter typed has them.
-            const field = nodes.add && !nodes.add.disabled ? nodes.add : nodes.dialog;
+            // the names (listNames), so the first letter typed has them. In a
+            // conversation it is opened to look and to change, as much as to add:
+            // the keyboard would cover half of it.
+            const field = nodes.add && !source ? nodes.add : nodes.dialog;
             field.focus({preventScroll: true});
         } catch (error) {
             /* focus is a courtesy */
@@ -1659,9 +1779,99 @@
         return true;
     }
 
+    // -- what a conversation is handed ----------------------------------------------
+
+    /** The LoRAs chosen, as they stand: `{name, weight, label}` each. */
+    function chosen() {
+        return state.rows.filter(function (row) { return !row.removed; }).map(function (row) {
+            return {name: row.name, weight: row.weight, label: row.label};
+        });
+    }
+
+    /** The viewer's buttons while what was chosen is being kept. */
+    function lock(on) {
+        const nodes = state.nodes;
+        const source = state.source;
+        nodes.apply.disabled = on;
+        nodes.more.disabled = on;
+        nodes.run.disabled = on || !!(source && source.runs === false);
+        Array.prototype.forEach.call(nodes.menu.querySelectorAll("button, input"), function (node) {
+            node.disabled = on;
+        });
+    }
+
+    /** What was chosen handed to the opener: the viewer closes once it is kept, and
+     *  says why it was not. */
+    function keep(act) {
+        const source = state.source;
+        if (!source || state.keeping) return;
+        state.keeping = true;
+        lock(true);
+        Promise.resolve().then(function () { return act(chosen()); }).then(function () {
+            if (state.source !== source || !state.open) return;
+            state.keeping = false;
+            close(false);
+        }, function (error) {
+            if (state.source !== source || !state.open) return;
+            state.keeping = false;
+            lock(false);
+            const said = (error && error.message) || "Those LoRAs could not be kept.";
+            toast(said);
+            if (window.mcShown && typeof window.mcShown.say === "function") {
+                window.mcShown.say(said, "warn", "Lora Viewer");
+            }
+        });
+    }
+
+    /** The ... menu, over the foot: an entry acts at once, and one that takes a name
+     *  asks for it in its own place first. */
+    function showMenu(on) {
+        const nodes = state.nodes;
+        const source = state.source;
+        nodes.menu.textContent = "";
+        nodes.menu.hidden = !on || !source;
+        nodes.more.setAttribute("aria-expanded", nodes.menu.hidden ? "false" : "true");
+        if (nodes.menu.hidden) return;
+        (source.menu || []).forEach(function (entry) {
+            const button = make("button", "mc-lv-menu-item", entry.label);
+            button.type = "button";
+            button.addEventListener("click", function () {
+                if (!entry.named) {
+                    keep(function (loras) { return entry.act(loras, ""); });
+                    return;
+                }
+                const form = make("div", "mc-lv-menu-name");
+                const input = make("input", "mc-lv-name-input");
+                input.type = "text";
+                input.placeholder = entry.placeholder || "A name, or leave it empty";
+                input.setAttribute("aria-label", "The new macro's name");
+                input.autocomplete = "off";
+                input.spellcheck = false;
+                input.setAttribute("autocapitalize", "off");
+                const save = make("button", "mc-lv-menu-save", "Save");
+                save.type = "button";
+                const done = function () {
+                    keep(function (loras) { return entry.act(loras, input.value.trim()); });
+                };
+                save.addEventListener("click", done);
+                input.addEventListener("keydown", function (event) {
+                    if (event.key !== "Enter" || event.isComposing) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    done();
+                });
+                form.appendChild(input);
+                form.appendChild(save);
+                nodes.menu.replaceChild(form, button);
+                input.focus({preventScroll: true});
+            });
+            nodes.menu.appendChild(button);
+        });
+    }
+
     function close(applying) {
         if (!state.open) return false;
-        if (applying) apply();
+        if (applying && !state.source) apply();
         if (state.request) {
             const request = state.request;
             state.request = null;
@@ -1697,6 +1907,8 @@
         const button = state.button;
         if (button) button.setAttribute("aria-expanded", "false");
         announce(false);
+        showMenu(false);
+        state.source = null;
         state.rows = [];
         state.boxes = [];
         if (button && document.body.contains(button)) {
@@ -1780,6 +1992,7 @@
         ROUTE: ROUTE,
         isOpen: function () { return state.open; },
         open: open,
+        openFor: openFor,
         close: close,
         wire: wire,
     };

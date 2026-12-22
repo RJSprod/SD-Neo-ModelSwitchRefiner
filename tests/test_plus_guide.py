@@ -36,6 +36,7 @@ SOURCES = {
     "api": ROOT / "mc_plus_api.py",
     "jobs": ROOT / "mc_plus_jobs.py",
     "chat": ROOT / "mc_llm_chat_panel.py",
+    "compare": ROOT / "javascript" / "forge_assistant_compare.js",
 }
 
 LABELS = (
@@ -84,6 +85,9 @@ LABELS = (
     ("setup", "Standard (640)"), ("setup", "High (1 MP)"), ("setup", "Automatic"),
     ("chat", "Only with its message"), ("chat", "The last one"), ("chat", "Every one"),
     ("chat", "Pictures the model sees"),
+    # @lora.compare (docs/28 §103).
+    ("compare", "LoRA compare"), ("compare", "Add another LoRA…"), ("compare", "Apply & run"),
+    ("compare", "Apply"), ("compare", "Use them in"), ("compare", "Put its own back"),
 )
 """Every label the guide names, and the file that draws it."""
 
@@ -259,8 +263,8 @@ class TestWhatTheGuideSays:
         # pictures named in words, and what a message that names none works from (the same day).
         # And for one gallery a reply, full screen's zones and a thread that waits for
         # yours (2026-12-21). And for a waiting frame's own progress (the same day).
-        # And for MOSS Ref macros (2026-12-22).
-        assert len(GUIDE.split()) < 6800
+        # And for MOSS Ref macros, and @lora.compare (2026-12-22).
+        assert len(GUIDE.split()) < 6950
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

@@ -131,6 +131,13 @@ class Message:
     those settings are kept in. Never the picture as it was attached: its settings
     alone."""
 
+    compare: dict | None = None
+    """What this turn's ``@lora.compare`` compares, read when it was sent (the
+    extension's ``mc_plus_compare``): ``{id, family, a, b, rows}`` -- the two sides, each
+    ``{kind, word, macro, macro_id, what, record, job}``, and every LoRA either has,
+    ``{name, file, a, b, words}`` each, its strength on a side None where that side has
+    it not. The reply to this turn shows it for you to choose from."""
+
     @property
     def text(self) -> str:
         return self.versions[self.active] if self.versions else ""
@@ -208,6 +215,9 @@ class Message:
         infos = infos_of(self.infos)
         if infos:
             written["infos"] = infos
+        compared = compare_of(self.compare)
+        if compared is not None:
+            written["compare"] = compared
         return written
 
     @classmethod
@@ -232,7 +242,8 @@ class Message:
                    drawn=drawn_of(data.get("drawn")),
                    objects=objects_of(data.get("objects")),
                    loras=loras_of(data.get("loras")),
-                   infos=infos_of(data.get("infos")))
+                   infos=infos_of(data.get("infos")),
+                   compare=compare_of(data.get("compare")))
 
 
 MADE_FROM_PROMPT = 6000
@@ -357,6 +368,54 @@ def infos_of(value) -> list:
         if len(kept) >= MAX_INFOS:
             break
     return kept
+
+
+COMPARE_ID = re.compile(r"c[0-9a-f]{12}")
+COMPARE_SIDES = ("macro", "picture")
+COMPARE_WORDS = 6
+"""The most trigger words a compared LoRA is kept with."""
+
+
+def compare_of(value) -> dict | None:
+    """``value`` as :attr:`Message.compare` keeps it, or ``None``: an id of its own shape,
+    two sides of a known kind each with a macro's id, and rows with a name and a strength
+    from -10 to 10 on at least one side."""
+    if not isinstance(value, dict) or not isinstance(value.get("id"), str) \
+            or not COMPARE_ID.fullmatch(value["id"]):
+        return None
+    sides = {}
+    for letter in ("a", "b"):
+        side = value.get(letter)
+        if not isinstance(side, dict) or side.get("kind") not in COMPARE_SIDES:
+            return None
+        sides[letter] = {"kind": side["kind"],
+                         **{name: str(side.get(name) or "")[:most] for name, most in (
+                             ("word", 140), ("macro", 120), ("macro_id", 64), ("what", 160),
+                             ("record", 400), ("job", 40))}}
+        if not sides[letter]["macro_id"]:
+            return None
+    rows = []
+    for row in value.get("rows") or ():
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip():
+            continue
+        held = {letter: _compare_weight(row.get(letter)) for letter in ("a", "b")}
+        if held["a"] is None and held["b"] is None:
+            continue
+        file = row.get("file")
+        rows.append({"name": row["name"].strip()[:LORA_NAME],
+                     "file": (file.strip() if isinstance(file, str) and file.strip()
+                              else row["name"].strip())[:LORA_NAME],
+                     **held,
+                     "words": [str(word)[:80] for word in row.get("words") or ()
+                               if isinstance(word, str) and word.strip()][:COMPARE_WORDS]})
+    return {"id": value["id"], "family": str(value.get("family") or "")[:24], **sides, "rows": rows}
+
+
+def _compare_weight(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not -10.0 <= float(value) <= 10.0:
+        return None
+    return round(float(value), 3)
 
 
 def drawn_of(value) -> list:
@@ -509,14 +568,15 @@ class Conversation:
     def append(self, role: str, text: str = "", image: str = "", image_name: str = "",
                image_path: str = "", shown_as: str = "", made_from=None,
                more_images=None, drawn=None, objects=None, loras=None,
-               infos=None) -> Message:
+               infos=None, compare=None) -> Message:
         message = Message(role=role, versions=[text], image=image, image_name=image_name,
                           image_path=image_path,
                           shown_as=shown_as if shown_as in SHOWN_AS else "",
                           made_from=made_from_of(made_from),
                           more_images=more_images_of(more_images) if image_path else [],
                           drawn=drawn_of(drawn), objects=objects_of(objects),
-                          loras=loras_of(loras), infos=infos_of(infos))
+                          loras=loras_of(loras), infos=infos_of(infos),
+                          compare=compare_of(compare))
         self.messages.append(message)
         self.retitle()
         return message

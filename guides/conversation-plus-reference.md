@@ -47,7 +47,7 @@ From left to right: **☰** (LLM Studio's workspaces), the character's name, the
 
 ### The bar
 
-Under the head, in the top bar, is the bar, with four controls for the open thread: **Ask first**, **BBox**, **Pin** and **Batch**. They belong to the thread and are kept with it. They are greyed while no thread is open. Each is explained in *The bar in detail*.
+Under the head, in the top bar, is the bar, with four controls for the open thread: **Ask first**, **BBox**, **Pin** and **Batch**, then **LoRAs** once a Forge macro has run or is pinned. They belong to the thread and are kept with it. They are greyed while no thread is open. Each is explained in *The bar in detail*.
 
 Over the box you write in, with the status line, is the **Last:** line: the newest picture or video a macro made in the open thread, with its size, its shape, its seed and its macro, such as "Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo". A fixed seed says "(fixed)" after it. The line is hidden until a macro has made something, and in Learn's conversation.
 
@@ -296,7 +296,7 @@ The default guides:
 ### Names
 
 - A name is 1 to 48 characters: lower-case letters, digits, dots, dashes and underscores, starting with a letter or a digit. A typed name is made lower case, and a leading `@` is dropped.
-- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision` or `token` as its first part. These words name the conversation's own things.
+- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision`, `token` or `lora` as its first part. These words name the conversation's own things.
 - In a message, a name is read after an `@` that does not stand inside a word or after a dot. Case is ignored, and a full stop after it is not part of it.
 - A name matches a macro of that exact name. It also matches when exactly one macro's name starts with it and a dot: `@moss` means `moss.image` when that is the only macro starting with `moss.`.
 - Two macros may not share a name.
@@ -724,6 +724,7 @@ The page asks for the cards every 2 seconds while they are on screen. A card for
 - **Cancel**: stops it. One waiting is not run. One writing its prompt or running is stopped where it is ("Stopping…"): Forge's run is interrupted, and WanGP is asked to stop that one task -- taken out of its queue if WanGP has not begun it, stopped where it is if WanGP is making it. Nothing else in WanGP's queue is touched.
 - **Again**: runs it once more with the prompt it ran, on the same card. It keeps the wildcard lines it had, uses the bar's Batch size now, and keeps only the setting changes the macro still allows. It is one run, whatever **Reroll** says.
 - When the message a reply answers carried pictures, **Again** and **Re-roll prompt** on an edit edit the first of them, as its first run did -- never the newest picture a macro made since. A card a branch copied runs again in the branch.
+- **LoRAs**: on a finished Forge card, opens the Lora Viewer on what its macro runs with here (see *@lora.compare*).
 - **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it, as many times as the bar's **Reroll** says. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation's memory is kept on the RAM disk for that moment and put back after it, in seconds; it is read again only when it could not be kept (see *Waiting lines* and *How a re-roll keeps the conversation*). The card says:
 
 > Its prompt was re-rolled: written again with a new seed.
@@ -766,7 +767,7 @@ A run stopped before it made anything leaves a soft tile where its picture would
 
 - "Changed:" and the settings changed, such as "Changed: steps 40". The size and the seed are not among them.
 - The size and seed line: the size it made, its shape and its seed, such as "1344×768 · 16:9 · seed 2210483", or "seeds 2210483–2210486" for a batch. "(fixed)" follows a fixed seed.
-- "LoRAs from this conversation:" and the LoRAs added by `@forge.lora`, such as "LoRAs from this conversation: realism.safetensors -0.5".
+- "LoRAs from this conversation:" and the LoRAs added by `@forge.lora`, such as "LoRAs from this conversation: realism.safetensors -0.5". "LoRAs chosen in this conversation:" and the LoRAs chosen with `@lora.compare` or the Lora Viewer.
 - "Its prompt", or "Its fixed prompt", folded: the prompt as it ran.
 - A setting the model may not change, or a wrong value, is said at most three times a card:
 
@@ -1455,6 +1456,44 @@ WHY says how it was told, such as "its card's Preset is krea", "it is not in the
 
 > The LoRAs this message adds could not be read; the log says why.
 
+## @lora.compare: two macros' LoRAs side by side
+
+`@lora.compare` and two macros or pictures puts a **LoRA compare** under the reply, to choose which LoRAs a macro runs with. The reply is words about the two; it never runs a macro.
+
+- `@lora.compare @moss.photo @image.7`: name two of a macro of yours, a picture of the conversation, or a picture's settings, as `@object.info.cat.png`, `@object.info.attach.cat.png` or `@image.7.info`. Or attach the pictures and name fewer. The first named is **A**, the other **B**.
+- Both must be of one model. MOSS-Image's New image, Image edit, Reference to image and MOSS Ref macros are one model; so are Krea 2's kinds, and each other Forge model's.
+- A macro is the LoRAs it runs with here now. A picture a macro made is the LoRAs that run had, and that macro. Any other picture is the LoRAs in its own settings.
+- Typing `@lora.compare ` lists what can be compared with what is named already.
+- Words beside it are a question to the model, such as "which suits a portrait?". It is told both sides' LoRAs, strengths and trigger words, for that reply alone.
+
+In the compare:
+
+- It opens with all of A kept. Press a strength under **A** or **B** to keep that LoRA at it; press it again to leave it out. A kept LoRA has a slider and a box, -10 to 10.
+- **Keep all** on a side keeps all its LoRAs beside those kept already. **Add another LoRA…** opens the Lora Viewer on what is kept.
+- **Use them in** says which macro gets them: A's, unless the other is pressed.
+- **Apply & run** applies them and makes the picture again in this reply, with the same prompt and the same seed. **Apply** applies them and runs nothing.
+- **⋯** has **Save into** the macro, for every conversation, and **Save as a new macro…**.
+- What is applied is what every run of that macro in this thread uses, in place of its own LoRAs, a message that names it again included, until **Put its own back** or a save. An `@forge.lora` sent later is added to them. Its cards say "LoRAs chosen in this conversation:".
+- Once applied it folds to a line. **Change** opens it again.
+
+**LoRAs** on a finished Forge card, and the **LoRAs** button with a number on the top bar, open the Lora Viewer for that macro: strengths, trigger words, removing, and **Add a LoRA…** with the LoRAs its model can load. It has **Apply & run**, **Apply** and **⋯** too. The bar's button is for the pinned Forge macro, else the last one that ran here.
+
+> @lora.compare compares two: name two macros or pictures after it, such as @lora.compare @moss.photo @image.7, or attach the pictures.
+
+> @lora.compare compares two at a time: this message names <COUNT>.
+
+> <NAME> makes its videos in WanGP, whose LoRAs can have a strength for each step: @lora.compare is for Forge's macros.
+
+> <NAME> is a video: @lora.compare compares macros and pictures.
+
+> <NAME> holds no settings it was made with, so its LoRAs cannot be read.
+
+> Send @forge.lora in a message of its own: @lora.compare lets you add a LoRA in the reply.
+
+> <NAME> is <MODEL> and <OTHER> is <MODEL>. Compare two of the same model.
+
+> Applied, and not run: @<NAME> has nothing here to run again yet. Ask for a picture with it.
+
 ## @NAME.update: saving a run into a macro
 
 - Send `@krea.photo.update` alone to save that macro's last run in this thread into the macro. It saves:
@@ -1750,6 +1789,7 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 - With two Forge macros named, a LoRA goes to each one whose model can load it. A WanGP macro named beside them is left out. With only a WanGP macro named, it is refused.
 - An `@object.info` macro named in the same message takes the LoRA too.
 - After a run, `@krea.photo.update` sent alone keeps the LoRAs that ran in the macro. `@krea.photo.new.krea.mine` keeps them in a new one.
+- LoRAs chosen with `@lora.compare` or the Lora Viewer take the place of the macro's own, and naming the macro again does not end them, as it ends `@forge.lora`'s. `.update` and `.new` save them too.
 
 ### BBox, wildcards and literals
 
