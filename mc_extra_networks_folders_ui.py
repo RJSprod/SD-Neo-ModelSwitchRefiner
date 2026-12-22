@@ -165,7 +165,10 @@ def _active_note() -> str:
     strict = bool(opt("model_chain_lora_folder_filter_strict", False))
 
     if active:
+        owner = mc_extra_networks_folders.assigned_as(active)
         parts = [f"Forge is on the <b>{mc_lora_render.escape(active)}</b> UI Preset."]
+        if owner != active:
+            parts.append(f"Its folders are the ones assigned to <b>{mc_lora_render.escape(owner)}</b>.")
     else:
         parts = ["Forge has not reported a UI Preset yet."]
 
@@ -208,7 +211,10 @@ def create_ui() -> None:
         )
         return
 
-    initial_preset = mc_extra_networks_folders.current_preset() or (mc_extra_networks_folders.preset_names() or [""])[0]
+    initial_preset = (
+        mc_extra_networks_folders.assigned_as(mc_extra_networks_folders.current_preset())
+        or (mc_extra_networks_folders.preset_names() or [""])[0]
+    )
 
     with gr.Row():
         preset = gr.Dropdown(

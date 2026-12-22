@@ -514,7 +514,18 @@ or removed a control.
 `rebuild` lays the values out for the inputs Generate has now:
 - by element id, where one id names a single control on both sides;
 - otherwise by script and place, unless the element id there has changed;
+- an id made up as the page is drawn is no id (`_lasting_id`): Forge numbers its switches
+  (`input-accordion-1-checkbox`), and Forge Neo 2.34 draws Sparse Attention's ahead of
+  ImageStitch's, so until 2026-12-22 a macro of 2.29 with ImageStitch on turned Sparse
+  Attention on and ImageStitch off;
 - a control the snapshot did not know takes its default.
+
+ImageStitch's own *Maximum Side Length*, a control until Forge Neo made it the Settings
+page's `reference_max_side`, is handed to the run as that setting (`stitch_side`). And a
+macro whose snapshot holds no reference setting for its model, because the Forge it was
+taken on had none, runs under the Settings page's, refused in a sentence where that is off.
+Checked with macros taken on a running Forge Neo 2.29 and run on 2.34 (2026-12-22): every
+value back in its place on both tabs, and a picture made from each.
 
 **The run is Forge's own.**
 - It calls `modules.txt2img.txt2img` or `modules.img2img.img2img` on Forge's

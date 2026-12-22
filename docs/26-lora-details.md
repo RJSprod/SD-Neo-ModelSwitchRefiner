@@ -195,6 +195,24 @@ of the browser draws no buttons and is untouched.
 
 ---
 
+### 4.1 A UI Preset with a name of its own (2026-12-22)
+
+Until Forge Neo 2.34 a UI Preset was its architecture (`krea`). Since then it has a name
+(`Krea-2-Turbo`), an architecture can have several, and `shared.opts.forge_preset` is the
+name. Folders assigned before the update matched no preset, so every browser showed every
+network, and nothing said so. Now (`mc_extra_networks_folders`):
+
+- `architecture_of(preset)` reads the preset's `arch` from Forge's `ALL_PRESETS`; a name
+  Forge does not know, and every name on an older Forge, is its own.
+- `rules_of(preset, page)`: the folders assigned under the preset's own name, else its
+  architecture's. The file is not rewritten: what was assigned before works as it is.
+- The **Preset folders** page offers the architectures, and any other name that has folders,
+  opens on the one the active preset's folders come from (`assigned_as`) and says so.
+- Conversation+'s LoRA list compares presets by architecture too (`mc_plus_loras`).
+
+Checked on a running 2.34: with `Krea-2-Turbo` active, a folder assigned to `krea` on 2.29
+narrows the LoRA panel to it; before, both test LoRAs showed.
+
 ## 5. The carry-over
 
 `mc_lora_settings.import_standalone(opts, extensions_dir, defaults=...)`,

@@ -358,6 +358,39 @@ class TestRebuild:
         assert args[4] == "v-prompt_styles"
         assert args[place(TXT2IMG_NAMES, "width") + 1] == "v-width"
 
+    def test_a_switch_forge_drew_ahead_of_another_does_not_take_its_value(self, monkeypatch):
+        """Forge numbers its switches as it draws them. On 2.29 ImageStitch's was
+        ``input-accordion-1``; 2.34 draws Sparse Attention first, by that very id, and a
+        snapshot carried over the update turned Sparse Attention on and ImageStitch off."""
+        def tab(*titles):
+            inputs, runner = txt2img_inputs(stitch=False)
+            for number, title in enumerate(titles, 1):
+                switch = Control(f"input-accordion-{number}-checkbox", False, label=title, kind="Checkbox")
+                runner.scripts.append(Script(title, len(runner.inputs), len(runner.inputs) + 1))
+                runner.inputs.append(switch)
+                inputs.append(switch)
+            wire_tab(monkeypatch, "txt2img", inputs, runner)
+            return len(inputs) - len(titles)
+
+        first = tab(forge.STITCH_TITLE, "Spectrum Integrated")
+        frozen = {"values": [None] * first + [True, True], "descriptors": forge.describe("txt2img")}
+        first = tab("Sparse Attention Integrated", forge.STITCH_TITLE, "Spectrum Integrated")
+        args, where = forge.laid_out("txt2img", frozen)
+
+        assert args[first] == ("pre", False)  # the new one, at its default
+        assert args[first + 1:] == [True, True]
+        assert where[first] == first + 1 and where[first + 1] == first + 2
+
+    @pytest.mark.parametrize("made_up", ["component-41", "input-accordion-3", "input-accordion-3-checkbox",
+                                         "uuid_0f99f26d59a740c2a5ef6a5f2b7da448"])
+    def test_an_id_made_as_the_page_is_drawn_names_no_control(self, made_up):
+        assert forge._lasting_id({"elem_id": made_up}) == ""
+
+    @pytest.mark.parametrize("named", ["txt2img_prompt", "script_list", "resize_mode", "component-size",
+                                       "txt2img_imagestitch_integrated_ref_latent"])
+    def test_an_id_given_by_name_is_the_controls(self, named):
+        assert forge._lasting_id({"elem_id": named}) == named
+
     def test_an_id_two_controls_share_is_no_guide_to_either(self, monkeypatch):
         inputs, runner = txt2img_inputs(stitch=False)
         first, second = Control("dup", "d1", kind="Textbox"), Control("dup", "d2", kind="Textbox")

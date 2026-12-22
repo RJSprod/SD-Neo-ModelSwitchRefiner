@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -126,8 +127,37 @@ def file_allowed(filename, rules) -> bool:
 # ------------------------------------------------------------------- presets
 
 
+def architecture_of(preset) -> str:
+    """The architecture a UI Preset is for, by the name folders are assigned under.
+
+    Until Forge Neo 2.34 a preset *was* its architecture (``krea``). Since then
+    it has a name of its own (``Krea-2-Turbo``), there can be several for one
+    architecture, and ``shared.opts.forge_preset`` holds the name. A name Forge
+    does not know, and every name on an older Forge, is its own answer."""
+    name = str(preset or "").strip()
+    # Looked up, never imported: Forge has loaded it long before a browser is drawn.
+    known = getattr(sys.modules.get("modules_forge.main_entry"), "ALL_PRESETS", None)
+    if not isinstance(known, dict):
+        return name
+    return str(getattr(known.get(name), "arch", "") or "").strip() or name
+
+
+def assigned_as(preset) -> str:
+    """The name ``preset``'s folders are assigned under: its own where it has
+    any, else its architecture's."""
+    name = str(preset or "").strip()
+    return name if name in get_store().presets_in_use() else architecture_of(name)
+
+
+def rules_of(preset, page) -> list[Rule]:
+    """The folders assigned to ``preset`` for ``page``: its own, else its architecture's."""
+    store = get_store()
+    return store.rules(preset, page) or store.rules(architecture_of(preset), page)
+
+
 def preset_names() -> list[str]:
-    """Every UI Preset Forge offers, with the active one guaranteed present."""
+    """What folders can be assigned to: every architecture Forge has UI Presets
+    for, the active preset's among them, and any other name that has some."""
     names: list[str] = []
     try:
         from modules_forge.presets import PresetArch  # type: ignore
@@ -139,9 +169,9 @@ def preset_names() -> list[str]:
     if not names:
         names = list(FALLBACK_PRESETS)
 
-    active = current_preset()
-    if active and active not in names:
-        names.append(active)
+    for name in (architecture_of(current_preset()), *get_store().presets_in_use()):
+        if name and name not in names:
+            names.append(name)
     return names
 
 

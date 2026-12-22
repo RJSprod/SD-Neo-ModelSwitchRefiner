@@ -400,6 +400,22 @@ def describe(tab: str, inputs: list | None = None) -> list:
     return found
 
 
+_COUNTED_ID = re.compile(r"^(?:component|input-accordion)-\d+(?:-checkbox)?$|^uuid_[0-9a-f]{32}$")
+"""Ids that say when a control was made and not which it is: Forge counts its switches as it
+draws them (``input-accordion-3-checkbox``), Gradio its components, and Forge Canvas makes a
+new one up at every start."""
+
+
+def _lasting_id(descriptor: dict) -> str:
+    """The element id a control is known by from one start of Forge to the next, or "".
+
+    Forge Neo 2.34 draws one switch more (Sparse Attention) ahead of ImageStitch's, so by
+    its counted id a snapshot of 2.29 with ImageStitch on turned Sparse Attention on
+    instead. Such a control is found by its script and its place there."""
+    found = str(descriptor.get("elem_id") or "")
+    return "" if _COUNTED_ID.match(found) else found
+
+
 def _key(descriptor: dict):
     if "script" in descriptor:
         return ("script", descriptor["script"], descriptor["arg"])
@@ -543,17 +559,19 @@ def laid_out(tab: str, frozen: dict) -> tuple:
     for at, (descriptor, value) in enumerate(zip(frozen.get("descriptors") or [], frozen.get("values") or [])):
         if not isinstance(descriptor, dict):
             continue
-        stored[_key(descriptor)] = (value, str(descriptor.get("elem_id") or ""), at)
-        if descriptor.get("elem_id"):
-            by_elem.setdefault(descriptor["elem_id"], []).append((value, at))
+        elem = _lasting_id(descriptor)
+        stored[_key(descriptor)] = (value, elem, at)
+        if elem:
+            by_elem.setdefault(elem, []).append((value, at))
     current = describe(tab, inputs)
     counts: dict = {}
     for descriptor in current:
-        if descriptor.get("elem_id"):
-            counts[descriptor["elem_id"]] = counts.get(descriptor["elem_id"], 0) + 1
+        elem = _lasting_id(descriptor)
+        if elem:
+            counts[elem] = counts.get(elem, 0) + 1
     args, where = [], {}
     for now, (component, descriptor) in enumerate(zip(inputs, current)):
-        elem = descriptor.get("elem_id")
+        elem = _lasting_id(descriptor)
         if elem and counts.get(elem) == 1 and len(by_elem.get(elem, [])) == 1:
             # One control by that id on both sides: Forge's own controls all have one,
             # and a control added before it moves its place, never its id.
@@ -1793,11 +1811,31 @@ def size_limits(tab: str) -> dict | None:
     return {"min": low, "max": high, "step": step} if high >= low else None
 
 
-def run_settings(references, changes=None, sheet=None) -> dict:
+STITCH_SIDE = "Maximum Side Length"
+"""ImageStitch's own size for its pictures, a slider of the script's until Forge Neo made it
+the Settings page's :data:`REFERENCE_SIZE`."""
+
+
+def stitch_side(frozen) -> dict:
+    """``{REFERENCE_SIZE: side}`` for a snapshot with ImageStitch on that held the script's
+    own size, taken before Forge moved it to the Settings page; else ``{}``."""
+    side, on = None, False
+    for descriptor, value in zip((frozen or {}).get("descriptors") or [], (frozen or {}).get("values") or []):
+        if not isinstance(descriptor, dict) or descriptor.get("script") != STITCH_TITLE:
+            continue
+        if descriptor.get("arg") == 0:
+            on = value is True
+        elif descriptor.get("label") == STITCH_SIDE and type(value) in (int, float):
+            side = int(value)
+    return {REFERENCE_SIZE: side} if on and side is not None else {}
+
+
+def run_settings(references, changes=None, sheet=None, frozen=None) -> dict:
     """The settings a run hands Forge by key (:func:`before_process`): the reference
     settings the snapshot kept, with a call's change to one the macro lets the model
-    change."""
-    settled = {}
+    change. ``frozen``: the snapshot's values, for the size an older Forge kept there
+    (:func:`stitch_side`)."""
+    settled = stitch_side(frozen)
     for key, held in (references or {}).items():
         value = held.get("value") if isinstance(held, dict) else held
         if isinstance(value, (bool, int, float, str)):

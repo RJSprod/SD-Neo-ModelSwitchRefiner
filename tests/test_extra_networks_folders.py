@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import types
 from pathlib import Path
 
@@ -21,6 +22,7 @@ import pytest
 
 import mc_extra_networks_filter as network_filter
 import mc_extra_networks_folders as preset_folders
+import mc_extra_networks_folders_ui as folders_ui
 
 
 def make_network_tree(root: Path) -> dict:
@@ -368,6 +370,64 @@ class TestTheFolderButtons:
 
 
 # ------------------------------------------------------------ the attachment
+
+
+class TestAPresetWithANameOfItsOwn:
+    """Forge Neo 2.34 names its UI Presets (``Krea-2-Turbo``), several to an architecture,
+    where a preset had been the architecture (``krea``): folders assigned before the
+    update matched no preset any more, and every browser showed every network."""
+
+    @pytest.fixture
+    def named(self, monkeypatch):
+        preset = lambda arch: types.SimpleNamespace(arch=arch)  # noqa: E731
+        monkeypatch.setitem(sys.modules, "modules_forge.main_entry", types.SimpleNamespace(
+            ALL_PRESETS={"Krea-2-Turbo": preset("krea"), "Krea-2": preset("krea"), "SDXL": preset("xl")}))
+
+    def test_it_shows_its_architectures_folders(self, chosen, named, tmp_path):
+        store = chosen("Krea-2-Turbo")
+        rules = [preset_folders.Rule(str(tmp_path / "krea"), True)]
+        store.set_rules("krea", "lora", rules)
+
+        assert network_filter.active_rules("lora") == rules
+        assert network_filter.rules_for("Krea-2", "lora") == rules
+        assert network_filter.rules_for("SDXL", "lora") is None
+
+    def test_folders_of_its_own_come_first(self, chosen, named, tmp_path):
+        store = chosen("Krea-2-Turbo")
+        shared_rules = [preset_folders.Rule(str(tmp_path / "krea"), True)]
+        own = [preset_folders.Rule(str(tmp_path / "turbo"), True)]
+        store.set_rules("krea", "lora", shared_rules)
+        store.set_rules("Krea-2-Turbo", "lora", own)
+
+        assert network_filter.active_rules("lora") == own
+        assert network_filter.rules_for("Krea-2", "lora") == shared_rules
+        assert preset_folders.assigned_as("Krea-2-Turbo") == "Krea-2-Turbo"
+
+    def test_the_page_offers_the_architecture_and_opens_on_it(self, chosen, named):
+        chosen("Krea-2-Turbo").set_rules("My own", "lora", [preset_folders.Rule("/x", True)])
+        names = preset_folders.preset_names()
+
+        assert "krea" in names and "My own" in names and "Krea-2-Turbo" not in names
+        assert len(names) == len(set(names))
+        assert preset_folders.assigned_as("Krea-2-Turbo") == "krea"
+
+    def test_the_page_says_whose_folders_the_preset_shows(self, chosen, named):
+        chosen("Krea-2-Turbo")
+        note = folders_ui._active_note()
+
+        assert "<b>Krea-2-Turbo</b>" in note and "assigned to <b>krea</b>" in note
+
+    def test_an_older_forges_preset_is_its_own_architecture(self, chosen, monkeypatch):
+        monkeypatch.setitem(sys.modules, "modules_forge.main_entry", types.SimpleNamespace())
+        chosen("krea")
+
+        assert preset_folders.architecture_of("krea") == "krea"
+        assert preset_folders.assigned_as("krea") == "krea"
+        assert "assigned to <b>" not in folders_ui._active_note()
+
+    def test_a_name_forge_does_not_know_is_its_own(self, named):
+        assert preset_folders.architecture_of("krea") == "krea"
+        assert preset_folders.architecture_of("") == ""
 
 
 class TestAttachingToForge:

@@ -386,9 +386,10 @@ def _from_folders(entry) -> str:
         store = folders.get_store()
         filename = str(getattr(entry, "filename", "") or "")
         held = set()
-        for preset, family in PRESET_FAMILY.items():
+        for preset in store.presets_in_use():
+            family = PRESET_FAMILY.get(folders.architecture_of(preset))
             rules = store.rules(preset, "lora")
-            if rules and folders.file_allowed(filename, rules):
+            if family and rules and folders.file_allowed(filename, rules):
                 held.add(family)
         return held.pop() if len(held) == 1 else ""
     except Exception:
@@ -506,7 +507,8 @@ def _held_by_another_preset(entry, preset: str) -> str:
             return ""
         store = folders.get_store()
         for other in store.presets_in_use():
-            if other == preset or PRESET_FAMILY.get(other) == PRESET_FAMILY.get(preset, "-"):
+            arch = folders.architecture_of(other)
+            if arch == preset or PRESET_FAMILY.get(arch) == PRESET_FAMILY.get(preset, "-"):
                 continue
             if folders.file_allowed(filename, store.rules(other, "lora")):
                 return other

@@ -431,6 +431,51 @@ class Forge:
         return [image] if self.pictures is None else self.pictures
 
 
+class TestAMacroTakenOnAnOlderForge:
+    """One taken before a Forge update runs after it (Forge Neo 2.29 to 2.34)."""
+
+    FROZEN = {"values": [True, {"$": "skip"}, 512],
+              "descriptors": [{"script": "ImageStitch Integrated", "arg": 0, "label": "ImageStitch Integrated"},
+                              {"script": "ImageStitch Integrated", "arg": 1, "label": ""},
+                              {"script": "ImageStitch Integrated", "arg": 2, "label": "Maximum Side Length"}]}
+
+    def run(self, key, monkeypatch, *, held, now, family="moss"):
+        import mc_plus_forge
+
+        forge = Forge(monkeypatch)
+        monkeypatch.setattr(mc_plus_forge, "references_now", lambda family: dict(now))
+        name = family + ".edit"
+        record = macros.create(target="txt2img", family=family, kind="edit", name=name, stitch=True,
+                               settings=dict(SETTINGS, references=held, frozen=self.FROZEN))
+        stop = threading.Event()
+        try:
+            jobs._run_forge({"id": "j1"}, record, "a cat", {}, None, stop, seed=7)
+        except jobs.Refused as said:
+            return forge, str(said)
+        return forge, ""
+
+    def test_imagestitchs_own_size_is_handed_to_forge(self, key, monkeypatch):
+        forge, said = self.run(key, monkeypatch, family="klein", held={"klein_do_reference": True}, now={})
+        assert said == ""
+        assert forge.settings == [{"reference_max_side": 512, "klein_do_reference": True}]
+
+    def test_a_reference_setting_forge_added_since_and_leaves_off_is_said(self, key, monkeypatch):
+        """2.29 had no ``moss_do_reference``: its snapshot holds none, and Forge's default
+        since would make the picture without looking at the one it is given."""
+        forge, said = self.run(key, monkeypatch, held={}, now={"moss_do_reference": {"value": "Disable"}})
+        assert "MOSS-Image's Reference Method" in said and forge.runs == []
+
+    def test_one_it_added_and_the_settings_page_has_on_runs(self, key, monkeypatch):
+        forge, said = self.run(key, monkeypatch, held={},
+                               now={"moss_do_reference": {"value": "Moss-Image-Edit"}})
+        assert said == "" and len(forge.runs) == 1
+
+    def test_one_the_snapshot_holds_is_its_own(self, key, monkeypatch):
+        forge, said = self.run(key, monkeypatch, held={"moss_do_reference": "ai-toolkit"},
+                               now={"moss_do_reference": {"value": "Disable"}})
+        assert said == "" and forge.settings[0]["moss_do_reference"] == "ai-toolkit"
+
+
 class TestAForgeJob:
     def test_it_runs_on_its_macros_model_and_keeps_what_it_made(self, key, monkeypatch, data):
         forge = Forge(monkeypatch)
