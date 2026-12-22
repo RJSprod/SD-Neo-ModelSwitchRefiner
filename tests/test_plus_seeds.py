@@ -580,11 +580,13 @@ class TestAFixedSeedStays:
 
     def test_the_model_is_told_how_and_the_seed_its_thread_has(self, key):
         record = macro("krea.cat", sheet=SHEET, guide="Describe the cat.")
-        note = mc_plus.plus_note(key)
+        # In its reference since 2026-12-22, never in the system prompt.
+        block = mc_plus.guide_block(record, key=key)
         assert ('seed="same" fixes the seed the macro last used here, seed="@image.N" or '
                 '"@video.N" the seed that picture or video was made with, and a number that number. '
                 "A fixed seed stays for every later run of that macro in this conversation, until a "
-                'call gives seed="new"') in note
+                'call gives seed="new"') in block
+        assert mc_plus.SEED_RULE not in mc_plus.plus_note(key)
 
         def said(found):
             # Its settings, as they go with a message that names it and asks about its seed.
@@ -595,7 +597,8 @@ class TestAFixedSeedStays:
         assert "seed=1234 (fixed in this conversation)" in said(record)
         # Only a message that asks about a seed is told the thread's (2026-12-12).
         found = mc_plus.decide(key, [message("user", "@krea.cat a cat")], "send")
-        assert "1234" not in found["guides"] and "seed=" not in found["guides"]
+        assert "1234" not in found["guides"] and "seed=1234" not in found["guides"]
+        assert "As the user asked" not in found["guides"]
         found = mc_plus.decide(key, [message("user", "@krea.cat a cat, which seed is it on?")], "send")
         assert "seed=1234 (fixed in this conversation)" in found["guides"]
         mc_plus.fix_seed(key, record["id"], -1)

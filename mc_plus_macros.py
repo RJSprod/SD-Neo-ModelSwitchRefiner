@@ -92,7 +92,10 @@ KIND_LABELS = {
     VIDEO: "New video",
     FRAME_VIDEO: "First frame to video",
 }
-"""The four kinds of request the model is told about, in its words."""
+"""The four kinds of request, as the page names them."""
+KIND_WORDS = {IMAGE: "new image", EDIT: "image edit", VIDEO: "new video",
+              FRAME_VIDEO: "first frame to video"}
+"""What each kind of macro makes, as its note says it (``mc_plus.macro_note``)."""
 STITCH_LABEL = "Reference to image"
 """What a Txt2Img edit through ImageStitch is called on screen: its picture goes in as
 the edit model's reference (2026-12-10: "Krea and Moss reference to image via image
@@ -238,6 +241,15 @@ def picture_limit(record: dict) -> int:
     if record.get("target") == WANGP:
         return 1
     return PICTURE_LIMITS.get(record.get("family"), 1)
+
+
+def note_words(record: dict) -> dict:
+    """What a macro's editor builds its note from as you change it, as
+    ``mc_plus.macro_note`` does: its model's name, the words of each kind and how many
+    pictures an edit of it reads."""
+    record = record or {}
+    return {"family": FAMILIES.get(record.get("family"), str(record.get("family") or "")),
+            "kinds": dict(KIND_WORDS), "limit": picture_limit(record)}
 
 
 def default_guide(family: str, kind: str, stitch: bool = False) -> str:
@@ -957,6 +969,12 @@ def public(record: dict) -> dict:
     shown["picture_limit"] = picture_limit(record) if takes_pictures(record) else 0
     shown["makes_video"] = record["kind"] in MAKES_VIDEO
     shown["kinds"] = list(kinds_for(record["target"], record["stitch"]))
+    # Its note, as the model's list of macros has it, and what its editor builds the note
+    # from as you change it (mc_plus.macro_note).
+    import mc_plus
+
+    shown["note"] = mc_plus.macro_note(record)
+    shown["note_words"] = note_words(record)
     # What its runs put round the prompt: its own literals, or an older macro's boxes.
     shown["literals"] = literals_of(record)
     # What Use system default and Use my default put in its box, for each kind it may be

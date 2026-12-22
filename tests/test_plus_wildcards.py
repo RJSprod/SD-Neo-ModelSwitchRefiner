@@ -247,26 +247,50 @@ class TestTheSwitch:
         assert mc_plus.state(key)["bbox"] is False
 
 
-class TestTheSystemPromptsNote:
-    def test_it_says_what_a_wildcard_line_is(self, plus):
-        macro("krea.cat")
-        note = mc_plus.plus_note(plus)
-        assert "[wildcard NAME: ...]" in note and "do not write it again" in note
-        assert mc_plus_layout.NOTE not in note
+class TestTheRulesWithTheMessage:
+    """2026-12-22: the rules of a wildcard and of BBox go with the message being answered,
+    never in the system prompt ("can we make the model aware before a reply but not at the
+    top of the cache?")."""
 
-    def test_with_bbox_on_it_shows_the_layout_and_marks_the_macros_that_take_one(self, plus):
+    def test_a_message_that_draws_a_wildcard_is_told_what_its_line_is(self, plus):
+        macro("krea.cat")
+        assert mc_plus.WILDCARD_RULE not in mc_plus.plus_note(plus)
+        drawn = [entry("kangles", "low angle")]
+        found = mc_plus.decide(plus, [message("user", "@wildcard.kangles a knight", drawn)], "send")
+        assert mc_plus.WILDCARD_RULE in found["guides"]
+        assert "[wildcard NAME: ...]" in mc_plus.WILDCARD_RULE
+        assert "do not write it again" in mc_plus.WILDCARD_RULE
+        plain = mc_plus.decide(plus, [message("user", "a knight")], "send")
+        assert mc_plus.WILDCARD_RULE not in plain["guides"]
+
+    def test_with_bbox_on_the_message_has_the_layout_and_the_macros_that_take_one(self, plus):
         macro("krea.cat")
         macro("moss.edit", target="img2img", family="moss", kind="edit")
         macro("krea.fixed", prompt={"mode": "fixed", "text": "a cat"})
         mc_plus.set_state(plus, bbox=True)
         note = mc_plus.plus_note(plus)
-        assert mc_plus_layout.NOTE in note
-        lines = note.splitlines()
-        image = next(line for line in lines if line.startswith("- new image"))
-        assert "@krea.cat (Krea 2; layout)" in image
-        assert "@krea.fixed (Krea 2; fixed prompt)" in image
-        edit = next(line for line in lines if line.startswith("- image edit"))
-        assert "layout" not in edit
+        assert "[Layouts]" not in note and "layout" not in note.split("The user's macros")[1]
+        found = mc_plus.decide(plus, [message("user", "a knight with a box for his sword")], "send")
+        assert found["guides"].startswith(mc_plus_layout.NOTE)
+        # A fixed prompt takes no prompt, so no layout.
+        assert "\nThe macros that take a layout: @krea.cat." in found["guides"]
+
+    def test_with_bbox_off_a_thread_that_wrote_layouts_is_told_to_write_words(self, plus):
+        macro("krea.cat")
+        mc_plus.set_state(plus, bbox=False)
+        plain = mc_plus.decide(plus, [message("user", "a knight")], "send")
+        assert "[Layouts]" not in plain["guides"]
+        history = [message("user", "a knight"),
+                   message("assistant", '<macro name="krea.cat">{"caption": "a knight"}</macro>'),
+                   message("user", "now a dragon")]
+        found = mc_plus.decide(plus, history, "send")
+        assert found["guides"].startswith(mc_plus_layout.OFF_NOTE)
+
+    def test_turning_bbox_on_or_off_changes_no_system_prompt(self, plus):
+        macro("krea.cat")
+        before = mc_plus.plus_note(plus)
+        mc_plus.set_state(plus, bbox=True)
+        assert mc_plus.plus_note(plus) == before
 
     def test_the_refine_pass_asks_for_a_layout_when_the_job_takes_one(self):
         record = macro("krea.cat", guide="Describe the cat.")

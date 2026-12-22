@@ -532,14 +532,14 @@ In a Conversation+ thread, the model's system prompt gains a part about pictures
 
 - nothing is made unless its reply calls a macro, and describing a picture in words makes nothing;
 - how a call is written, with an example;
-- each of the four kinds and the macros of that kind: name, About, "needs a picture" for a first frame to video, "takes pictures, or none" for an image edit and how many pictures it reads, "fixed prompt", "layout" while **BBox** is on, and the settings it may set;
-- that every other setting is locked until you tick it in **Settings**;
+- each macro's note, one line made from it: name, kind, model, About, and "fixed prompt", an edit's picture count, or "needs a picture". The editor shows it under **About**;
+- that a call changes a setting only where the macro's reference allows and you ask;
 - to never invent a macro or call one that is not listed;
 - when no macro fits, to say so and suggest **Snapshot as macro**;
 - to ask for a picture rather than call a macro that needs one when none was given;
-- how wildcard lines, objects and added LoRAs read (see their sections).
+- that objects and added LoRAs exist (see their sections).
 
-A macro's guide is not in that list. It goes with your message only when the message uses that macro.
+A macro's reference -- its guide, what it may change, its sizes, its seed -- is never in it. It goes with your message when it names the macro or a picture or video the macro made is in play, and as a chosen macro's call starts. **BBox**'s, a wildcard's and an object's rules go with the message too.
 
 ### The five ways
 

@@ -509,8 +509,21 @@ class TestReadOnce:
 
 
 class TestWhatTheModelIsTold:
-    def test_the_note_is_in_every_conversation_plus_prompt(self, plus):
-        assert objects.NOTE in mc_plus.plus_note(plus)
+    def test_the_system_prompt_names_it_and_its_message_has_the_whole_note(self, plus):
+        # 2026-12-11: "This @object tool should be defined somewhere teh same as the other
+        # in the hidden system prompt"; 2026-12-22: the whole of it with the message that
+        # uses it, so the cache holds a line.
+        note = mc_plus.plus_note(plus)
+        assert mc_plus.OBJECTS_LINE in note and objects.NOTE not in note
+        assert "@object.info.FILE" in mc_plus.OBJECTS_LINE
+        rules = mc_plus.message_rules(plus, Message(role="user", versions=["read @object.manual.txt"]),
+                                      False)
+        assert objects.NOTE in rules
+        plain = mc_plus.message_rules(plus, Message(role="user", versions=["a cat"]), False)
+        assert objects.NOTE not in plain
+        info = mc_plus.message_rules(plus, Message(role="user", versions=["@image.2.info again"]),
+                                     False)
+        assert objects.NOTE in info
 
     def test_it_says_the_model_cannot_search(self):
         assert "You cannot list, search or open objects" in objects.NOTE

@@ -20,7 +20,6 @@ import pytest
 import mc_llm_paths
 import mc_plus
 import mc_plus_macros as macros
-import mc_plus_objects
 import mc_plus_size
 from mc_llm_conversation_store import Key
 from prompt_master.chat.history import Message
@@ -410,22 +409,57 @@ class TestTheSystemPromptsNote:
         macro("krea.cat")
         assert mc_plus.plus_note(key) == ""
 
-    def test_the_four_kinds_the_macros_for_each_and_what_to_do_when_none_fits(self, plus):
+    def test_each_macro_a_note_and_what_to_do_when_none_fits(self, plus):
+        # 2026-12-22: a note a macro -- its name, what it makes, its model, its About, and a
+        # fixed prompt, how many pictures an edit reads or that it needs one -- taken from
+        # the macro, never written by the model.
         macro("krea.cat", label="Cats in Krea 2")
         macro("moss.edit", target="img2img", family="moss", kind="edit",
               prompt={"mode": "fixed", "text": "make it night"})
         note = mc_plus.plus_note(plus)
         lines = note.splitlines()
         assert lines[0] == "[Pictures and videos]"
-        assert "- new image: @krea.cat (Krea 2: Cats in Krea 2)" in lines
-        assert ("- image edit (takes pictures, or none): @moss.edit (MOSS-Image; reads up to 4 "
-                "pictures; fixed prompt)") in lines
-        assert "- new video: none" in lines
-        assert "- first frame to video (needs a picture): none" in lines
+        assert '- @krea.cat: new image, Krea 2, "Cats in Krea 2"' in lines
+        assert "- @moss.edit: image edit, MOSS-Image, up to 4 pictures, fixed prompt" in lines
         assert '<macro name="NAME">the prompt for its model</macro>' in note
         assert "Snapshot as macro" in note
         assert "Never invent a macro" in note
         assert "ask for one" in note
+
+    def test_with_no_macros_the_list_says_so(self, plus):
+        assert "- none yet" in mc_plus.plus_note(plus).splitlines()
+
+    def test_a_note_says_a_first_frame_needs_a_picture_and_an_sdxl_edit_reads_one(self):
+        frame = {"name": "ltx.go", "kind": "frame_video", "family": "ltx23", "target": "wangp",
+                 "label": "", "prompt": {"mode": "model"}}
+        assert mc_plus.macro_note(frame) == "@ltx.go: first frame to video, LTX 2.3, needs a picture"
+        edit = {"name": "xl.fix", "kind": "edit", "family": "sdxl", "target": "img2img",
+                "label": "  two   spaces ", "prompt": {"mode": "model"}}
+        assert mc_plus.macro_note(edit) == '@xl.fix: image edit, SDXL, "two spaces", 1 picture'
+
+    def test_it_never_holds_a_macros_settings_sizes_or_guide(self, plus):
+        # 2026-12-22: "having every width and height possible for a macro in the cache is a
+        # waste! The how to prompt doesnt even need to be there."
+        macro("krea.cat", guide="Describe the cat in detail.", sheet=SHEET,
+              editable=["size", "steps", "seed"])
+        note = mc_plus.plus_note(plus)
+        assert "Describe the cat" not in note
+        assert "1024x1024" not in note and "Its sizes" not in note
+        assert "you may set" not in note and "steps" not in note
+        assert 'seed="same"' not in note
+        assert mc_plus.SIZE_RULE not in note and mc_plus.SEED_RULE not in note
+
+    def test_ticking_a_setting_or_changing_a_guide_or_bbox_leaves_it_as_it_was(self, plus):
+        # So llama-server's cache of the conversation holds: only adding, removing or
+        # renaming a macro, or a change of its About, kind or fixed prompt, changes it.
+        record = macro("krea.cat", guide="Describe the cat.", sheet=SHEET, editable=[])
+        before = mc_plus.plus_note(plus)
+        macros.update(record["id"], {"editable": ["size", "seed", "steps"],
+                                     "guide": "Something else entirely."})
+        mc_plus.set_state(plus, bbox=True)
+        assert mc_plus.plus_note(plus) == before
+        macros.update(record["id"], {"label": "Cats"})
+        assert mc_plus.plus_note(plus) != before
 
     def test_a_call_is_asked_for_plainly_with_an_example(self, plus):
         macro("moss.night", target="img2img", family="moss", kind="edit",
@@ -907,36 +941,17 @@ class TestACallsSettings:
 
 
 class TestWhatTheModelIsToldOfTheSettings:
-    def test_the_list_says_what_each_macro_lets_the_model_set(self, plus):
-        cat = macro("krea.cat", sheet=SHEET, editable=["size", "steps", "sampler", "seed", "cfg_scale"])
+    def test_the_system_prompt_says_a_setting_goes_only_where_the_reference_allows(self, plus):
+        macro("krea.cat", sheet=SHEET, editable=["size", "steps", "sampler", "seed", "cfg_scale"])
         macro("krea.dog", sheet=SHEET, editable=[])
-        lines = mc_plus.plus_note(plus).splitlines()
-        # With the sizes its size may be, by area (mc_plus_size).
-        assert ("- new image: @krea.cat (Krea 2; you may set size, steps, sampler, seed, cfg_scale; "
-                "its sizes " + mc_plus_size.model_line(cat, " / ") + "), @krea.dog (Krea 2)") in lines
-        assert "1 MP: 1024x1024 (1:1), 1152x896 (4:3)" in mc_plus_size.model_line(cat, " / ")
-        (said,) = [line for line in lines if line.startswith("A macro runs at the settings it was saved with.")]
-        assert '<macro name="NAME" size="...">the prompt</macro>' in said
-
-    def test_its_example_names_a_setting_that_is_ticked(self, plus):
-        # An example that named an unticked setting would only teach the model to write it.
-        # (What it is told of objects says how a macro of a picture's settings, whose seed
-        # is always its to set, takes one: the list's own lines are the ones asked here.)
-        macro("krea.dog", sheet=SHEET, editable=["sampler"])
         note = mc_plus.plus_note(plus)
-        assert '<macro name="NAME" sampler="...">the prompt</macro>' in note
-        listed = note.replace(mc_plus_objects.NOTE, "")
-        assert "steps=" not in listed and "seed=" not in listed
-
-    def test_a_list_where_nothing_may_be_set_says_a_call_carries_nothing_else(self, plus):
-        macro("krea.dog", sheet=SHEET, editable=[])
-        macro("krea.cat", sheet=SHEET, editable=[])
-        note = mc_plus.plus_note(plus)
-        listed = note.replace(mc_plus_objects.NOTE, "")
-        assert "you may set" not in listed and "steps=" not in listed and "seed=" not in listed
         assert ("A macro runs at the settings it was saved with: a call carries its name, its "
-                "prompt and its pictures, and nothing else. Its settings are locked: only the user "
-                "can unlock one, in the macro's Settings list.") in note.splitlines()
+                "prompt and its pictures, and a setting only where the macro's reference says you "
+                "may change it and the user asks for a different one. Never change a setting the "
+                "user did not ask for.") in note.splitlines()
+        # The list says nothing of them: they are each macro's reference's to say.
+        listed = note.replace(mc_plus.OBJECTS_LINE, "")
+        assert "steps=" not in listed and "seed=" not in listed and "you may set" not in listed
 
     def test_a_macros_settings_go_with_its_guide_by_name_and_as_they_are_now_when_asked(self):
         record = macro("krea.cat", guide="Describe the cat.", sheet=SHEET,
@@ -951,19 +966,31 @@ class TestWhatTheModelIsToldOfTheSettings:
         # What it may not change: here none of the main ones, so the rest are counted.
         assert lines[3] == "Every other setting it has is locked (2)."
         assert lines[4] == mc_plus.LOCKED_WORDS
-        assert lines[5] == 'Call it in your reply as <macro name="krea.cat">the prompt</macro>.'
-        assert len(lines) == 6
+        # How a size and a seed are written, and its sizes, by area (2026-12-22: in its
+        # reference, never in the system prompt).
+        assert lines[5] == mc_plus.SIZE_RULE
+        assert lines[6] == "Its sizes, by area: " + mc_plus_size.model_line(record) + "."
+        assert "1 MP: 1024x1024 (1:1), 1152x896 (4:3)" in lines[6]
+        assert lines[7] == mc_plus.SEED_RULE
+        assert lines[8] == 'Call it in your reply as <macro name="krea.cat">the prompt</macro>.'
+        assert len(lines) == 9
         # Asked about its sampler and its size: their values, a choice with what it may be,
-        # and the sizes it may choose, by area, which the user's words pick from.
+        # and the sizes it may choose, by area, once.
         lines = mc_plus.guide_block(record, asked=mc_plus.asked_in("a bigger one, another sampler")).splitlines()
         assert lines[5] == ('As the user asked, as they are now: size="1024x768"; '
                             'sampler="Euler" (one of: Euler, DPM++ 2M).')
         assert lines[6] == "Its sizes, by area: " + mc_plus_size.model_line(record) + "."
-        assert lines[7] == 'Call it in your reply as <macro name="krea.cat">the prompt</macro>.'
+        assert lines[7] == mc_plus.SIZE_RULE
+        assert lines[8] == mc_plus.SEED_RULE
+        assert sum(line.startswith("Its sizes") for line in lines) == 1
+        assert lines[9] == 'Call it in your reply as <macro name="krea.cat">the prompt</macro>.'
         # The refine pass writes the prompt alone: it is told nothing of settings.
         refine = mc_plus.refine_instruction(record, "a cat")
         assert "You may change" not in refine and "locked" not in refine
-        assert "You may change" not in mc_plus.guide_block(macro("krea.dog", sheet=SHEET, editable=[]))
+        assert mc_plus.SIZE_RULE not in refine
+        dog = mc_plus.guide_block(macro("krea.dog", sheet=SHEET, editable=[]))
+        assert "You may change" not in dog and mc_plus.SIZE_RULE not in dog
+        assert mc_plus.SEED_RULE not in dog
 
     def test_a_wangp_macros_settings_are_said_with_wangps_word_for_them(self):
         sheet = macros.wangp_sheet({"num_inference_steps": 8, "video_length": 121, "seed": -1})

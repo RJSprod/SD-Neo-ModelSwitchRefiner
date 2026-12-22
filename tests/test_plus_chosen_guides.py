@@ -93,7 +93,10 @@ def reply_jobs(conversation) -> list:
 class TestWhatTheModelIsTold:
     def test_a_chosen_macro_s_guide_comes_as_its_call_opens(self, plus):
         note = mc_plus.plus_note(key_of(plus))
-        assert "how to prompt it comes the moment you write" in note
+        assert ("Its reference -- how to prompt it, what you may change, its sizes -- comes with "
+                "the user's message when they name it, or when a picture or video it made is in "
+                'play; and the moment you write <macro name="NAME" when you choose one '
+                "yourself") in note
         assert "nothing rewrites it" in note
         assert "you are then asked" not in note
 
@@ -133,6 +136,11 @@ class TestTheChosenGuide:
         macro("krea.cat")
         guide = mc_plus.chosen_guide(key_of(plus), "krea.cat", bbox=True)
         assert guide.endswith(mc_plus_layout.LAYOUT_REMINDER + "\n</guide>")
+        # And one a message brings, before the line that says how to call it.
+        block = mc_plus.guide_block(macros.get("krea.cat"), bbox=True).splitlines()
+        assert block[-2:] == [mc_plus_layout.LAYOUT_REMINDER,
+                              'Call it in your reply as <macro name="krea.cat">the prompt</macro>.']
+        assert mc_plus_layout.LAYOUT_REMINDER not in mc_plus.guide_block(macros.get("krea.cat"))
 
     def test_none_for_a_fixed_prompt_or_no_macro(self, plus):
         macro("krea.fixed", prompt={"mode": macros.FIXED, "text": "a red barn"})

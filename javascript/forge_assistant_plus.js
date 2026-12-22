@@ -10432,6 +10432,48 @@
         return {node, draw, read};
     }
 
+    /** A macro's note, read-only under its About, as the model's list of macros has it --
+     *  its name, what it makes, its model, its About, and a fixed prompt, how many
+     *  pictures an edit reads or that it needs one (`mc_plus.macro_note`) -- drawn again
+     *  as the form changes, from `model.note_words`. Never written by the model; nothing
+     *  to edit (2026-12-22: "The macro notes should not be written by the LLM, it just
+     *  needs to be extracted content from the full macro"). */
+    function noteOf(model, after, fields) {
+        const words = model && model.note_words;
+        if (!words || typeof words !== "object" || !after) return null;
+        const row = docMake("div", "mc-plus-field mc-plus-note");
+        row.appendChild(docMake("span", "mc-plus-field-label", "Its note"));
+        const line = docMake("div", "mc-plus-note-line");
+        row.appendChild(line);
+        row.appendChild(docMake("span", "mc-plus-hint",
+                                "What the model reads of it when choosing a macro. How to prompt it, "
+                                + "its settings and its sizes go to the model only while it is used."));
+        const warn = docMake("span", "mc-plus-hint mc-plus-note-warn",
+                             "No About yet: the model tells this macro from the others by its name alone.");
+        row.appendChild(warn);
+        after.after(row);
+        const kinds = words.kinds || {};
+        const draw = () => {
+            const kind = String(fields.kind.value || "");
+            const about = String(fields.label.value || "").trim().replace(/\s+/g, " ");
+            const parts = [kinds[kind] || kind, String(words.family || "")];
+            if (about) parts.push("\"" + about + "\"");
+            const limit = Number(words.limit) || 1;
+            if (kind === "edit") parts.push(limit > 1 ? "up to " + limit + " pictures" : "1 picture");
+            else if (kind === "frame_video") parts.push("needs a picture");
+            if (fields.fixed.checked) parts.push("fixed prompt");
+            line.textContent = "@" + (String(fields.name.value || "").trim() || "name") + ": "
+                + parts.filter(Boolean).join(", ");
+            warn.hidden = !!about;
+        };
+        [fields.name, fields.label, fields.kind, fields.writes, fields.fixed].forEach((node) => {
+            node.addEventListener("input", draw);
+            node.addEventListener("change", draw);
+        });
+        draw();
+        return row;
+    }
+
     /** One macro's form: name, label, kind, prompt, size, LoRAs, settings and guide.
      *  `model` is a macro, or a snapshot's answer; `options.retake`, a macro's own
      *  Retake snapshot. Answers `{node, read(), dirty(), setSettings(sheet, editable)}`. */
@@ -10475,7 +10517,7 @@
         label.maxLength = 120;
         label.value = String(model.label || "");
         label.placeholder = "What it is for, in a few words (the model reads this)";
-        field("About", label);
+        const aboutRow = field("About", label);
 
         const kinds = (model.kinds || []).map((item) => (typeof item === "string"
             ? {value: item, label: catalog.kinds[item] || item} : item));
@@ -10517,6 +10559,7 @@
         fixed.addEventListener("change", showFixed);
         showFixed();
         field("Prompt", modes);
+        noteOf(model, aboutRow, {name, label, kind, writes, fixed});
 
         // A Forge macro's own literals, put round the prompt exactly as written whatever the
         // model writes (mc_plus_forge.prepared): a LoRA's trigger words, a __wildcard__.

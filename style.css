@@ -16060,6 +16060,18 @@ div.form > div.mc-lv-launch {
     font-size: 0.82em;
     color: var(--body-text-color-subdued, inherit);
 }
+/* A macro's note, as the model's list of macros has it: read-only, under its About. */
+.mc-sheet-plus .mc-plus-note-line {
+    padding: 6px 10px;
+    border-radius: var(--radius-sm, 6px);
+    border: 1px dashed var(--border-color-primary, currentColor);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+.mc-sheet-plus .mc-plus-note-warn { color: var(--color-accent, inherit); }
+.mc-sheet-plus .mc-plus-note-warn[hidden] { display: none; }
 .mc-sheet-plus .mc-plus-name {
     display: flex;
     align-items: center;

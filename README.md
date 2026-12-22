@@ -5993,12 +5993,27 @@ There are four kinds, the four kinds of request the model is told about:
 | a new video | WanGP |
 | first frame to video | WanGP |
 
-**What the model is told.** A Conversation+ thread's system prompt ends with the
-list of your macros by kind, and how to call one. When nothing fits, the model
+**What the model is told.** A Conversation+ thread's system prompt ends with
+how to call a macro and a **note** of each macro, one line taken from the macro
+as saved -- its name, what it makes, its model, its About, and a fixed prompt,
+how many pictures an edit reads or that it needs one (`@moss.fix: image edit,
+MOSS-Image, "Fixes", up to 4 pictures`) -- never written by the model, and shown
+read-only under **About** in the macro's editor. When nothing fits, the model
 says so and suggests Snapshot as macro; it never makes up a macro, and it asks
-for a picture a macro needs. A macro's **guide** (how its model wants to be
-prompted) is never in the system prompt, so editing a guide never breaks the
-cache. The guide goes with a message that names the macro or pins it. A macro
+for a picture a macro needs. A macro's **reference** -- its guide (how its model
+wants to be prompted), what it lets the model change, its sizes and how a seed
+is fixed -- is never in the system prompt, so editing any of it, ticking a
+setting or turning BBox on or off never breaks the cache (2026-12-22: "we dont
+need all that sitting in the cache!"). The reference goes with a message that
+names the macro or pins it, and with one while a picture or video the macro made
+is in play -- one you attach or name, your last attachments, or what the last
+reply made -- so the model has it before it replies (2026-12-22: "if i mention
+macro(s) or attach an image(s) created by a macro, I'd like its full content
+handed to the LLM before it replies"). BBox's rules go with the message being
+answered too: while it is on, the layout's shape and the macros that take one;
+off, in a thread that wrote layouts, a line saying to write plain words; a
+wildcard's and `@object`'s rules go with the message that has one
+([docs/28 §101](docs/28-conversation-plus.md)). A macro
 the model chooses itself gets its guide the moment the reply writes
 `<macro name="NAME"`: the reply stops there, the guide goes on its wire just
 before the call, and the reply goes on and finishes the call written that way
@@ -8560,19 +8575,19 @@ read again in the background (*Updating cache…*), so the next message reads on
 A job waiting for **Run** under Ask first does not hold it back. A re-roll's giving back
 that is waiting is not replaced; the reading comes after it.
 
-**A Conversation+ thread is read again when its macros or BBox change** (2026-12-18,
+**A Conversation+ thread is read again when its macros change** (2026-12-18,
 from the user's logs: a macro saved and two deleted cost the next reply 28.8 s reading
-25,676 tokens, and BBox turned on 41.2 s reading 36,237; "Fix rereads then merge",
-"Also those BBOX changes too"). A Conversation+ thread's system prompt ends with the
-list of your macros and, with BBox on, the layout's rule, so a change of either is a
-change at the front of every later prompt. Four seconds after the last such change -- a
-macro saved, renamed or deleted; BBox, or Conversation+ itself, turned on or off -- the
-thread is read again in the background (*Updating cache…*) if what its system prompt
-ends with is not what its cache was read with, so the next message reads only itself.
-A burst of changes is one reading. A change of the macros reads the Conversation+ thread
-that last sent a message, a switch its own thread; a change the list does not show -- a
-guide, LoRAs, literals -- reads nothing, and with no model running there is no cache to
-keep ([docs/07 §87](docs/07-llm-studio.md)).
+25,676 tokens; "Fix rereads then merge"). A Conversation+ thread's system prompt ends
+with a note of each of your macros, so adding, removing or renaming one, or changing its
+About, kind or fixed prompt, is a change at the front of every later prompt. Four seconds
+after the last such change -- or Conversation+ itself turned on or off -- the thread is
+read again in the background (*Updating cache…*) if what its system prompt ends with is
+not what its cache was read with, so the next message reads only itself. A burst of
+changes is one reading. A change of the macros reads the Conversation+ thread that last
+sent a message, a switch its own thread; a change the notes do not show -- a guide,
+ticks, sizes, LoRAs, literals -- reads nothing, and since 2026-12-22 neither does BBox,
+whose rules go with the message; with no model running there is no cache to keep
+([docs/07 §87](docs/07-llm-studio.md)).
 
 **Kept on a RAM disk, or nowhere** (2026-12-17: "rebuild our cache handling so that it
 never writes to SSD. There should be a toggle to decide whether or not I want to save

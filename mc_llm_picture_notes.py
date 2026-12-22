@@ -707,7 +707,7 @@ def _made_by(key, message) -> list:
             if by_number.get(number)]
 
 
-def in_play(key, history, going) -> list:
+def in_play(key, history, going, referred=None) -> list:
     """``[(word, records)]``: the pictures whose notes go with the message at ``going``
     (2026-12-19: "I want the LLM last reply and its image notes to be in cache, but no
     earlier"; then "the last attachments that I gave are always there in full"): your last
@@ -716,8 +716,9 @@ def in_play(key, history, going) -> list:
     the message's words name (:mod:`mc_plus_refer`: *my last image*, *2 messages ago*, and
     when it names none what it may work from), then the message's own, each once; at most
     :data:`MAX_IN_PLAY`, the message's own always among them, then your last attachments,
-    and those its words name before the last exchange's."""
-    return [(word, records) for word, records, _ in _playing(key, history, going)]
+    and those its words name before the last exchange's. ``referred``: what the message's
+    words name, when it has been read already (:func:`_referred`)."""
+    return [(word, records) for word, records, _ in _playing(key, history, going, referred)]
 
 
 def _referred(key, history, going) -> dict:
