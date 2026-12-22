@@ -2149,7 +2149,7 @@ def guide_block(record: dict, settings: bool = True, key=None, asked=frozenset()
     and a seed are written while it may set them, with its sizes (:func:`setting_rules`),
     and the values and LoRAs your message ``asked`` about, as ``key``'s thread has them;
     with ``bbox``, for a macro whose model reads a layout, that its prompt is one
-    (:data:`mc_plus_layout.LAYOUT_REMINDER`)."""
+    (:func:`mc_plus_layout.reminder`)."""
     import mc_plus_layout
     import mc_plus_macros
 
@@ -2161,7 +2161,7 @@ def guide_block(record: dict, settings: bool = True, key=None, asked=frozenset()
         lines += setting_rules(record, asked)
         lines += data_lines(record, key, asked, history)
     if bbox and mc_plus_layout.takes_layout(record):
-        lines.append(mc_plus_layout.LAYOUT_REMINDER)
+        lines.append(mc_plus_layout.reminder(record))
     if record["kind"] == mc_plus_macros.REF:
         lines.append(f'Call it in your reply as <macro name="{record["name"]}" picture="@image.N">the '
                      "prompt</macro>, @image.N being the reference picture. For more pictures of the "
@@ -2389,7 +2389,7 @@ def refine_instruction(record: dict, draft: str, layout: bool = False) -> str:
     if layout:
         import mc_plus_layout
 
-        return question + mc_plus_layout.REFINE
+        return question + mc_plus_layout.refine(record)
     return question + "Reply with the prompt alone: no call, no quotes, nothing before or after it."
 
 

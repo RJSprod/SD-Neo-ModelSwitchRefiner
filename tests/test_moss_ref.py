@@ -417,7 +417,55 @@ class TestItsRuns:
             '@ada: new image of the character in a reference picture, MOSS-Image, needs that '
             'picture, as picture="@image.N"')
         assert '<macro name="ada" picture="@image.N">the prompt</macro>' in mc_plus.guide_block(record)
-        assert mc_plus_layout.takes_layout(record) is False
+
+    def test_its_guide_asks_for_tags_and_never_for_an_edit(self, key):
+        # Sentences lost the outfit on the real model, and "change her pose, keep the rest"
+        # made the reference again (docs/31 §8).
+        guide = ada()["guide"]
+        assert "comma-separated tags, no sentences" in guide
+        assert "Never write change, edit, keep, same or reference" in guide
+        assert "Do not describe the face, hair, body or clothes" in guide
+        assert "Example: solo, full body, sitting on a skateboard" in guide
+
+    def test_with_bbox_its_layout_never_says_how_the_person_looks(self, key):
+        record = ada()
+        assert mc_plus_layout.takes_layout(record) is True
+        block = mc_plus.guide_block(record, bbox=True)
+        assert mc_plus_layout.LAYOUT_REMINDER + " " + mc_plus_layout.REF_RULE in block
+        assert "never the face, hair, body or clothes" in mc_plus_layout.REF_RULE
+        # The refine pass: after the rules it amends, and the answer's form last.
+        asked = mc_plus.refine_instruction(record, "she waves", layout=True)
+        assert asked.index(mc_plus_layout.BOXES) < asked.index(mc_plus_layout.REF_RULE)
+        assert asked.endswith(mc_plus_layout.REF_RULE + "\nReply with the JSON alone.")
+        for said in (mc_plus.guide_block(record), mc_plus.refine_instruction(record, "she waves")):
+            assert mc_plus_layout.REF_RULE not in said and mc_plus_layout.LAYOUT_REMINDER not in said
+
+    def test_the_rule_is_a_moss_ref_macros_alone(self, key):
+        plain = macros.create(target="txt2img", family="moss", kind="image", name="plain",
+                              settings=dict(SETTINGS, tab="txt2img"))
+        assert mc_plus_layout.takes_layout(plain) is True
+        assert mc_plus_layout.rule_for(plain) == "" == mc_plus_layout.rule_for(None)
+        assert mc_plus_layout.refine(plain) == mc_plus_layout.REFINE
+        assert mc_plus_layout.REF_RULE not in mc_plus.guide_block(plain, bbox=True)
+
+    def test_a_bbox_run_hands_forge_the_layout_and_the_reference(self, key, monkeypatch):
+        forge_ = Forge(monkeypatch)
+        refs = pictures(key, 1)
+        ada()
+        draft = {"caption": "solo, full body, waving", "background": "a beach", "items": [
+            {"label": "character", "person": 1, "caption": "waving", "box": [100, 100, 400, 950]},
+            {"label": "character", "person": 1, "part": "head", "caption": "laughing",
+             "box": [200, 100, 300, 250]}]}
+        (found,) = jobs.create(key, [call("ada", json.dumps(draft))], [jobs.new_id()],
+                               named=["ada"], pictures=refs, bbox=True)
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["state"] == jobs.DONE
+        (run,) = forge_.prepared
+        written = json.loads(run["prompt"])
+        assert written["bbox_coord_space"] == "abs_centralized"
+        assert [item["caption"] for item in written["items"]] == [
+            "person 1: waving", "person 1's head: laughing"]
+        assert run["layout"] is True and handed(forge_) == [10]
 
     def test_it_is_handed_one_picture_and_says_which_it_left_out(self, key, monkeypatch):
         forge_ = Forge(monkeypatch)

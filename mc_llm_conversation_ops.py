@@ -4012,7 +4012,9 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
                                        or time.monotonic() >= deadline,
                                        macro=named_macro,
                                        macros=() if named_macro or wanted["tool"] != deep.LAYOUT
-                                       else _layout_macros(operation, plan), **more)
+                                       else _layout_macros(operation, plan),
+                                       rules=_layout_rules(operation)
+                                       if wanted["tool"] == deep.LAYOUT else None, **more)
         operation.deep_vision = record
         if (record.looks or wanted["tool"] == deep.LAYOUT or record.spatial
                 or record.operations):
@@ -4129,6 +4131,20 @@ def _layout_macros(operation: Operation, plan: dict) -> list:
         logger.debug("Model Chain: deep vision — the macros a layout can be made into could "
                      "not be read", exc_info=True)
         return []
+
+
+def _layout_rules(operation: Operation) -> dict:
+    """What the layouts of some macros do otherwise than every layout, by name: a MOSS
+    Ref's captions never say how its person looks (:func:`mc_plus_layout.rule_for`)."""
+    try:
+        import mc_plus_layout
+
+        return {record["name"]: rule for record in _catalog_with_objects(operation.key)
+                if (rule := mc_plus_layout.rule_for(record))}
+    except Exception:
+        logger.debug("Model Chain: deep vision — the macros' own layout rules could not be "
+                     "read", exc_info=True)
+        return {}
 
 
 def _catalog_with_objects(key) -> list:

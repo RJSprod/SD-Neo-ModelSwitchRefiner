@@ -536,6 +536,13 @@ LoRAs work beside it.
 | **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
 | **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
 
+**How to prompt it.** It makes a new picture while looking at the reference; it does not edit
+the reference. "Change her pose, keep everything else" gives the reference back with little but
+the face changed. Write the finished picture as short tags instead, and leave the person's
+face, hair and clothes out: `solo, full body, sitting on a skateboard, leaning forward, playful
+grin, looking at viewer, sunlit skatepark, bright daylight`
+([docs/31 §8](docs/31-moss-ref-fast.md) shows what each kind of prompt gave).
+
 The reference is read once a generation and looked at in every step, Hires fix's included, not
 by a Stage 2. ImageStitch is switched off for that generation, so Forge does not also read the
 picture for its own edit mode; Forge's Reference Method setting is not used. With several
@@ -6146,9 +6153,14 @@ edit, but ref"). A snapshot of Txt2Img on MOSS-Image with
 macro: a new picture of the character in one reference picture. The reference is your
 message's first picture, or the one the call names, or your newest earlier one; with none at
 all its card says it needs one. It keeps the adapter, strength, size and the rest of the
-accordion, has a how-to-prompt text of its own, and gets no BBox layout. Forge's own
-Reference Method for MOSS-Image has no part in it
-([docs/31 §6](docs/31-moss-ref-fast.md)).
+accordion. Its how-to-prompt text asks for one line of tags that describe the finished picture
+as new, never an edit and never how the person looks. With **BBox** on it is called with a
+layout: the person, each part of theirs in the picture and each other thing get a box, and the
+person's captions say only pose, expression and gaze, because on the real model a described
+outfit replaced the reference's (2026-12-22: "Do you think we can use BBOX with this mode?",
+"Yes add both"). A macro made before keeps its text; **Use system default** in its editor
+brings the new one. Forge's own Reference Method for MOSS-Image has no part in it
+([docs/31 §6 and §8](docs/31-moss-ref-fast.md)).
 
 **Back to back, the model stays loaded** (2026-12-12: "If the model that is currently
 loaded is the same, and the lora are the same values and strength, there should be no

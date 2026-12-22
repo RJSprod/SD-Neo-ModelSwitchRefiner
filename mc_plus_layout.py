@@ -29,7 +29,7 @@ boxes with an area inside the picture, and writes the prompt the image model rea
   a fractional edge enclosed (top and left floored, bottom and right raised) before the
   centre is taken off; ``summary`` then ``items`` then the coordinate space and the box
   order, written compactly. Layouts are text to image only there, so an edit macro of
-  MOSS-Image is never asked for one.
+  MOSS-Image is never asked for one; a MOSS Ref macro is (:data:`REF_RULE`).
 
 The words a roll draws for ``@wildcard.NAME.before`` and ``.after``, and a macro's own
 literals, go into the layout's description -- its ``caption`` -- word for word, never
@@ -46,12 +46,15 @@ KREA2 = "krea2"
 MOSS = "moss"
 IMAGE = "image"
 EDIT = "edit"
+REF = "ref"
 
-LAYOUT_KINDS = {KREA2: (IMAGE, EDIT), MOSS: (IMAGE,)}
+LAYOUT_KINDS = {KREA2: (IMAGE, EDIT), MOSS: (IMAGE, REF)}
 """Which macros a layout is written for: a family and the kinds of its macros that read
 one. MOSS-Image reads layouts in text to image alone (OpenMOSS: "experimental and text
-to image only"); Krea 2 reads its own in a picture made from a reference too, as the
-Txt2Img Spatial Layout beside ImageStitch does."""
+to image only"), which a MOSS Ref is: its reference is read apart from the prompt, and on
+the real model the person and the things went where their boxes said (docs/31 §8). Krea 2
+reads its own in a picture made from a reference too, as the Txt2Img Spatial Layout beside
+ImageStitch does."""
 
 LABELS = ("object", "character", "text")
 LABEL_WORDS = {"person": "character", "people": "character", "subject": "character",
@@ -510,5 +513,34 @@ LAYOUT_REMINDER = "BBox is on: this call's prompt is a layout, one line of JSON 
 on the reply's wire when the reply chose it (``mc_llm_conversation_ops._with_lookups``),
 and with the message that named it or whose pictures it made (``mc_plus.decide``)."""
 
-REFINE = f"Write it as a layout, one line of JSON: {SHAPE}\n{BOXES}\nReply with the JSON alone."
+REF_RULE = ("The person comes from this macro's reference picture, so its layout never says how "
+            "they look: the captions of the person and of each part say only the pose, the "
+            "expression and the gaze (\"raised straight up, hand open\"), never the face, hair, "
+            "body or clothes, except what the user wants different. The layout's caption is the "
+            "guide's line of tags. Every other thing that matters has a box of its own and is "
+            "described fully. Make the person's box large: a small person loses their likeness.")
+"""What a MOSS Ref macro's layout does otherwise than :data:`BOXES` asks: those captions say
+how a person looks, and on the real model a described outfit took the reference's place
+(docs/31 §8; the user, 2026-12-22, of BBox with this mode: "Yes add both")."""
+
+
+def rule_for(record) -> str:
+    """What ``record``'s layouts do otherwise than every layout: :data:`REF_RULE` for a
+    MOSS Ref macro, ``""`` for any other."""
+    return REF_RULE if takes_layout(record) and record.get("kind") == REF else ""
+
+
+def reminder(record) -> str:
+    """:data:`LAYOUT_REMINDER` as ``record``'s guide ends with it, its own rule after it."""
+    return " ".join(part for part in (LAYOUT_REMINDER, rule_for(record)) if part)
+
+
+JSON_ALONE = "Reply with the JSON alone."
+REFINE = f"Write it as a layout, one line of JSON: {SHAPE}\n{BOXES}\n{JSON_ALONE}"
 """What the refine pass asks for a macro that takes a layout, after its guide."""
+
+
+def refine(record) -> str:
+    """:data:`REFINE` for ``record``, its own rule after the ones it amends."""
+    rule = rule_for(record)
+    return REFINE if not rule else f"{REFINE[:-len(JSON_ALONE)]}{rule}\n{JSON_ALONE}"

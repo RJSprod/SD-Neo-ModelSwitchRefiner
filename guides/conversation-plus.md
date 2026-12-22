@@ -49,6 +49,7 @@ A macro makes one of these:
 - For a **MOSS Ref** macro, load MOSS-Image and turn **MOSS Ref Fast** on in
   Txt2Img before the snapshot. It draws the character from one picture of
   yours, so attach that picture. Download its file once: Settings → **Model Chain: MOSS Ref Fast**.
+  Ask for a new picture, not an edit: "her on a skateboard", not "change her pose".
 - **WanGP** macros use MiniMax H3, LTX 2.3 or LTX 2.5. WanGP must be running,
   with Mini Paint NEO up to date.
 - Use short, clear names. A macro is called by its name: `@krea.portrait`.
@@ -183,7 +184,7 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 - **Pin:** one macro used for every message in this thread.
 - **BBox:** Krea 2 and MOSS-Image macros get a layout. The model gives each
   person, thing or word in the picture a box, and the picture follows it.
-  MOSS-Image does this for new pictures only.
+  MOSS-Image does this for new pictures and MOSS Ref only.
 - **Batch** (size × Reroll × Count): the size is how many pictures each Forge
   run makes together, up to 10. WanGP makes one video a run, so its size is
   always 1 and its card says so.

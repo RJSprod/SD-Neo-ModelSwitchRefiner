@@ -13,6 +13,7 @@ import pytest
 
 import mc_llm_conversation_ops as ops
 import mc_llm_deep_vision as deep
+import mc_llm_sessions as sessions
 import mc_plus
 import mc_plus_jobs as jobs
 from test_llm_deep_vision import candidate
@@ -275,6 +276,52 @@ class TestAMacroChosenForTheLayout:
         assert record.macro == "krea.scene"
         assert "the subject of another" in json.dumps(asked[2][0]), "written for the macro"
         assert "@krea.scene is run with that layout" in messages[-1]["content"]
+
+    def test_the_layout_follows_the_rule_of_the_macro_it_is_for_alone(self, tmp_path):
+        for made, said in (("moss.photo", True), ("krea.scene", False)):
+            ask, asked = self.answers({"saw": "", "next": "answer"}, {"make": made}, LAYOUT)
+            deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask, left=2,
+                        macros=self.MACROS, rules={"moss.photo": "Never say how she looks."})
+            words = json.dumps(asked[2][0])
+            assert ("Never say how she looks.\\nAnswer with the JSON alone." in words) is said
+            assert "Never say how she looks." not in json.dumps(asked[1][0])
+
+    def test_a_named_macros_rule_is_given_too(self, tmp_path):
+        ask, asked = self.answers({"saw": "", "next": "answer"}, LAYOUT)
+        deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask, left=2,
+                    macro="ada", rules={"ada": "Never say how she looks."})
+        assert "Never say how she looks." in json.dumps(asked[1][0])
+
+    def test_the_rules_are_the_macros_own(self, key):
+        import mc_plus_layout
+        import mc_plus_macros as macros
+
+        macro("krea.scene")
+        settings = dict(macros.get("krea.scene")["settings"])
+        macros.create(target="txt2img", family="moss", kind="ref", name="ada", stitch=True,
+                      settings=settings)
+        assert ops._layout_rules(SimpleNamespace(key=key)) == {"ada": mc_plus_layout.REF_RULE}
+
+    @pytest.mark.parametrize("tool, handed", [("layout", {"ada": "a rule"}), ("check", None)])
+    def test_a_message_s_deep_look_is_handed_them_for_a_layout_alone(self, key, monkeypatch,
+                                                                     tool, handed):
+        seen = {}
+
+        def rounds(wire, choices, recipe, ask, **given):
+            seen.update(given)
+            return wire, deep.Record(recipe=recipe)
+
+        monkeypatch.setattr(deep, "rounds", rounds)
+        monkeypatch.setattr(deep, "candidates", lambda *given: ["a picture"])
+        monkeypatch.setattr(ops, "_spatial_session", lambda *given: None)
+        monkeypatch.setattr(ops, "_layout_rules", lambda operation: {"ada": "a rule"})
+        monkeypatch.setattr(ops, "_advance", lambda *given, **more: None)
+        said = f"@deepvision.{tool} look"
+        found = SimpleNamespace(key=key, deep_vision=None, request=sessions.ChatRequest(
+            messages=[{"role": "user", "content": said}]))
+        ops._deep_vision(found, {"plus": {"plus": True, "bbox": True}, "history": [
+            SimpleNamespace(role="user", text=said)]})
+        assert seen["rules"] == handed
 
     def test_none_chosen_keeps_the_layout_in_the_note_alone(self, tmp_path):
         ask, asked = self.answers({"saw": "", "next": "answer"}, {"make": ""}, LAYOUT)

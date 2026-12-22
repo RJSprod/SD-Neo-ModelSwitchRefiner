@@ -259,7 +259,7 @@ class TestWhatStandsInTheDescription:
 class TestWhichMacrosTakeOne:
     @pytest.mark.parametrize("family, kind, takes", [
         ("krea2", "image", True), ("krea2", "edit", True), ("moss", "image", True),
-        ("moss", "edit", False), ("ltx23", "video", False), ("minimax_h3", "frame_video", False),
+        ("moss", "edit", False), ("moss", "ref", True), ("krea2", "ref", False), ("ltx23", "video", False), ("minimax_h3", "frame_video", False),
         ("", "image", False)])
     def test_by_family_and_kind(self, family, kind, takes):
         assert layout.takes_layout({"family": family, "kind": kind}) is takes

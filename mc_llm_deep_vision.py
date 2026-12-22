@@ -618,13 +618,14 @@ def _person_words(number: int, found) -> str:
     return said
 
 
-def layout_question(macro: str = "", people=()) -> str:
+def layout_question(macro: str = "", people=(), rule: str = "") -> str:
     """What the model is asked for ``.layout``, after its looks: the layout alone, held
     to a schema. It is kept in the picture's note, never shown in the reply (2026-12-15:
     "i want those details to go into the image notes that are hidden, not in the
     reply"). ``people``: the people Enhanced deep vision found, left to right -- each a
     box, or ``{"box", "parts"}`` with the boxes of the parts the pose could see -- which
-    go in as its character items (docs/30 §9)."""
+    go in as its character items (docs/30 §9). ``rule``: what ``macro``'s layouts do
+    otherwise (:func:`mc_plus_layout.rule_for`)."""
     import mc_plus_layout
 
     what = ("the picture the message asks for: keep from each picture what it asks for -- "
@@ -644,6 +645,8 @@ def layout_question(macro: str = "", people=()) -> str:
                  + (", and each part listed with exactly its box," if parted else "")
                  + " and write only the captions; give any other part of theirs that is in "
                  "the picture a box of your own; the boxes of objects and words are yours.\n")
+    if rule:
+        said += rule + "\n"
     return said + "Answer with the JSON alone."
 
 
@@ -812,14 +815,15 @@ def _with_question(content, question: str):
 
 
 def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int = 1,
-           stopped=lambda: False, macro: str = "", macros=(), spatial=None) -> tuple:
+           stopped=lambda: False, macro: str = "", macros=(), spatial=None, rules=None) -> tuple:
     """Run the looks: ``ask(messages, fields) -> (answer, failure)`` asks the model,
     ``status(words)`` says what it is doing. Answers ``(messages, record)``: the wire
     the reply is written on, the looks in it, and what was found. Never raises.
 
     ``macro``: the macro your message named that a ``.layout`` is made into. ``macros``
     (``(name, label)``): where it named none, those the model may choose one of, when
-    your message asks for a picture to be made (:func:`choice_question`).
+    your message asks for a picture to be made (:func:`choice_question`). ``rules``: what
+    the layouts of some of them do otherwise, by name (:func:`mc_plus_layout.rule_for`).
 
     ``spatial``: Enhanced deep vision's :class:`mc_spatial_tools.Session` while its
     switch is on, else ``None`` -- and with ``None`` nothing here differs from before it
@@ -952,7 +956,7 @@ def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int =
         # picture it is of, and handed to the reply as written, so the reply only says it.
         place = len(messages) - 1 if moved else last
         people = _people_boxes(spatial, choices[0]) if spatial is not None else []
-        question = layout_question(macro, people) if people else layout_question(macro)
+        question = layout_question(macro, people, (rules or {}).get(macro, ""))
         trial = messages[:place] + [dict(messages[place], content=_with_question(
             messages[place].get("content"), question))]
         if status:

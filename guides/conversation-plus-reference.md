@@ -190,8 +190,11 @@ A MOSS Ref macro makes a new picture of the character in one reference picture. 
 > @<NAME> needs a reference picture, and none was given or named.
 
 - For more pictures of the same character, the same reference is named again, not a picture the macro made: each copy of a copy drifts.
-- The prompt describes the new picture. The face, the hair and the body come from the reference.
-- MOSS-Image's Reference Method on the Settings page has no part in it. BBox writes no layout for it.
+- It makes a new picture and edits nothing. "Change her pose, keep the rest" gives the reference back with little but the face changed.
+- The prompt is one line of short tags for the finished picture: solo, the framing, pose and action, expression and gaze, place, light. The face, hair, body and clothes come from the reference, so they are left out unless you want them different. Example: `solo, full body, sitting on a skateboard, leaning forward, playful grin, looking at viewer, sunlit skatepark, bright daylight`
+- With **BBox** on it is called with a layout. The boxes of the person and of their parts say only pose, expression and gaze. Every other thing is described fully. A large box for the person keeps the likeness better.
+- A macro made before 2026-12-22 keeps its older prompt text. **Use system default** in its editor brings this one.
+- MOSS-Image's Reference Method on the Settings page has no part in it.
 - The macro keeps the accordion's settings: the adapter, the strength, the size and the rest.
 - **Retake snapshot** needs the accordion on again:
 
@@ -658,7 +661,7 @@ Ask again, or name the macro.
 
 ### BBox
 
-- With **BBox** on, a Krea 2 macro that makes a new image or an image edit (Reference to image included), and a MOSS-Image macro that makes a new image, is called with a layout instead of plain words. MOSS-Image reads layouts for new pictures only.
+- With **BBox** on, a Krea 2 macro that makes a new image or an image edit (Reference to image included), and a MOSS-Image macro that makes a new image or a MOSS Ref, is called with a layout instead of plain words. MOSS-Image reads no layout for an image edit.
 - The model writes the layout as one line: a description of the whole picture, what is behind, and a box for each person, thing or word that matters.
 - Each box has a label (object, character or text), what is in it, and four whole numbers from 0 to 1000: left and right across the picture, top and bottom down it. A text box also has the exact words to show. Boxes may overlap.
 - Every person must have a box of their own, numbered from the left, and a box for each of their parts in the picture: the head, the body (the torso, neck to hips), and each arm and leg, their own left and right. A part outside the picture or hidden has no box: a portrait cut at the chest has no leg boxes. The image model reads each part's box as that part of that person ("person 1's left arm: ...").
@@ -1873,7 +1876,7 @@ Since this version the count is replies: each message of yours is answered that 
 
 ### BBox did nothing
 
-BBox applies to Krea 2 new image and image edit macros, and to MOSS-Image new image macros. A prompt that was not a layout ran as words, and its card says so.
+BBox applies to Krea 2 new image and image edit macros, and to MOSS-Image new image and MOSS Ref macros. A prompt that was not a layout ran as words, and its card says so.
 
 ### The model does not see my picture or video
 
