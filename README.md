@@ -11378,7 +11378,9 @@ folders again.
 
 ### Folders per UI Preset
 
-The tab's **Preset folders** page: pick the UI Preset, then for each network
+The tab's **Preset folders** page: pick the UI Preset (on Forge Neo 2.34 and
+newer, the kind of model it is for: folders assigned to `krea` are those of
+every Krea preset, `Krea-2-Turbo` among them), then for each network
 type (LoRA, Checkpoints, Textual Inversion, whatever is registered) the
 **Folders shown for this preset** and which of them **include their
 subfolders**; **Apply to the network browsers** rebuilds them. With folders

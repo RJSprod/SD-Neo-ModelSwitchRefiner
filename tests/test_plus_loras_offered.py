@@ -15,6 +15,7 @@ what the list leaves out in a sentence that says why.
 
 from __future__ import annotations
 
+import sys
 import types
 
 import pytest
@@ -25,7 +26,7 @@ import mc_plus_api as api
 import mc_plus_loras as loras
 from modules import shared
 from prompt_master.chat.history import Message
-from test_plus_loras import (HELD_BY_ANOTHER, PANEL_RULES, card, data, folder, key,  # noqa: F401
+from test_plus_loras import (FROM_FOLDERS, HELD_BY_ANOTHER, PANEL_RULES, card, data, folder, key,  # noqa: F401
                              macro, networks)
 
 KREA_ONLY = ["detail tweaker.safetensors", "realism.safetensors", "realistic_eyes.safetensors"]
@@ -112,6 +113,18 @@ class TestThePresetsFolders:
         outside = loras.resolve("realism", networks)[1]
 
         assert loras.misfit(outside, "krea2") == ""
+
+    def test_folders_assigned_to_a_named_preset_are_its_architectures(self, presets, networks, folder,
+                                                                      monkeypatch):
+        """Forge Neo 2.34's presets have names of their own (``Krea-2-Turbo``)."""
+        monkeypatch.setitem(sys.modules, "modules_forge.main_entry", types.SimpleNamespace(
+            ALL_PRESETS={"Krea-2-Turbo": types.SimpleNamespace(arch="krea")}))
+        presets.set_rules("Krea-2-Turbo", "lora", [folders.Rule(str(folder / "styles"), True)])
+        inside = loras.resolve("detail tweaker", networks)[1]
+
+        assert loras.misfit(inside, "krea2") == ""
+        assert loras.misfit(inside, "moss") == "it is in the LoRA folders the Krea-2-Turbo preset shows"
+        assert FROM_FOLDERS(inside) == "krea2"
 
     def test_strict_with_none_assigned_shows_none(self, presets, networks, monkeypatch):
         monkeypatch.setattr(shared.opts, "model_chain_lora_folder_filter_strict", True,

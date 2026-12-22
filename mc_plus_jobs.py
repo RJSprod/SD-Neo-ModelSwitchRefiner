@@ -3200,9 +3200,10 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
         logger.info("Model Chain: Conversation+ macro @%s puts its literals %s its prompt",
                     _logged(record.get("name")), " and ".join(sides))
     references = settings.get("references")
-    if references is None and record.get("stitch"):
-        # A macro taken before its snapshot kept the model's reference setting runs
-        # under the Settings page's: refused when that would leave its picture unread.
+    if record.get("stitch") and forge.REFERENCE_OPTIONS.get(record.get("family")) not in (references or {}):
+        # A macro whose snapshot does not hold the model's reference setting -- taken
+        # before snapshots kept it, or on a Forge without it -- runs under the Settings
+        # page's: refused when that would leave its picture unread.
         now = forge.references_now(record.get("family") or "")
         if forge.reference_off(record.get("family") or "", now):
             raise Refused(f"On the Settings page, {forge.REFERENCE_NAMES.get(record.get('family'), 'the model')} "
@@ -3214,7 +3215,7 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
         logger.info("Model Chain: Conversation+ macro @%s makes %d x %d pictures",
                     _logged(record.get("name")), batch["size"], batch["count"])
     _set(job, task=task, status="Running in Forge…")
-    handed = forge.run_settings(references, changes, record.get("sheet"))
+    handed = forge.run_settings(references, changes, record.get("sheet"), settings.get("frozen"))
     if layout:
         # A "#" or "//" in a description would cut the layout's one line short.
         handed[forge.COMMENTS_OPTION] = False

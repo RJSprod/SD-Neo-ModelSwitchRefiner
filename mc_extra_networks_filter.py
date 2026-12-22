@@ -70,7 +70,7 @@ def rules_for(preset, page):
     if not preset:
         return None
 
-    rules = mc_extra_networks_folders.get_store().rules(preset, page)
+    rules = mc_extra_networks_folders.rules_of(preset, page)
     if rules:
         return rules
 

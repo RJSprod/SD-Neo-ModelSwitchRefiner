@@ -300,8 +300,11 @@ class TestForgesLoras:
 
         held = {}
         monkeypatch.setattr(folders, "get_store",
-                            lambda: types.SimpleNamespace(rules=lambda preset, page: held.get(preset, [])))
+                            lambda: types.SimpleNamespace(rules=lambda preset, page: held.get(preset, []),
+                                                          presets_in_use=lambda: sorted(held)))
         entry = loras.resolve("realism", networks)[1]
+        assert FROM_FOLDERS(entry) == ""
+        held["krea"] = []  # Folders of its Checkpoints page alone.
         assert FROM_FOLDERS(entry) == ""
         held["krea"] = [folders.Rule(str(folder), True)]
         assert FROM_FOLDERS(entry) == "krea2"

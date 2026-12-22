@@ -49,6 +49,34 @@ def for_run(monkeypatch):
     return held
 
 
+class TestTheSizeImageStitchHadOfItsOwn:
+    """Until Forge Neo's ``reference_max_side``, ImageStitch had a *Maximum Side Length*
+    slider of its own, among Generate's values: a macro taken then runs at that size."""
+
+    def frozen(self, on=True, side=512, label=forge.STITCH_SIDE):
+        titled = [{"script": forge.STITCH_TITLE, "arg": arg, "label": name}
+                  for arg, name in enumerate((forge.STITCH_TITLE, "References", label))]
+        return {"values": ["x", on, forge.SKIP, side], "descriptors": [{"fixed": 0, "label": "Prompt"}] + titled}
+
+    def test_it_is_the_runs_reference_size(self):
+        assert forge.stitch_side(self.frozen()) == {"reference_max_side": 512}
+        assert forge.run_settings({"klein_do_reference": True}, frozen=self.frozen()) == {
+            "reference_max_side": 512, "klein_do_reference": True}
+
+    def test_no_limit_is_a_size_too(self):
+        assert forge.stitch_side(self.frozen(side=0)) == {"reference_max_side": 0}
+
+    def test_one_the_snapshot_kept_from_the_settings_page_stands(self):
+        assert forge.run_settings({"reference_max_side": 1536}, frozen=self.frozen()) == {
+            "reference_max_side": 1536}
+
+    def test_with_imagestitch_off_or_without_the_slider_the_settings_page_says(self):
+        assert forge.stitch_side(self.frozen(on=False)) == {}
+        assert forge.stitch_side(self.frozen(side=forge.SKIP)) == {}
+        assert forge.stitch_side(self.frozen(label="Something else")) == {}
+        assert forge.stitch_side(None) == {} and forge.stitch_side({}) == {}
+
+
 class TestWhatASnapshotKeeps:
     def test_a_moss_snapshot_keeps_its_reference_method_and_forges_reference_size(self, opts, monkeypatch):
         monkeypatch.setitem(opts.data, "moss_do_reference", "Moss-Image-Edit")
