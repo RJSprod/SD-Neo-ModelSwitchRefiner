@@ -149,15 +149,19 @@ def manager_markup() -> str:
 
 
 def _manager_option(shared):
-    """The manager's row, as a component Forge draws: ``OptionHTML`` where the host
-    has it, else a read-only HTML option, never saved (as Voice Chat's rows are)."""
-    markup = manager_markup()
+    return drawn_row(shared, manager_markup())
+
+
+def drawn_row(shared, markup: str):
+    """A Settings row a page script draws into, as a component Forge draws: ``OptionHTML``
+    where the host has it, else a read-only HTML option, never saved (as Voice Chat's rows
+    are)."""
     html_option = getattr(shared, "OptionHTML", None)
     if html_option is not None:
         try:
             return html_option(markup)
         except Exception:
-            logger.debug("Model Chain: the wildcards manager's row fell back to plain HTML",
+            logger.debug("Model Chain: a drawn Settings row fell back to plain HTML",
                          exc_info=True)
     import gradio as gr  # noqa: F811 -- the host's, for the component class
 

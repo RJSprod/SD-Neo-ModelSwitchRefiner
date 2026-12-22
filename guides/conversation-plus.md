@@ -31,6 +31,7 @@ A macro makes one of these:
 | New image | Txt2Img |
 | Image edit | Img2Img |
 | Reference to image | Txt2Img with ImageStitch on |
+| MOSS Ref | Txt2Img with MOSS Ref Fast on |
 | New video | WanGP |
 | First frame to video | WanGP |
 
@@ -45,6 +46,9 @@ A macro makes one of these:
   setting on the Settings page first (MOSS-Image's Reference Method, Krea 2's
   Enable Reference). Klein's and Qwen-Image 2.1's are on unless you turned
   them off.
+- For a **MOSS Ref** macro, load MOSS-Image and turn **MOSS Ref Fast** on in
+  Txt2Img before the snapshot. It draws the character from one picture of
+  yours, so attach that picture. Download its file once: Settings → **Model Chain: MOSS Ref Fast**.
 - **WanGP** macros use MiniMax H3, LTX 2.3 or LTX 2.5. WanGP must be running,
   with Mini Paint NEO up to date.
 - Use short, clear names. A macro is called by its name: `@krea.portrait`.

@@ -1996,6 +1996,13 @@ def _inputs(job: dict, record: dict) -> dict:
         # Only what its call names, or your message carried (_only_your_pictures): an
         # edit that names none is not handed an older picture of yours.
         named = mc_plus.picture_refs(refs.get("picture") or refs.get("first") or "")
+        if not named and kind == macros.REF:
+            # Without its reference it would make a stranger: the newest picture of yours,
+            # as a video from a first frame takes it.
+            if not job.get("given"):
+                raise Refused(f"@{record['name']} needs a reference picture, and none was given or "
+                              "named.")
+            named = [job["given"]]
         if not named:
             return {}
         limit = macros.picture_limit(record)
@@ -3143,6 +3150,7 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
                       "built, so a macro cannot run there. Restart Forge.")
     settings = record.get("settings") or {}
     batch = batch_of(job)
+    ref = record.get("kind") == "ref"
     loras = _loras_for(job, record)
     size = _sides(size)
     words, layout, note = _for_forge(job, record, prompt, size)
@@ -3177,6 +3185,14 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
                 "Take its snapshot again: Macros…, Edit, Retake snapshot.")
         _explained(said)
         raise Refused(said)
+    if ref:
+        # MOSS Ref Fast's adapter, gone since the snapshot or not downloaded here: said
+        # before Forge loads anything (mc_moss_ref).
+        import mc_moss_ref
+
+        said = mc_moss_ref.adapter_refusal(forge.ref_adapter(tab, args))
+        if said:
+            raise Refused(said)
     literals = job.get("literals") or {}
     sides = [where for side, where in (("positive", "in front of"), ("negative", "after"))
              if str(literals.get(side) or "").strip()]

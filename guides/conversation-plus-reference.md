@@ -127,10 +127,11 @@ You have no macros. The banner offers **Macros…**.
 | New image | Txt2Img | Krea 2, MOSS-Image, SDXL, Flux.2 Klein 9B, Qwen-Image 2.1 | no |
 | Reference to image | Txt2Img with ImageStitch on | Krea 2, MOSS-Image, Flux.2 Klein 9B, Qwen-Image 2.1 | no: it takes the pictures it is given |
 | Image edit | Img2Img | Krea 2, MOSS-Image, SDXL, Flux.2 Klein 9B, Qwen-Image 2.1 | no: it takes the pictures it is given |
+| MOSS Ref | Txt2Img with **MOSS Ref Fast** on | MOSS-Image | yes: one reference picture |
 | New video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | no |
 | First frame to video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | yes: the first frame; a last frame is optional |
 
-- The model is told four kinds: New image, Image edit, New video and First frame to video. A Reference to image macro is told to it as an image edit.
+- The model is told five kinds: New image, Image edit, MOSS Ref, New video and First frame to video. A Reference to image macro is told to it as an image edit.
 - SDXL reads no ImageStitch pictures, so an SDXL macro is New image or Image edit. A snapshot of SDXL with ImageStitch on is refused:
 
 > ImageStitch is on, but SDXL reads no ImageStitch pictures, so the picture would not be used. Turn ImageStitch off and take the snapshot again; an SDXL edit is made on Img2Img.
@@ -177,6 +178,26 @@ A snapshot with ImageStitch on is refused when the model would not read the pict
 Every Forge macro keeps the edit model's reference setting and runs with it. **Macros…** and the cards say it as "Reference on", "Reference off" or "Reference:" with MOSS-Image's method.
 
 A Krea 2 or MOSS-Image picture made from pictures -- on Img2Img, or with ImageStitch -- keeps in its settings the reference setting and the reference size it was made with, because Forge itself writes neither into a picture. A macro made of that picture (`@object.info`, `@object.info.attach`, and `.new` from either) runs under them again, whatever the Settings page says now. A Krea 2 picture made with Krea 2 Edit V2 before this was kept counts as made with Enable Reference on. A picture that says neither runs under the Settings page's, as before.
+
+### MOSS Ref: a character from one picture
+
+A MOSS Ref macro makes a new picture of the character in one reference picture. It is made on Txt2Img with a MOSS-Image checkpoint and the **MOSS Ref Fast** accordion turned on. ImageStitch need not be on when the snapshot is taken: the picture comes from the conversation.
+
+- Its file is downloaded once: Settings → **Model Chain: MOSS Ref Fast** → **Download (430 MB)**.
+- It reads one picture: the one the call names, or the first your message carries, or your newest earlier one. With several attached, the first goes and the card says which were left out.
+- With no picture anywhere it does not run:
+
+> @<NAME> needs a reference picture, and none was given or named.
+
+- For more pictures of the same character, the same reference is named again, not a picture the macro made: each copy of a copy drifts.
+- The prompt describes the new picture. The face, the hair and the body come from the reference.
+- MOSS-Image's Reference Method on the Settings page has no part in it. BBox writes no layout for it.
+- The macro keeps the accordion's settings: the adapter, the strength, the size and the rest.
+- **Retake snapshot** needs the accordion on again:
+
+> @<NAME> makes <KIND>, and with MOSS Ref Fast <STATE> the tab makes something else. Turn it <STATE>, or save the snapshot as a new macro.
+
+- If the file is gone when it runs, the card says so before anything is loaded.
 
 ### Making a macro: Snapshot as macro
 

@@ -15,8 +15,9 @@ A macro is a record in ``plus-macros.json`` beside the threads:
 ``name``      what the conversation calls it, ``@name``: lower-case letters, digits,
               dots, dashes and underscores (``krea.portrait``).
 ``label``     a few words of what it makes, for the model's list and the menus.
-``kind``      one of :data:`KINDS`: a new image, an image edit, a new video, a first
-              frame to video -- the four kinds of request the model is told about.
+``kind``      one of :data:`KINDS`: a new image, an image edit, a new image from a
+              character reference (MOSS Ref Fast), a new video, a first frame to video --
+              the kinds of request the model is told about.
 ``family``    one of :data:`FAMILIES`, from the snapshot.
 ``target``    where it runs: Txt2Img, Img2Img, or WanGP.
 ``stitch``    a Txt2Img edit, through ImageStitch, rather than Img2Img's.
@@ -85,15 +86,21 @@ IMAGE = "image"
 EDIT = "edit"
 VIDEO = "video"
 FRAME_VIDEO = "frame_video"
-KINDS = (IMAGE, EDIT, VIDEO, FRAME_VIDEO)
+REF = "ref"
+"""A new picture of the character in a reference picture, made with MOSS Ref Fast
+(:mod:`mc_moss_ref`): MOSS-Image's, on Txt2Img, its picture going in through ImageStitch
+(2026-12-22: "this should save a new macro type for moss, so not image or edit, but ref")."""
+KINDS = (IMAGE, EDIT, REF, VIDEO, FRAME_VIDEO)
 KIND_LABELS = {
     IMAGE: "New image",
     EDIT: "Image edit",
+    REF: "MOSS Ref",
     VIDEO: "New video",
     FRAME_VIDEO: "First frame to video",
 }
-"""The four kinds of request, as the page names them."""
-KIND_WORDS = {IMAGE: "new image", EDIT: "image edit", VIDEO: "new video",
+"""The kinds of request, as the page names them."""
+KIND_WORDS = {IMAGE: "new image", EDIT: "image edit",
+              REF: "new image of the character in a reference picture", VIDEO: "new video",
               FRAME_VIDEO: "first frame to video"}
 """What each kind of macro makes, as its note says it (``mc_plus.macro_note``)."""
 STITCH_LABEL = "Reference to image"
@@ -101,6 +108,9 @@ STITCH_LABEL = "Reference to image"
 the edit model's reference (2026-12-10: "Krea and Moss reference to image via image
 stitch input"). The model is told it is an image edit, as before."""
 NEEDS_PICTURE = (EDIT, FRAME_VIDEO)
+"""The kinds whose size may be taken from their picture."""
+WORKS_FROM_PICTURES = (EDIT, REF)
+"""The kinds a call hands pictures to as ``picture``."""
 MAKES_VIDEO = (VIDEO, FRAME_VIDEO)
 
 TXT2IMG = "txt2img"
@@ -228,17 +238,17 @@ def needs_picture(record: dict) -> bool:
 
 
 def takes_pictures(record: dict) -> bool:
-    """Whether a macro is handed the pictures a call names: an edit, or a macro of an
-    object's settings made through ImageStitch."""
+    """Whether a macro is handed the pictures a call names: an edit, a MOSS Ref, or a
+    macro of an object's settings made through ImageStitch."""
     record = record or {}
-    return record.get("kind") == EDIT or bool(record.get("optional_picture"))
+    return record.get("kind") in WORKS_FROM_PICTURES or bool(record.get("optional_picture"))
 
 
 def picture_limit(record: dict) -> int:
     """How many pictures a run of ``record`` is handed at most (:data:`PICTURE_LIMITS`): one
     for any other macro that takes a picture."""
     record = record or {}
-    if record.get("target") == WANGP:
+    if record.get("target") == WANGP or record.get("kind") == REF:
         return 1
     return PICTURE_LIMITS.get(record.get("family"), 1)
 
@@ -277,10 +287,13 @@ def kind_label(kind: str, stitch: bool = False) -> str:
     return KIND_LABELS.get(kind, "")
 
 
-def kinds_for(target: str, stitch: bool = False) -> tuple:
+def kinds_for(target: str, stitch: bool = False, ref: bool = False) -> tuple:
     """The kinds a macro of ``target`` may be. Txt2Img makes new pictures, or edits
-    them through ImageStitch; Img2Img edits; WanGP makes videos, from a first frame
+    them through ImageStitch, or with MOSS Ref Fast on (``ref``) keeps the character of
+    ImageStitch's picture; Img2Img edits; WanGP makes videos, from a first frame
     or from words alone."""
+    if target == TXT2IMG and ref:
+        return (REF,)
     if target == TXT2IMG:
         return (EDIT,) if stitch else (IMAGE,)
     if target == IMG2IMG:
@@ -789,7 +802,9 @@ def _normalized(raw) -> dict | None:
     kind = raw.get("kind")
     if not NAME_RE.match(name) or target not in TARGETS or family not in FAMILIES:
         return None
-    if kind not in kinds_for(target, bool(raw.get("stitch"))):
+    if kind not in kinds_for(target, bool(raw.get("stitch")), kind == REF):
+        return None
+    if kind == REF and family != MOSS:
         return None
     prompt = raw.get("prompt") if isinstance(raw.get("prompt"), dict) else {}
     mode = prompt.get("mode") if prompt.get("mode") in PROMPT_MODES else MODEL_WRITES
@@ -968,7 +983,7 @@ def public(record: dict) -> dict:
     shown["needs_picture"] = needs_picture(record)
     shown["picture_limit"] = picture_limit(record) if takes_pictures(record) else 0
     shown["makes_video"] = record["kind"] in MAKES_VIDEO
-    shown["kinds"] = list(kinds_for(record["target"], record["stitch"]))
+    shown["kinds"] = list(kinds_for(record["target"], record["stitch"], record["kind"] == REF))
     # Its note, as the model's list of macros has it, and what its editor builds the note
     # from as you change it (mc_plus.macro_note).
     import mc_plus
@@ -1048,7 +1063,7 @@ def get(name_or_id: str) -> dict | None:
 def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
               label: str = "", size: dict | None = None, loras: list | None = None,
               sheet: list | None = None, literals: dict | None = None,
-              optional_picture: bool = False, source: str = "",
+              optional_picture: bool = False, source: str = "", stitch: bool = False,
               resolutions: dict | None = None, own_prompt: str = "") -> dict:
     """A macro for one thread alone, made of a picture's or a video's own settings by
     ``@object.info`` (:mod:`mc_plus_objects`): checked as a saved one is, never in the
@@ -1060,7 +1075,7 @@ def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
     (``mc_plus_jobs.create``), kept as the prompt's ``own``."""
     if target not in TARGETS or family not in FAMILIES:
         raise Refused("That picture's or video's settings are of no macro this extension makes.")
-    if kind not in kinds_for(target, False):
+    if kind not in kinds_for(target, stitch, kind == REF):
         raise Refused("A snapshot of that tab cannot make that kind of thing.")
     if not isinstance(settings, dict) or not settings:
         raise Refused("The settings hold nothing to run.")
@@ -1072,8 +1087,8 @@ def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
         "kind": kind,
         "family": family,
         "target": target,
-        "stitch": False,
-        "guide": starting_guide(family, kind),
+        "stitch": bool(stitch) and target == TXT2IMG,
+        "guide": starting_guide(family, kind, stitch),
         "prompt": {"mode": MODEL_WRITES, "text": ""},
         "size": None,
         "loras": [],
@@ -1117,7 +1132,7 @@ def suggest_name(family: str, kind: str) -> str:
     """A free name for a new macro of ``family`` and ``kind``."""
     base = {MOSS: "moss", KREA2: "krea", SDXL: "sdxl", KLEIN: "klein", QWEN21: "qwen", MINIMAX_H3: "minimax",
             LTX23: "ltx23", LTX25: "ltx25"}.get(family, "macro")
-    base += "." + {IMAGE: "image", EDIT: "edit", VIDEO: "video", FRAME_VIDEO: "animate"}.get(kind, "make")
+    base += "." + {IMAGE: "image", EDIT: "edit", REF: "ref", VIDEO: "video", FRAME_VIDEO: "animate"}.get(kind, "make")
     taken = {record["name"] for record in catalog()}
     if base not in taken:
         return base
@@ -1153,7 +1168,7 @@ def _edited(record: dict, changes: dict) -> dict:
         changed["guide"] = str(changes.get("guide") or "")[:MAX_GUIDE]
     if "kind" in changes:
         kind = changes.get("kind")
-        if kind not in kinds_for(changed["target"], changed["stitch"]):
+        if kind not in kinds_for(changed["target"], changed["stitch"], changed["kind"] == REF):
             raise Refused("This macro cannot make that kind of thing.")
         changed["kind"] = kind
     if "prompt" in changes:
@@ -1291,7 +1306,7 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
     if family in FORGE_FAMILIES and target == WANGP or family in WANGP_FAMILIES and target != WANGP:
         raise Refused("That model does not run there.")
     stitch = bool(stitch) and target == TXT2IMG
-    if kind not in kinds_for(target, stitch):
+    if kind not in kinds_for(target, stitch, kind == REF) or kind == REF and family != MOSS:
         raise Refused("A snapshot of that tab cannot make that kind of thing.")
     if not isinstance(settings, dict) or not settings:
         raise Refused("The snapshot holds no settings. Take it again.")
@@ -1416,7 +1431,7 @@ def update(macro_id: str, changes: dict) -> dict:
 
 
 def retake(macro_id: str, *, target: str, family: str, settings: dict, sheet: list,
-           stitch: bool = False, resolutions: dict | None = None) -> dict:
+           stitch: bool = False, resolutions: dict | None = None, ref: bool = False) -> dict:
     """Put a new snapshot's settings in a macro, keeping everything else of it: its name,
     guide, prompt, size, LoRAs, literals, the sizes unticked, and the settings the model may
     change that the new sheet still has. What ``@NAME.update`` saved of a run's settings
@@ -1440,7 +1455,11 @@ def retake(macro_id: str, *, target: str, family: str, settings: dict, sheet: li
                               f"snapshot is of {FAMILIES.get(family, 'another model')}. Load "
                               f"{FAMILIES[record['family']]} and take it again.")
             stitch = bool(stitch) and target == TXT2IMG
-            if record["kind"] not in kinds_for(target, stitch):
+            if (record["kind"] == REF) != bool(ref):
+                raise Refused(f"@{record['name']} makes {KIND_LABELS[record['kind']]}, and with MOSS Ref "
+                              f"Fast {'on' if ref else 'off'} the tab makes something else. Turn it "
+                              f"{'off' if ref else 'on'}, or save the snapshot as a new macro.")
+            if record["kind"] not in kinds_for(target, stitch, ref):
                 raise Refused(f"@{record['name']} makes {KIND_LABELS[record['kind']].lower()}, and with "
                               f"ImageStitch {'on' if stitch else 'off'} the tab makes something else. "
                               "Set ImageStitch as the macro had it, or save the snapshot as a new macro.")

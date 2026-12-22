@@ -291,7 +291,7 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
     import mc_plus_macros as macros
 
     family, target, stitch = hold["family"], hold["target"], hold["stitch"]
-    kinds = list(macros.kinds_for(target, stitch))
+    kinds = list(macros.kinds_for(target, stitch, bool(hold.get("ref"))))
     kind = shown.pop("kind", None) or kinds[0]
     answer = {"ok": True, "preview": preview, "target": target,
               "target_label": macros.TARGET_LABELS[target], "family": family,
@@ -310,7 +310,7 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
               # snapshot has it until you tick it.
               "editable": macros.default_ticks(hold.get("sheet") or []),
               # What the form builds the macro's note from as you change it.
-              "note_words": macros.note_words({"target": target, "family": family})}
+              "note_words": macros.note_words({"target": target, "family": family, "kind": kind})}
     # Its sizes as a saved macro's form shows them (mc_plus_size): what the generator
     # allows, and the recommended ones the model picks from.
     as_macro = {"target": target, "family": family, "sheet": hold.get("sheet") or [], "sizes_off": [],
@@ -363,10 +363,15 @@ def _forge_hold(tab: str, token: str) -> tuple:
                       "is none of them. Load one of them and take the snapshot again.", 409,
                       "unsupported")
     read = forge.read(tab, found["values"], found["descriptors"])
+    # MOSS Ref Fast on, with MOSS-Image: a macro of its own kind, whose picture goes in
+    # through ImageStitch at every run whether or not one is there now. It reads the
+    # picture its own way, so Forge's edit settings are none of its.
+    ref = family == macros.MOSS and tab == macros.TXT2IMG and bool(read.get("ref"))
+    stitch = bool(read["stitch"]) or ref
     # The model's own reference setting: an ImageStitch snapshot whose model would not
     # read its picture is refused here, where the Settings page can still be changed.
-    references = forge.references_now(family)
-    refusal = forge.reference_refusal(family, bool(read["stitch"]), references)
+    references = {} if ref else forge.references_now(family)
+    refusal = forge.reference_refusal(family, stitch, references)
     if refusal:
         logger.info("Model Chain: Conversation+ snapshot of %s refused: ImageStitch is on and %s "
                     "leaves its picture unread", tab, forge.REFERENCE_NAMES.get(family, "the model"))
@@ -375,7 +380,7 @@ def _forge_hold(tab: str, token: str) -> tuple:
     sheet = forge.sheet_of(tab, found["values"], checkpoint=model["checkpoint"], modules=model["modules"],
                            options=options)
     sheet.extend(forge.reference_rows(references))
-    hold = {"target": tab, "family": family, "stitch": bool(read["stitch"]), "sheet": sheet,
+    hold = {"target": tab, "family": family, "stitch": stitch, "ref": ref, "sheet": sheet,
             "settings": {"tab": tab, "checkpoint": model["checkpoint"], "modules": model["modules"],
                          "frozen": {"values": found["values"], "descriptors": found["descriptors"]},
                          "options": {name: held["value"] for name, held in options.items()},
@@ -386,7 +391,7 @@ def _forge_hold(tab: str, token: str) -> tuple:
     prompt, wildcards = forge.take_wildcards(read["prompt"])
     literals = forge.snapshot_literals(hold["settings"]["frozen"], wildcards)
     logger.info("Model Chain: Conversation+ snapshot of %s (%s%s, %d settings)", tab, family,
-                ", ImageStitch" if hold["stitch"] else "", len(sheet))
+                ", MOSS Ref" if ref else ", ImageStitch" if stitch else "", len(sheet))
     if wildcards:
         logger.info("Model Chain: %d wildcard%s in the snapshot's prompt went to its Negative Literal",
                     len(wildcards), "" if len(wildcards) == 1 else "s")
@@ -483,7 +488,7 @@ def retake(macro_id: str, source: str, token: str = "", model: dict | None = Non
         hold, _ = _wangp_hold(model) if source == "wangp" else _forge_hold(source, token)
         changed = macros.retake(record["id"], target=hold["target"], family=hold["family"],
                                 settings=hold["settings"], sheet=hold["sheet"], stitch=hold["stitch"],
-                                resolutions=hold.get("resolutions"))
+                                resolutions=hold.get("resolutions"), ref=bool(hold.get("ref")))
     except Refused as said:
         return _error(str(said), said.status, said.code)
     except macros.Refused as said:

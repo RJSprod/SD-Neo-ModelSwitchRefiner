@@ -15,7 +15,7 @@ D  a macro with a fixed prompt, named, runs at once and the model is not asked a
 E  pin a macro to the thread and every message iterates with it.
 
 THE SYSTEM PROMPT CARRIES A LIST, NEVER A GUIDE. A Conversation+ thread's system prompt
-ends with :func:`plus_note` -- the four kinds of request (a new image, an image edit, a new
+ends with :func:`plus_note` -- the kinds of request (a new image, an image edit, a new
 video, a first frame to video), the macros for each by name and a few words, how a call is
 written, and what to do when nothing fits: say so and suggest a Snapshot, never invent a
 macro, ask for a picture that is missing. It is drawn from the list alone, so editing a
@@ -1337,7 +1337,7 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
                                 "your message carries none.")
                 continue
             inputs["first"] = refs[0]
-        elif record["kind"] == mc_plus_macros.EDIT and refs:
+        elif record["kind"] in mc_plus_macros.WORKS_FROM_PICTURES and refs:
             # Every picture your message carries, in the order attached; the run hands
             # the macro's model as many of them as it reads.
             inputs["picture"] = " ".join(refs)
@@ -1457,6 +1457,8 @@ def macro_note(record: dict) -> str:
     if kind == mc_plus_macros.EDIT:
         limit = mc_plus_macros.picture_limit(record)
         words.append(f"up to {limit} pictures" if limit > 1 else "1 picture")
+    elif kind == mc_plus_macros.REF:
+        words.append('needs that picture, as picture="@image.N"')
     elif kind == mc_plus_macros.FRAME_VIDEO:
         words.append("needs a picture")
     if (record.get("prompt") or {}).get("mode") == mc_plus_macros.FIXED:
@@ -2160,7 +2162,12 @@ def guide_block(record: dict, settings: bool = True, key=None, asked=frozenset()
         lines += data_lines(record, key, asked, history)
     if bbox and mc_plus_layout.takes_layout(record):
         lines.append(mc_plus_layout.LAYOUT_REMINDER)
-    lines.append(f'Call it in your reply as <macro name="{record["name"]}">the prompt</macro>.')
+    if record["kind"] == mc_plus_macros.REF:
+        lines.append(f'Call it in your reply as <macro name="{record["name"]}" picture="@image.N">the '
+                     "prompt</macro>, @image.N being the reference picture. For more pictures of the "
+                     "same character name that same picture again, not one the macro made.")
+    else:
+        lines.append(f'Call it in your reply as <macro name="{record["name"]}">the prompt</macro>.')
     return "\n".join(line for line in lines if line)
 
 
@@ -2595,7 +2602,7 @@ def decide(key, history, target_kind: str) -> dict:
             given = ""
             if refs and mc_plus_macros.needs_picture(record):
                 given = f' first="{refs[0]}"'
-            elif refs and record["kind"] == mc_plus_macros.EDIT:
+            elif refs and record["kind"] in mc_plus_macros.WORKS_FROM_PICTURES:
                 given = f' picture="{" ".join(refs)}"'
 
             lines.append(f'<macro name="{record["name"]}"{given}/>')

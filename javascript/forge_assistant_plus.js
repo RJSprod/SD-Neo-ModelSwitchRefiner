@@ -10460,6 +10460,7 @@
             if (about) parts.push("\"" + about + "\"");
             const limit = Number(words.limit) || 1;
             if (kind === "edit") parts.push(limit > 1 ? "up to " + limit + " pictures" : "1 picture");
+            else if (kind === "ref") parts.push("needs that picture, as picture=\"@image.N\"");
             else if (kind === "frame_video") parts.push("needs a picture");
             if (fields.fixed.checked) parts.push("fixed prompt");
             line.textContent = "@" + (String(fields.name.value || "").trim() || "name") + ": "
@@ -11103,7 +11104,8 @@
 
     function saveSnapshot(sheet, found) {
         const facts = [found.model_label, found.family_label,
-                       found.target_label + (found.stitch ? " with ImageStitch: a reference to image" : ""),
+                       found.target_label + (found.kind === "ref" ? " with MOSS Ref Fast: its picture goes in through ImageStitch"
+                           : found.stitch ? " with ImageStitch: a reference to image" : ""),
                        found.reference].filter(Boolean);
         const form = macroForm({name: found.name, label: "", kinds: found.kinds, kind: found.kind,
                                 prompt: {mode: "model", text: found.prompt || ""}, size: found.size

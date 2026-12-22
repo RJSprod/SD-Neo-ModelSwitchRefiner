@@ -16797,6 +16797,46 @@ div.form > div.mc-lv-launch {
 }
 
 /* ==========================================================================
+   MOSS Ref Fast's download
+   ==========================================================================
+
+   The one row of Settings -> Model Chain: MOSS Ref Fast, javascript/mc_moss_ref.js.
+   Every colour is the host's variable. */
+#settings #setting_model_chain_moss_ref_setup,
+#settings #setting_model_chain_moss_ref_setup .settings-info {
+    max-width: none;
+    border: 0;
+    padding: 0;
+}
+.mc-moss-ref-host .mc-moss-ref-setup [hidden] { display: none !important; }
+.mc-moss-ref-host .mc-moss-ref-setup { display: flex; flex-direction: column; gap: 10px; }
+.mc-moss-ref-host .mc-moss-ref-line { color: var(--body-text-color, inherit); }
+.mc-moss-ref-host [data-state="wrong"] .mc-moss-ref-line { color: var(--color-red-500, inherit); }
+.mc-moss-ref-host .mc-moss-ref-bar {
+    height: 6px;
+    max-width: 480px;
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--background-fill-secondary, transparent);
+    border: 1px solid var(--border-color-primary, currentColor);
+}
+.mc-moss-ref-host .mc-moss-ref-fill { height: 100%; background: var(--color-accent, currentColor); }
+.mc-moss-ref-host .mc-moss-ref-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.mc-moss-ref-host .mc-moss-ref-setup .mc-moss-ref-button {
+    flex: 0 0 auto;
+    min-height: 36px;
+    margin: 0;
+    padding: 6px 16px;
+    border-radius: var(--button-large-radius, 8px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--button-secondary-background-fill, transparent);
+    color: var(--button-secondary-text-color, inherit);
+    cursor: pointer;
+}
+.mc-moss-ref-host .mc-moss-ref-setup .mc-moss-ref-button[disabled] { opacity: 0.5; cursor: default; }
+.mc-moss-ref-host .mc-moss-ref-source { font-size: var(--text-sm, 0.9em); }
+
+/* ==========================================================================
    Wildcards
    ==========================================================================
 

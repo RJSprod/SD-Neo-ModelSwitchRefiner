@@ -1602,10 +1602,13 @@ class TestSettingsRegistration:
 
         # Wildcards too: the switch and the folder's manager; and Conversation+'s
         # objects: the folder, its kinds and their share of the context window.
+        import mc_moss_ref_setup
+
         known = {*model_chain.SECTIONS, model_chain.VOICE_SECTION, mc_theme.SECTION,
                  mc_gallery_quadrant.SECTION, mc_lora_settings.SECTION,
                  mc_lora_settings.FETCH_SECTION, mc_lora_settings.NETWORKS_SECTION,
-                 mc_wildcards_api.SECTION, mc_plus_objects.SECTION}
+                 mc_wildcards_api.SECTION, mc_plus_objects.SECTION,
+                 mc_moss_ref_setup.SECTION}
         # The deliberate uses of the host's hidden idiom: the record of the
         # one-time import of the user's Lobe settings, the record of the
         # one-time default sort of the extra networks (newest created first,

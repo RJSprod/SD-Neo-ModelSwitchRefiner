@@ -39,7 +39,9 @@ EDIT = "edit"
 REFERENCE = "reference"
 VIDEO = "video"
 FRAME_VIDEO = "frame_video"
-VARIANTS = (IMAGE, EDIT, REFERENCE, VIDEO, FRAME_VIDEO)
+REF = "ref"
+"""MOSS Ref Fast's (``mc_plus_macros.REF``): the character comes from the picture."""
+VARIANTS = (IMAGE, EDIT, REFERENCE, REF, VIDEO, FRAME_VIDEO)
 
 _PICTURES_IN_ORDER = ("Given several pictures, call them picture 1, picture 2 and so on, "
                       "in the order they were given.")
@@ -94,6 +96,14 @@ SYSTEM_GUIDES = {
         "picture in literal sentences: subject and action; place in the frame; background; "
         "light; camera or medium; style. No weights, brackets, or quality and intensity "
         "words. Text to show: in double quotes. 60 to 150 words."
+    ),
+    ("moss", REF): (
+        "MOSS-Image, new picture of the character in the reference picture. English. The "
+        "reference supplies the face, hair, body, clothes and drawing style: do not describe "
+        "them, except what must change. Name the character simply: the woman, the man, the "
+        "character. Write the new scene in literal sentences. Order: action and pose; "
+        "expression; place in the frame; background; light; camera. No weights, brackets, or "
+        "quality and intensity words. Text to show: in double quotes. 40 to 120 words."
     ),
     # ------------------------------------------------------------------- SDXL --
     ("sdxl", IMAGE): (

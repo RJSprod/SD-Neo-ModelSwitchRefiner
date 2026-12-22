@@ -1,0 +1,145 @@
+/*
+ * MOSS Ref Fast's one-time download (mc_moss_ref_setup), drawn into its row of
+ * Settings -> Model Chain: MOSS Ref Fast: whether the adapter is here, Download with its
+ * progress, and Cancel. The controls of a generation are Forge's own, on Txt2Img.
+ *
+ * Nothing is asked until the row is on screen, nothing is held open, and it asks again
+ * once a second only while a download runs and the row shows. A failure is said here and
+ * goes to the log through mcShown.
+ */
+(function () {
+    "use strict";
+
+    if (window.mcMossRef) { return; }
+
+    const PREFIX = "/model-chain/moss-ref";
+    const HOST = '[data-mc-moss-ref="settings"]';
+    const DEADLINE_MS = 20000;
+    const EVERY_MS = 1000;
+
+    function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) { node.className = className; }
+        if (text) { node.textContent = text; }
+        return node;
+    }
+
+    function ask(path, method) {
+        const stop = new AbortController();
+        const timer = setTimeout(function () { stop.abort(); }, DEADLINE_MS);
+        return fetch(PREFIX + path, {method: method || "GET", credentials: "same-origin",
+                                     cache: "no-store", signal: stop.signal})
+            .then(function (answer) {
+                return answer.json().catch(function () { return {}; }).then(function (body) {
+                    if (!answer.ok && !body.error) { body.error = "The WebUI refused that request (" + answer.status + ")."; }
+                    return body;
+                });
+            })
+            .catch(function () { return {unreached: true, error: "The WebUI could not be reached."}; })
+            .finally(function () { clearTimeout(timer); });
+    }
+
+    function megabytes(bytes) { return Math.round((bytes || 0) / 1e6); }
+
+    function mount(host) {
+        host.dataset.mcMossRefDrawn = "true";
+        host.textContent = "";
+        const box = el("div", "mc-moss-ref-setup");
+        const line = el("div", "mc-moss-ref-line");
+        line.setAttribute("role", "status");
+        const bar = el("div", "mc-moss-ref-bar");
+        const fill = el("div", "mc-moss-ref-fill");
+        bar.appendChild(fill);
+        const row = el("div", "mc-moss-ref-row");
+        const press = el("button", "mc-moss-ref-button mc-moss-ref-download", "Download (430 MB)");
+        const stop = el("button", "mc-moss-ref-button mc-moss-ref-cancel", "Cancel");
+        press.type = stop.type = "button";
+        const source = el("a", "mc-moss-ref-source", "From its author's page on Hugging Face");
+        source.target = "_blank";
+        source.rel = "noopener noreferrer";
+        row.appendChild(press);
+        row.appendChild(stop);
+        row.appendChild(source);
+        box.appendChild(line);
+        box.appendChild(bar);
+        box.appendChild(row);
+        host.appendChild(box);
+        let timer = 0;
+        let said = "";
+
+        function paint(found) {
+            const running = found.state === "running";
+            const wrong = found.error || (found.state === "failed" ? found.message : "");
+            let words = "Not downloaded yet.";
+            if (wrong) {
+                words = wrong;
+            } else if (running) {
+                words = "Downloading… " + megabytes(found.done) + " of " + megabytes(found.total) + " MB";
+                if (found.done >= found.total) { words = "Checking the file…"; }
+            } else if (found.installed) {
+                words = "Ready: turn on MOSS Ref Fast on Txt2Img, with a MOSS-Image checkpoint and a picture in ImageStitch.";
+            } else if (found.message) {
+                words = found.message;
+            }
+            line.textContent = words;
+            box.dataset.state = wrong ? "wrong" : running ? "running" : found.installed ? "ready" : "none";
+            bar.hidden = !running;
+            fill.style.width = (running && found.total ? Math.min(100, 100 * found.done / found.total) : 0) + "%";
+            press.hidden = running || (Boolean(found.installed) && !wrong);
+            stop.hidden = !running;
+            if (found.source) { source.href = found.source; }
+            source.hidden = !found.source;
+            if (wrong && wrong !== said && window.mcShown && typeof window.mcShown.say === "function") {
+                window.mcShown.say(wrong, "warn", "MOSS Ref Fast's download");
+            }
+            said = wrong;
+            clearTimeout(timer);
+            if (running) { timer = setTimeout(look, EVERY_MS); }
+        }
+
+        function look() {
+            if (!host.isConnected) { return; }
+            if (!host.offsetParent) { timer = setTimeout(look, EVERY_MS); return; }
+            ask("").then(paint);
+        }
+
+        function pressed(path) {
+            return function () {
+                press.disabled = stop.disabled = true;
+                ask(path, "POST").then(function (found) {
+                    press.disabled = stop.disabled = false;
+                    paint(found);
+                });
+            };
+        }
+        press.addEventListener("click", pressed("/download"));
+        stop.addEventListener("click", pressed("/cancel"));
+        bar.hidden = press.hidden = stop.hidden = source.hidden = true;
+        // The Settings page is on every load of the WebUI and mostly out of sight: asked
+        // for the first time the row is seen, and again each time it is.
+        if (typeof IntersectionObserver === "function") {
+            new IntersectionObserver(function (seen) {
+                if (seen.some(function (each) { return each.isIntersecting; })) { look(); }
+            }).observe(host);
+        } else {
+            look();
+        }
+    }
+
+    function scan() {
+        document.querySelectorAll(HOST).forEach(function (host) {
+            if (host.dataset.mcMossRefDrawn !== "true") { mount(host); }
+        });
+    }
+
+    try {
+        if (typeof onUiLoaded === "function") { onUiLoaded(scan); }
+        if (typeof onAfterUiUpdate === "function") { onAfterUiUpdate(scan); }
+    } catch (e) { /* a page without Forge's hooks */ }
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", scan);
+    } else {
+        scan();
+    }
+    window.mcMossRef = {version: 1, scan: scan};
+})();

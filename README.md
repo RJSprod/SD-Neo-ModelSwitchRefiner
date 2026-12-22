@@ -515,6 +515,34 @@ them can outdate ImageStitch's own memo of what it last encoded, that memo is
 reset too, so Stage 1 re-encodes its references next time instead of assuming
 they are still there.
 
+### MOSS Ref Fast: a character reference for MOSS-Image
+
+An accordion on **Txt2Img** that keeps a character from one picture, with a MOSS-Image
+checkpoint. It is dawn66668888's *ComfyUI-MOSS-Ref-Fast*, made to run on Forge's own
+MOSS-Image. Its file is not an ordinary LoRA: as `<lora:...>` it does nothing. Your MOSS-Image
+LoRAs work beside it.
+
+1. **Settings → Model Chain: MOSS Ref Fast → Download (430 MB)**, once. It goes into
+   `models/moss_ref`; a file you put there, or in the LoRA folder with "moss" and "ref" in its
+   name, is found too. Neither the author's repository nor their page carries a licence.
+2. On Txt2Img, turn **ImageStitch** on and add the reference picture.
+3. Turn **MOSS Ref Fast** on and generate.
+
+| Control | What it does |
+| --- | --- |
+| **Adapter** | The file. ↻ lists them again. |
+| **Reference strength** | 1 is the author's. 0 is the model alone. |
+| **Reference size (megapixels)** | The most the picture is read at, 0.5 to start. Larger keeps more detail and takes more VRAM. |
+| **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
+| **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
+
+The reference is read once a generation and looked at in every step, Hires fix's included, not
+by a Stage 2. ImageStitch is switched off for that generation, so Forge does not also read the
+picture for its own edit mode; Forge's Reference Method setting is not used. With several
+pictures in ImageStitch the first is read, and the result says so. With no picture or no
+adapter the generation stops with a sentence. The controls are written into the picture and
+pasted back; the reference picture is not ([docs/31](docs/31-moss-ref-fast.md)).
+
 ### Sampling
 
 **Stage 2 sampling method** and **Stage 2 schedule type** are selected
@@ -5984,12 +6012,13 @@ snapshot may hold another extension's settings rather than Generate's own, and a
 run of it stops with a sentence asking for it
 ([docs/28 §15](docs/28-conversation-plus.md)).
 
-There are four kinds, the four kinds of request the model is told about:
+There are five kinds of request the model is told about:
 
 | Kind | Made from |
 |---|---|
 | a new image | Txt2Img |
 | an image edit | Img2Img, or Txt2Img with ImageStitch (said as *reference to image*) |
+| a MOSS Ref | Txt2Img on MOSS-Image with MOSS Ref Fast on |
 | a new video | WanGP |
 | first frame to video | WanGP |
 
@@ -6110,6 +6139,16 @@ snapshot. A GGUF build is known by "qwen" and "21" in its file's name. The chain
 it too (`mc_arch`'s `qwen21` row), so the Krea 2 guard refuses it by name under Creative
 Mode and Spatial Layout, as it does every recognised model that is not Krea 2
 ([docs/28 §72](docs/28-conversation-plus.md)).
+
+**MOSS Ref macros** (2026-12-22: "this should safe a new macro type for moss, so not image or
+edit, but ref"). A snapshot of Txt2Img on MOSS-Image with
+[MOSS Ref Fast](#moss-ref-fast-a-character-reference-for-moss-image) on is a **MOSS Ref**
+macro: a new picture of the character in one reference picture. The reference is your
+message's first picture, or the one the call names, or your newest earlier one; with none at
+all its card says it needs one. It keeps the adapter, strength, size and the rest of the
+accordion, has a how-to-prompt text of its own, and gets no BBox layout. Forge's own
+Reference Method for MOSS-Image has no part in it
+([docs/31 §6](docs/31-moss-ref-fast.md)).
 
 **Back to back, the model stays loaded** (2026-12-12: "If the model that is currently
 loaded is the same, and the lora are the same values and strength, there should be no

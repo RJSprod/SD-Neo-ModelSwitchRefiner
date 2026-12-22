@@ -396,7 +396,7 @@ class TestReading:
         found = forge.read("txt2img", values, forge.describe("txt2img"))
         assert found == {"prompt": "A cat", "size": {"width": 832, "height": 1216},
                          "loras": [{"name": "Fur", "weight": 0.7}, {"name": "Light", "weight": 1.0}],
-                         "stitch": True}
+                         "stitch": True, "ref": False}
         values[len(TXT2IMG_NAMES) + 1] = False
         values[place(TXT2IMG_NAMES, "width")] = None
         found = forge.read("txt2img", values, forge.describe("txt2img"))
