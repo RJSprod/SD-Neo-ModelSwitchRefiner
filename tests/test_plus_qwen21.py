@@ -65,7 +65,7 @@ class TestAFamilyOfItsOwn:
 
     def test_the_note_names_it_and_how_many_pictures_it_reads(self, key):
         macro("qwen.fix", target="img2img", family="qwen21", kind="edit")
-        assert "@qwen.fix (Qwen-Image 2.1; reads up to 10 pictures)" in mc_plus.plus_note(key)
+        assert "- @qwen.fix: image edit, Qwen-Image 2.1, up to 10 pictures" in mc_plus.plus_note(key)
 
 
 class TestASnapshot:

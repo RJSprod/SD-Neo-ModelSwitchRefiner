@@ -78,10 +78,10 @@ class TestTheModelReadsThemInOrder:
         macro("sdxl.fix", target="img2img", family="sdxl", kind="edit")
         note = mc_plus.plus_note(key)
         assert "[picture 1: @image.N], in the order the user attached them" in note
-        assert 'picture="@image.3 @image.5", and runs with none too' in note
-        assert "@krea.fix (Krea 2; reads up to 3 pictures)" in note
-        assert "@moss.fix (MOSS-Image; reads up to 4 pictures)" in note
-        assert "@sdxl.fix (SDXL)" in note
+        assert 'picture="@image.3 @image.5", up to its limit, and runs with none too' in note
+        assert "- @krea.fix: image edit, Krea 2, up to 3 pictures" in note
+        assert "- @moss.fix: image edit, MOSS-Image, up to 4 pictures" in note
+        assert "- @sdxl.fix: image edit, SDXL, 1 picture" in note
 
     def test_a_named_edit_the_reply_did_not_call_gets_every_picture(self):
         macro("moss.fix", target="img2img", family="moss", kind="edit")

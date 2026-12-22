@@ -470,21 +470,45 @@ BOXES = ("A box is four whole numbers from 0 to 1000: left and right across the 
          "boxes only say where.")
 
 NOTE = ("[Layouts]\n"
-        "BBox is on: every call of a macro marked layout -- one the user names or one you "
-        "choose -- has a layout as its prompt, never plain words: one line of JSON between "
+        "BBox is on: every call of a macro that takes a layout -- one the user names or one "
+        "you choose -- has a layout as its prompt, never plain words: one line of JSON between "
         "its tags, written in your reply:\n"
         f'<macro name="NAME">{SHAPE}</macro>\n' + BOXES)
-"""What the model is told while its thread's BBox is on (:func:`mc_plus.plus_note`).
+"""What goes with the message being answered while its thread's BBox is on
+(:func:`bbox_note`), with the macros whose models read a layout (:data:`LAYOUT_KINDS`),
+which nothing the user saved in the macro says. Since 2026-12-20 the reply writes the
+layout whoever chose the macro ("When BBOX is turned, thats when the model should be
+instructed to build BBOX prompts"); a call left as words is the exception, written as a
+layout ahead of its run (``mc_plus_jobs._write_ahead``). Since 2026-12-22 it is never in
+the system prompt ("i would be okay with it being there before the reply starts, can we
+make the model aware before a reply but not at the top of the cache?")."""
 
-"Marked layout" is the macro's entry in the list, ``; layout``: its model reads a layout
-(:data:`LAYOUT_KINDS`), which nothing the user saved in the macro says. Since 2026-12-20
-the reply writes the layout whoever chose the macro ("When BBOX is turned, thats when the
-model should be instructed to build BBOX prompts"); a call left as words is the
-exception, written as a layout ahead of its run (``mc_plus_jobs._write_ahead``)."""
+OFF_NOTE = ("[Layouts]\n"
+            "BBox is off: write every call's prompt in plain words, never a layout, even "
+            "where an earlier reply wrote one.")
+"""What goes with the message being answered while its thread's BBox is off and a macro
+takes a layout (:func:`bbox_note`): "when turned off, the model should instructed create
+normal prompts" (2026-12-22)."""
+
+
+def bbox_note(on: bool, catalog) -> str:
+    """BBox's rules for the message being answered: :data:`NOTE` and the macros that take a
+    layout while ``on`` -- a macro with a fixed prompt takes none -- :data:`OFF_NOTE` while
+    not; ``""`` when no macro of ``catalog`` takes one, so BBox has nothing to say."""
+    names = [str(record.get("name") or "") for record in catalog or () if takes_layout(record)
+             and (record.get("prompt") or {}).get("mode") != "fixed"]
+    names = [name for name in names if name]
+    if not names:
+        return ""
+    if not on:
+        return OFF_NOTE
+    return NOTE + "\nThe macros that take a layout: " + ", ".join("@" + name for name in names) + "."
+
 
 LAYOUT_REMINDER = "BBox is on: this call's prompt is a layout, one line of JSON as [Layouts] shows."
-"""What follows a chosen macro's guide on the reply's wire when its model reads a layout
-and the thread's BBox is on (``mc_llm_conversation_ops._with_lookups``)."""
+"""What ends a macro's guide when its model reads a layout and the thread's BBox is on:
+on the reply's wire when the reply chose it (``mc_llm_conversation_ops._with_lookups``),
+and with the message that named it or whose pictures it made (``mc_plus.decide``)."""
 
 REFINE = f"Write it as a layout, one line of JSON: {SHAPE}\n{BOXES}\nReply with the JSON alone."
 """What the refine pass asks for a macro that takes a layout, after its guide."""

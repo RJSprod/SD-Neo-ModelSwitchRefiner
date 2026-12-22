@@ -54,8 +54,8 @@ A macro makes one of these:
 Press **Macros…** to see every macro. **Edit** opens one:
 
 - **Name**: what you and the model call it.
-- **About**: what it is for, in a few words. The model reads this to choose a
-  macro.
+- **About**: what it is for, in a few words. **Its note** below is what the
+  model chooses by.
 - **Prompt**: the model writes it, or it always runs the same words.
 - **Positive Literal** and **Negative Literal** (Forge macros): see *Literals*.
 - **Made with**: the prompt the snapshot was taken with, to read. The model sees
@@ -72,7 +72,7 @@ Press **Macros…** to see every macro. **Edit** opens one:
   yours if you saved your own. **Save as my default** makes the box yours.
 - **Use system default** and **Use my default** put those tips in the box.
   **Clear my default** goes back to the system's for new macros.
-- Changing your default never changes a macro already made.
+- Your default never changes a macro already made.
 
 **Retake snapshot** in the editor takes the tab's settings again and keeps
 everything else. When an older macro asks for it, press it once.

@@ -226,7 +226,7 @@ class TestWhatTheModelIsTold:
         mc_llm_emotions.choose("Ada", plus.identifier, "Curious")
         send(plus, "hi")
         system = model.system
-        assert "- new image: @krea.cat (Krea 2: Cats)" in system
+        assert '- @krea.cat: new image, Krea 2, "Cats"' in system
         assert "SECRET GUIDE" not in system
         # Before the emotion: the list, then what changes from message to message.
         assert system.index("[Pictures and videos]") < system.index("Curious")
@@ -536,9 +536,11 @@ class TestANamedMacroRunsAnywhere:
         model = Model(monkeypatch, reply='Here.\n<macro name="moss.image" steps="20">a fox</macro>')
         with caplog.at_level(logging.INFO, logger="model_chain"):
             send(plus, "@moss.image a fox in the snow")
-        # Told nothing of settings, the model is told a call carries nothing else.
+        # Told nothing of settings, the model is told a call carries a setting only where
+        # the macro's reference says it may.
         assert "steps=" not in model.system and "a call carries its name, its prompt and its " \
-            "pictures, and nothing else" in model.system
+            "pictures, and a setting only where the macro's reference says you may change it" \
+            in model.system
         # The reply is kept without it, so the model never reads back a change that did not run.
         assert chats.load("Ada", plus.identifier).messages[-1].text == \
             'Here.\n<macro name="moss.image">a fox</macro>'

@@ -365,28 +365,31 @@ class TestWhatTheModelIsTold:
         mc_plus.set_state(found, on=True)
         return found
 
-    def test_a_macro_whose_size_it_may_set_lists_its_sizes(self, plus):
+    def test_a_macro_whose_size_it_may_set_lists_its_sizes_in_its_reference(self, plus):
+        # 2026-12-22: "having every width and height possible for a macro in the cache is a
+        # waste!" -- its sizes and how to write one go with its reference, never in the
+        # system prompt.
         cat = made()
         note = mc_plus.plus_note(plus)
-        assert "@krea.cat (Krea 2; you may set size, seed; its sizes 1 MP: 1024x1024 (1:1)," in note
-        assert ('A size is written size="WIDTHxHEIGHT", the two numbers alone, and is one of the sizes '
-                "its macro's entry lists.") in note
-        assert 'seed="same" fixes the seed the macro last used here' in note
+        assert "1024x1024" not in note and mc_plus.SIZE_RULE not in note
+        assert mc_plus.SEED_RULE not in note
+        block = mc_plus.guide_block(cat, key=plus)
+        assert "Its sizes, by area: 1 MP: 1024x1024 (1:1)," in block
+        assert ('A size is written size="WIDTHxHEIGHT", the two numbers alone, and is one of its '
+                "sizes here.") in block
+        assert 'seed="same" fixes the seed the macro last used here' in block
         assert mc_plus.settable_keys(cat) == ["size", "seed"]
-        assert "a call carries its name, its prompt and its pictures, and nothing else" not in note
 
     def test_one_whose_sizes_wangp_has_not_said_is_not_offered_a_size(self, plus):
-        made("ltx.walk", target="wangp", family="ltx23", kind="video")
-        note = mc_plus.plus_note(plus)
-        assert "@ltx.walk (LTX 2.3; you may set seed)" in note
-        assert "A size is written" not in note and 'seed="same"' in note
+        walk = made("ltx.walk", target="wangp", family="ltx23", kind="video")
+        block = mc_plus.guide_block(walk, key=plus)
+        assert "You may change its seed, only when the user asks" in block
+        assert "A size is written" not in block and 'seed="same"' in block
 
     def test_nothing_ticked_tells_it_nothing_of_sizes_or_seeds(self, plus):
-        made(editable=[])
-        note = mc_plus.plus_note(plus)
-        assert "A size is written" not in note and 'seed="same"' not in note
-        assert ("A macro runs at the settings it was saved with: a call carries its name, its prompt and "
-                "its pictures, and nothing else.") in note
+        block = mc_plus.guide_block(made(editable=[]), key=plus)
+        assert "A size is written" not in block and 'seed="same"' not in block
+        assert "Its sizes" not in block
 
     def test_with_every_size_unticked_a_calls_size_is_the_macros(self, plus):
         """Unticking every recommended size locks the size as unticking Size does: the model

@@ -308,7 +308,9 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
               "sheet": hold.get("sheet") or [],
               # Size and seed ticked (2026-12-12); every other setting runs as the
               # snapshot has it until you tick it.
-              "editable": macros.default_ticks(hold.get("sheet") or [])}
+              "editable": macros.default_ticks(hold.get("sheet") or []),
+              # What the form builds the macro's note from as you change it.
+              "note_words": macros.note_words({"target": target, "family": family})}
     # Its sizes as a saved macro's form shows them (mc_plus_size): what the generator
     # allows, and the recommended ones the model picks from.
     as_macro = {"target": target, "family": family, "sheet": hold.get("sheet") or [], "sizes_off": [],
@@ -577,14 +579,14 @@ def thread_set(body: dict) -> tuple:
     except ValueError as said:
         return _error(str(said))
     service.publish(service.CONVERSATION_CHANGED, key)
-    if bool(before.get("bbox")) != bool(found["bbox"]) or bool(before.get("on")) != bool(found["on"]):
+    if bool(before.get("on")) != bool(found["on"]):
         # Its system prompt ends otherwise now: read it again in the background, so the
-        # next message does not (mc_llm_conversation_ops.system_changed).
+        # next message does not (mc_llm_conversation_ops.system_changed). BBox is not in
+        # the system prompt (2026-12-22): its rules go with the message, and a change of
+        # it reads nothing again.
         import mc_llm_conversation_ops as ops
 
-        ops.system_changed(key, (ops.BBOX_ON if found["bbox"] else ops.BBOX_OFF)
-                           if bool(before.get("bbox")) != bool(found["bbox"]) else
-                           "Conversation+ was turned " + ("on" if found["on"] else "off"))
+        ops.system_changed(key, "Conversation+ was turned " + ("on" if found["on"] else "off"))
     batch = found["batch_size"] * found["batch_count"] * found["reroll"]
     logger.info("Model Chain: Conversation+ %s for a thread%s%s%s%s",
                 "on" if found["on"] else "off", ", asking first" if found["ask_first"] else "",

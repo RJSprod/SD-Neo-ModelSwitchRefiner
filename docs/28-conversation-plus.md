@@ -199,7 +199,8 @@ it, so the form can be corrected and saved again.
 
 ## 3. What the model is told
 
-**The system prompt carries the list, never a guide.** A Conversation+
+**The system prompt carries the list, never a guide.** (Since 2026-12-22 it holds a note a
+macro, with each macro's settings and sizes and BBox's rules taken out of it: §101.) A Conversation+
 thread's system prompt ends with `mc_plus.plus_note`. It holds:
 
 - how a call is written;
@@ -1999,7 +2000,8 @@ model has to learn:
 -- each box four whole numbers from 0 to 1000 across and down the picture; `label` one of
 object, character and text, a text item with `text`, the exact words to show; at most
 twenty-four items (Krea 2's Spatial Layout takes no more regions), which may overlap. The
-shape was a character item alone until 2026-12-18; the parts are §33.1. While BBox is on the thread's note ends with `NOTE`
+shape was a character item alone until 2026-12-18; the parts are §33.1. (Since 2026-12-22
+`NOTE` goes with the message being answered, never in the system prompt: §101.5.) While BBox is on the thread's note ends with `NOTE`
 (`[Layouts]`, the shape and the rule for boxes), and each macro that takes one is marked
 *layout* in the list of macros (`kind_line(..., layouts=True)`); the note is the same for
 every message while the switch is, so the cache's front stays. A macro the model picks
@@ -5717,6 +5719,7 @@ to use the how to prompt from that macro as well"; "Build it". Five parts.
 
 ### 90.1 Layouts in the reply, whoever chose
 
+(Since 2026-12-22 with the message, the macros that take one listed after it: §101.5.)
 `mc_plus_layout.NOTE` asks a layout of **every** call of a macro marked layout, one the user
 names or one the model chooses, written in the reply. "Marked layout" is the macro's line in
 the list (`; layout`), from its model's family and kind (`LAYOUT_KINDS`), never from the
@@ -6557,3 +6560,127 @@ zooms out around the press and a drag alone still pans; a drag down that follows
 zooms nothing; a tap then a drag along is one swipe; a drag after a tap brought back to where
 it began does not leave, and a double tap still does; a video zooms the same way and the tap
 does not pause it.
+
+## 101. Macro notes, references in use, and BBox with the message (2026-12-22)
+
+The user, of a token bar whose Instructions were most of a 16,384-token context: "Wow! The
+instructions for macro work much different than i expected. 7,000 tokens? Here's the thing,
+we dont need all that sitting in the cache! Just like how images have notes, i expected
+macro to have notes ... having every width and height possible for a macro in the cache is a
+waste! The how to prompt doesnt even need to be there"; then "The macro notes should not be
+written by the LLM, it just needs to be extracted content from the full macro"; "if i mention
+macro(s) or attach an image(s) created by a macro, I'd like its full content handed to the
+LLM before it replies"; "if the model is looking at any of the images that I attached, or
+I'm telling it to look at images that it created within the thread, that it can grab those
+macro without having to look at its notes. The notes are only so that the model can evaluate
+macros that are not in use"; and of BBox, "I often tell the model to try more specific
+prompts with BBOX, like saying, 'make sure there is a BBOX for the basketball' ... can we
+make the model aware before a reply but not at the top of the cache?"
+
+Measured before: each macro with its size and seed ticked was about 150 tokens of the system
+prompt, most of it its size table, and the rules around the list about 1,500.
+
+### 101.1 A macro's note
+
+`mc_plus.macro_note(record)` is one line, taken from the macro as it is saved every time the
+system prompt is built -- never written by the model, never stored, so every macro has one
+from the first message after the update and it cannot go out of date:
+
+```
+- @krea.portrait: new image, Krea 2, "soft studio portraits"
+- @moss.fix: image edit, MOSS-Image, up to 4 pictures
+- @ltx.dance: first frame to video, LTX 2.3, needs a picture, fixed prompt
+```
+
+Its name; what it makes (`mc_plus_macros.KIND_WORDS`); its model (`FAMILIES`); its About in
+quotes, its spaces folded, when it has one; how many pictures an edit reads
+(`picture_limit`, *1 picture* for one); *needs a picture* for a first frame to video; *fixed
+prompt*. Never its guide, settings, sizes, seed, LoRAs, literals or checkpoint. The list is
+by kind in `KINDS`' order, *- none yet* with no macros (`macros_lines`).
+
+### 101.2 What the system prompt keeps
+
+`plus_note`: how a call is written, with an example; a fixed prompt's call; that a call
+carries a setting only where the macro's reference says it may and the user asks; that each
+macro's reference comes with the message when it is named or a picture or video it made is
+in play, and as a call of it opens when the model chooses it; how pictures are marked and
+handed over; `LOOKUP_LINE`; the notes; what to do when nothing fits; `OBJECTS_LINE` (a line
+naming `@object`, `@object.info`, `@object.info.attach`, `@image.N.info` and `@video.N.info`,
+the whole of `mc_plus_objects.NOTE` going with the message that uses one); and the LoRA
+rule (`mc_plus_loras.NOTE`). Nothing in it depends on a macro's guide, ticks or sizes, or on
+the thread's BBox: only adding, removing or renaming a macro, or a change of its About, kind,
+picture limit or fixed prompt, changes it, and only those read the thread again (§87 of
+docs/07, `ops.system_changed`).
+
+### 101.3 A macro's reference
+
+`guide_block` is the guide, then what it lets the model change and what is locked
+(`settings_lines`), then, while the model may set them, how a size is written and its sizes
+by area, and how a seed is (`setting_rules`, `SIZE_RULE`, `SEED_RULE`: the rules the system
+prompt carried until now), the values and LoRAs the message asks about (`data_lines`), with
+BBox on and a model that reads a layout `LAYOUT_REMINDER`, and how to call it. Its sizes are
+said once: a message that asks about a size has them where `settings_lines` says them. The
+refine pass's question keeps the guide alone.
+
+### 101.4 In use: named, or its pictures in play
+
+`mc_plus.in_use(key, history, referred, skip)`: the macros that made a picture or video in
+play for the message being answered -- every picture `mc_llm_picture_notes.in_play` gives
+(the message's own and those its words name, your last attachments, the message the last
+reply answered and what that reply made), and the videos the message carries or names and
+the last reply named -- each looked up by the run that made it (`mc_llm_media.made_by`) and
+found as a macro of yours or of an object (`macro_record`). First seen first, once, a fixed
+prompt's left out (it takes none), and those the message names skipped.
+
+`decide` sends their references with the message, after the named ones'; `found["guided"]`
+lists them. They are not `named`: a macro in use is the model's to call or not, never one
+`settle` calls for you. `ops._guided` (named and guided) is what `_with_lookups` and
+`guided_prefill` count as given, so a call of a macro in use goes on without a pause and a
+re-roll's prefill does not put its guide in again. A setting's value still goes only with a
+message that asks about it (§55).
+
+### 101.5 The rules for this message alone
+
+`message_rules(key, message, bbox, drawn, history)`, first in what goes with the message:
+
+- **BBox on**: `mc_plus_layout.bbox_note` -- `NOTE` and *The macros that take a layout:
+  @a, @b.* (a fixed prompt takes none). From the reply's first word, so "a box for the
+  basketball" is read with the rules.
+- **BBox off**, in a thread one of whose replies wrote a call as a layout (`wrote_layouts`,
+  `LAYOUT_CALL`): `OFF_NOTE`, *write every call's prompt in plain words, never a layout,
+  even where an earlier reply wrote one*. A thread that never wrote one is told nothing.
+- Either only while a macro takes a layout.
+- **A wildcard** drawn by the message, or `@wildcard`/`@object.wildcard` in it:
+  `WILDCARD_RULE`.
+- **An object** the message names (`mc_plus_objects.names_in`): `mc_plus_objects.NOTE`.
+
+A reply carried on (Continue) has them with the message it answers. A guide of a named macro
+with BBox on ends with `LAYOUT_REMINDER` too, as a chosen one's always did. BBox turned on or
+off changes no system prompt and reads nothing again (`mc_plus_api.thread_set` calls
+`system_changed` for the Conversation+ switch alone; `BBOX_ON` and `BBOX_OFF` are gone).
+
+What goes with the message is never kept with it: the next message's prompt has the message
+as typed, and llama-server reads again from it, as with the notes in play (§82).
+
+### 101.6 The editor
+
+Under **About**, **Its note**: the line the model reads, read-only, drawn again as the name,
+About, kind or prompt mode change (`noteOf` in `javascript/forge_assistant_plus.js`, from
+`note_words` in the macro's and the snapshot's answer: the model's name, the kinds' words and
+an edit's picture limit), with *No About yet: the model tells this macro from the others by
+its name alone* while About is empty. `mc_plus_macros.public` gives `note` too.
+
+### 101.7 Tests
+
+`tests/test_plus_macro_notes.py`: a note is the macro's name, kind, model, About and limits,
+never its guide or LoRAs; the editor is given it and what it is built from, and draws it in a
+line of no box; a picture the message carries, or one the last reply made, brings its
+macro's reference, once with the macro named, both when another is named, the named one
+alone `named`; none for a fixed prompt, a macro gone or a picture of yours; a setting's
+value only when asked; a reply that calls a macro in use is not paused for its guide; BBox's
+rules with the message, its macros listed, a named guide's reminder, nothing with BBox off
+and no layout macro, a Continue's, the system prompt the same on or off; ten macros a line
+each. The older tests now hold the same: `test_plus.py`'s note and settings,
+`test_plus_wildcards.py`'s rules with the message, `test_plus_system_rewarm.py`'s BBox and
+ticks reading nothing again, `test_plus_sizes.py` and `test_plus_seeds.py`'s rules in the
+reference, `test_plus_objects*.py`'s line and note.

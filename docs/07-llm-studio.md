@@ -9321,6 +9321,14 @@ rereads then merge"; then "Also those BBOX changes too". A re-roll's wait for th
 update was looked at in the same logs and kept: the re-roll then read 95% of its prompt
 from the cache.
 
+**Since 22 December 2026** (docs/28 §101) BBox is no part of the system prompt -- its rules
+go with the message being answered -- and each macro is a note there, its guide, ticks and
+sizes in its reference: turning BBox on or off, and a change of a macro's guide, settings or
+sizes, change no note and read nothing again. The thread route calls `system_changed` for
+the Conversation+ switch alone; `BBOX_ON` and `BBOX_OFF` are gone. Adding, removing or
+renaming a macro, or a change of its About, kind or fixed prompt, is still read again as
+here.
+
 ### 87.1 What its cache was read with
 
 `ops._plus_note(key)`, which every request of a thread calls -- a reply's and the cache

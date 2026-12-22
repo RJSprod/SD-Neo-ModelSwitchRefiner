@@ -168,29 +168,27 @@ class TestAChangeOfTheMacros:
 
 
 class TestAThreadsSwitches:
-    def test_bbox_turned_on_reads_the_thread_again(self, warm, caplog):
+    def test_bbox_turned_on_or_off_reads_nothing_again(self, warm, caplog):
+        # 2026-12-22: BBox is no part of the system prompt -- its rules go with the message
+        # being answered -- so a change of it leaves the cache as it was.
         plus_thread()
         with caplog.at_level(logging.INFO, logger="model_chain"):
             assert api.thread_set({"character": "Ada", "thread": "t1", "bbox": True})[0] == 200
             settle()
-        assert warm == [KEY]
-        assert "Conversation+ — BBox was turned on, so a thread's system prompt changed" in caplog.text
-
-    def test_bbox_turned_off_reads_it_again_too(self, warm, caplog):
-        plus_thread(bbox=True)
-        with caplog.at_level(logging.INFO, logger="model_chain"):
             api.thread_set({"character": "Ada", "thread": "t1", "bbox": False})
             settle()
-        assert warm == [KEY]
-        assert "BBox was turned off" in caplog.text
+        assert warm == [] and ops._settling == {}
+        assert "BBox was turned" not in caplog.text
+        assert sent() == mc_plus.plus_note(KEY)
 
-    def test_bbox_on_for_another_thread_reads_that_one(self, warm):
+    def test_ticking_a_setting_or_a_size_reads_nothing_again(self, warm):
         plus_thread()
-        other = Key("Ada", "t2")
-        plus_thread(other)
-        api.thread_set({"character": "Ada", "thread": "t1", "bbox": True})
+        record = macros.get("krea.cat")
+        macros.update(record["id"], {"editable": ["seed"]})
         settle()
-        assert warm == [KEY]
+        macros.update(record["id"], {"sizes_off": ["1024x1024"]})
+        settle()
+        assert warm == []
 
     def test_turned_off_and_on(self, warm, caplog):
         plus_thread()

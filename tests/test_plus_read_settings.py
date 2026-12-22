@@ -132,19 +132,20 @@ class TestWhatItMayAndMayNotChange:
         assert "size" not in may and "size" not in locked
         assert locked == "Locked: num_inference_steps."
 
-    def test_the_system_prompt_says_a_setting_its_entry_does_not_list_is_locked(self, key):
-        macro("krea.cat", sheet=SHEET)
+    def test_its_reference_says_what_is_locked_and_the_system_prompt_names_none(self, key):
+        # 2026-12-22: what a macro lets the model change is its reference's to say, never
+        # the system prompt's, so ticking one reads nothing again.
+        record = macro("krea.cat", sheet=SHEET)
         note = mc_plus.plus_note(key)
-        assert ("Every setting its entry does not list is locked: only the user can unlock one, "
-                "in the macro's Settings list, so when they ask for one, say so instead of "
-                "writing it.") in note
+        assert "Locked" not in note and "steps" not in note
+        assert mc_plus.LOCKED_WORDS in mc_plus.guide_block(record, key=key)
         # The size it is at now comes with a message that asks, not with a result line.
         assert ("from the size it is at now, which comes with a message that asks about a "
-                "size.") in note
+                "size.") in mc_plus.guide_block(record, key=key)
         assert "result line says" not in note
         macros.update(macros.get("krea.cat")["id"], {"editable": []})
-        assert ("Its settings are locked: only the user can unlock one, in the macro's Settings "
-                "list.") in mc_plus.plus_note(key)
+        assert "You may change" not in mc_plus.guide_block(macros.get("krea.cat"), key=key)
+        assert mc_plus.plus_note(key) == note
 
 
 # ------------------------------------------------------------ what a message asks --

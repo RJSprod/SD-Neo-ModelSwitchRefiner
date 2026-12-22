@@ -60,7 +60,10 @@ class TestATextObject:
         assert model.last_user().startswith(
             "follow [object 1: manual.txt, a text file: its words follow this message] step by step")
         assert "Step one: open the box." in model.last_user()
-        assert objects.NOTE in model.system
+        # The whole of what @object is goes with the message that uses it; the system prompt
+        # names it in a line (2026-12-22).
+        assert objects.NOTE in model.last_user() and objects.NOTE not in model.system
+        assert mc_plus.OBJECTS_LINE in model.system
 
     def test_the_message_keeps_what_was_typed_and_what_it_named(self, plus, monkeypatch):
         Model(monkeypatch)

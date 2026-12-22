@@ -2324,12 +2324,18 @@ def _with_reply_guides(key: Key, history, wire: list, prefill, calling=()) -> tu
             return wire, prefill
         if plus.get("guides"):
             wire = mc_plus.with_guides(wire, plus["guides"])
-        prefill = mc_plus.guided_prefill(key, prefill, named=plus.get("named") or (),
+        prefill = mc_plus.guided_prefill(key, prefill, named=_guided(plus),
                                          history=list(history), bbox=bool(plus.get("bbox")),
                                          calling=calling)
     except Exception:
         logger.debug("Model Chain: a re-roll's guides could not be read", exc_info=True)
     return wire, prefill
+
+
+def _guided(plus: dict) -> list:
+    """The macros whose reference went with the message a reply answers
+    (:func:`mc_plus.decide`): those it names, and those in use (:func:`mc_plus.in_use`)."""
+    return list(plus.get("named") or ()) + list(plus.get("guided") or ())
 
 
 def _cut_at(history, digest: str) -> list:
@@ -2469,17 +2475,15 @@ def _plus_note(key: Key) -> str:
 
 
 SETTLE_SECONDS = 4.0
-"""How long after the last change of a Conversation+ thread's macros or BBox its
-conversation is read again: a few changes in a row -- a macro saved, two deleted --
+"""How long after the last change of the macros, or of a thread's Conversation+ switch,
+its conversation is read again: a few changes in a row -- a macro saved, two deleted --
 are one reading, not one each."""
 MACROS_CHANGED = "the macros changed"
-BBOX_ON = "BBox was turned on"
-BBOX_OFF = "BBox was turned off"
 _settle_lock = threading.Lock()
 _notes_read: dict = {}
-"""Each Conversation+ thread's note -- its list of macros and, with BBox on, the
-layout's rule -- as its last request was built with it in this process: what
-llama-server's cache of it begins with."""
+"""Each Conversation+ thread's note -- its rules and its list of macros, a note each --
+as its last request was built with it in this process: what llama-server's cache of it
+begins with. BBox is not in it (2026-12-22): its rules go with the message."""
 _latest_plus = {"key": None}
 _settling: dict = {}
 
@@ -2495,9 +2499,11 @@ def _digest(text: str) -> str:
 
 
 def system_changed(key: Key | None = None, why: str = "") -> bool:
-    """A Conversation+ thread's system prompt may have changed: its BBox switch (``key``)
-    or the user's macros, which every Conversation+ thread lists (no ``key``: the one
-    last sent a request). Once nothing has changed for :data:`SETTLE_SECONDS`, the
+    """A Conversation+ thread's system prompt may have changed: its Conversation+ switch
+    (``key``) or the user's macros, which every Conversation+ thread lists, a note each
+    (no ``key``: the one last sent a request). Since 2026-12-22 a change of a macro's
+    guide, settings or sizes leaves its note as it was, and BBox is no part of it, so
+    neither reads anything again. Once nothing has changed for :data:`SETTLE_SECONDS`, the
     thread is read again in the background (:func:`rewarm`) if its note is not the one
     its cache was read with, so the next message reads only itself (2026-12-18, from
     the user's logs: a macro saved and two deleted cost the next reply 28.8 s reading
@@ -3519,8 +3525,9 @@ def _with_lookups(operation: Operation, plan: dict):
     history = list(plan.get("history") or [])
     character = operation.key.character
     plus = plan.get("plus") or {}
-    guided = {str(name).lower() for name in plus.get("named") or ()}
-    """Macros whose guide is on the wire: those the message brought, and those given."""
+    guided = {str(name).lower() for name in _guided(plus)}
+    """Macros whose guide is on the wire: those the message brought -- named, or in use --
+    and those given."""
     bbox = bool(plus.get("bbox"))
     early = _EarlyCalls(operation, plan)
     request = base

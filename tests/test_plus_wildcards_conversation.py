@@ -65,15 +65,19 @@ class TestAMessagesLines:
         (drawn,) = you(plus).drawn
         assert drawn["name"] == "kangles" and drawn["place"] == "" and drawn["line"] in LINES
         assert you(plus).text == "a knight, @wildcard.kangles, at dusk"
-        assert model.last_user() == f"a knight, [wildcard kangles: {drawn['line']}], at dusk"
+        # With what a wildcard's line is, for this message alone (2026-12-22).
+        assert model.last_user() == (f"a knight, [wildcard kangles: {drawn['line']}], at dusk"
+                                     f"\n\n{mc_plus.WILDCARD_RULE}")
 
     def test_every_later_prompt_reads_the_same_line(self, plus, monkeypatch):
         model = Model(monkeypatch)
         send(plus, "@wildcard.kangles one", "op-1")
-        first = model.last_user()
+        first = model.last_user().replace("\n\n" + mc_plus.WILDCARD_RULE, "")
         send(plus, "two", "op-2")
         earlier = [item["content"] for item in model.requests[-1].messages if item["role"] == "user"]
         assert first in earlier
+        # The rule went with that message alone.
+        assert not any(mc_plus.WILDCARD_RULE in str(item) for item in earlier)
 
     def test_a_name_with_no_lines_is_refused_in_a_sentence(self, plus, monkeypatch):
         Model(monkeypatch)
@@ -222,7 +226,10 @@ class TestARunWithBBoxOn:
         macro("krea.cat")
         model = Model(monkeypatch)
         send(plus, "hi")
-        assert "[Layouts]" in model.system and "@krea.cat (Krea 2; layout)" in model.system
+        # With the message being answered, never in the system prompt (2026-12-22).
+        assert "[Layouts]" not in model.system
+        assert "[Layouts]" in model.last_user()
+        assert "The macros that take a layout: @krea.cat." in model.last_user()
 
 
 class TestARoll:

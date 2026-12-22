@@ -1432,36 +1432,46 @@ def settable_keys(record: dict) -> list:
             if key != "size" or mc_plus_size.model_line(record)]
 
 
-def kind_line(kind: str, records: list, layouts: bool = False) -> str:
-    import mc_plus_layout
-    import mc_plus_macros
-    import mc_plus_size
+def macro_note(record: dict) -> str:
+    """A macro's note: one line the system prompt lists it by, so the model knows what
+    there is and can choose among the macros not in use -- its name, what it makes, its
+    model and the user's description of it, and whether it runs a fixed prompt, how many
+    pictures it reads or that it needs one. Taken from the macro as it is saved each time
+    the list is made, never written by the model, so every macro has one and it is never
+    out of date.
 
-    label = mc_plus_macros.KIND_LABELS[kind].lower()
-    if kind == mc_plus_macros.FRAME_VIDEO:
-        label += " (needs a picture)"
-    elif kind == mc_plus_macros.EDIT:
-        label += " (takes pictures, or none)"
-    if not records:
-        return f"- {label}: none"
-    shown = []
-    for record in records:
-        words = mc_plus_macros.FAMILIES[record["family"]]
-        if record["label"]:
-            words += ": " + record["label"]
-        if kind == mc_plus_macros.EDIT and mc_plus_macros.picture_limit(record) > 1:
-            words += f"; reads up to {mc_plus_macros.picture_limit(record)} pictures"
-        if record["prompt"]["mode"] == mc_plus_macros.FIXED:
-            words += "; fixed prompt"
-        elif layouts and mc_plus_layout.takes_layout(record):
-            words += "; layout"
-        settable = settable_keys(record)
-        if settable:
-            words += "; you may set " + ", ".join(settable[:10])
-        if "size" in settable:
-            words += "; its sizes " + mc_plus_size.model_line(record, " / ")
-        shown.append(f"@{record['name']} ({words})")
-    return f"- {label}: " + ", ".join(shown)
+    2026-12-22: "Just a high level of what it is (model type, image, edit, or video) etc,
+    then the greater detail could be pulled from the reference only when we need to create
+    content"; "The macro notes should not be written by the LLM, it just needs to be
+    extracted content from the full macro". How to prompt it, its settings, sizes, seed and
+    LoRAs are its reference (:func:`guide_block`): with the message while it is in use, and
+    the moment a call of it opens."""
+    import mc_plus_macros
+
+    kind = record.get("kind")
+    words = [mc_plus_macros.KIND_WORDS.get(kind) or str(kind or ""),
+             mc_plus_macros.FAMILIES.get(record.get("family"), str(record.get("family") or ""))]
+    label = " ".join(str(record.get("label") or "").split())
+    if label:
+        words.append(f'"{label}"')
+    if kind == mc_plus_macros.EDIT:
+        limit = mc_plus_macros.picture_limit(record)
+        words.append(f"up to {limit} pictures" if limit > 1 else "1 picture")
+    elif kind == mc_plus_macros.FRAME_VIDEO:
+        words.append("needs a picture")
+    if (record.get("prompt") or {}).get("mode") == mc_plus_macros.FIXED:
+        words.append("fixed prompt")
+    return f"@{record['name']}: " + ", ".join(word for word in words if word)
+
+
+def macros_lines(catalog) -> list:
+    """The list of the user's macros in a Conversation+ system prompt: a note each
+    (:func:`macro_note`), by kind in the order of :data:`mc_plus_macros.KINDS`."""
+    import mc_plus_macros
+
+    order = {kind: at for at, kind in enumerate(mc_plus_macros.KINDS)}
+    ranked = sorted(catalog, key=lambda record: order.get(record.get("kind"), len(order)))
+    return ["- " + macro_note(record) for record in ranked] or ["- none yet"]
 
 
 LOOKUP_LINE = (
@@ -1476,18 +1486,63 @@ LOOKUP_LINE = (
 (:func:`mc_llm_picture_notes.in_play`, ``mc_llm_conversation_ops._with_lookups``)."""
 
 
+OBJECTS_LINE = (
+    "[Objects]\n"
+    "A message may hand you a file from the user's objects folder, or the settings a picture "
+    "or video was made with, by @object.FILE, @object.info.FILE, @object.info.attach.NAME, "
+    "@image.N.info or @video.N.info: how each works comes with the message that has one. A "
+    "macro such a message names, such as object.info.FILE, may be called later as it was "
+    "then.")
+"""What a Conversation+ system prompt says of ``@object`` (2026-12-11: "This @object tool
+should be defined somewhere teh same as the other in the hidden system prompt"): that it
+is there, the whole of it (:data:`mc_plus_objects.NOTE`) going with a message that uses
+it (:func:`message_rules`)."""
+
+WILDCARD_RULE = (
+    "A [wildcard NAME: ...] in a message is a line drawn from the user's wildcard file "
+    "NAME for what is made now: use it in what you make. Where it says the line is put "
+    "in front of or at the end of your prompt or caption for you, do not write it again, "
+    "and do not contradict it.")
+"""What goes with a message that draws a wildcard (2026-12-11: "@wildcard.kangles tells the
+LLM a wildcard is in play")."""
+
+SIZE_RULE = (
+    'A size is written size="WIDTHxHEIGHT", the two numbers alone, and is one of its sizes '
+    "here. Pick the one that matches what the user asks for -- bigger or smaller, wider or "
+    "taller, a shape such as 16:9 or portrait -- from the size it is at now, which comes "
+    "with a message that asks about a size.")
+"""What a macro's reference says of its size while the model may set it (2026-12-12: "our
+LLM should be left to decide from whast is recommmended... which is a subset table")."""
+
+SEED_RULE = (
+    "Each run draws a new seed until a call fixes one: seed=\"same\" fixes the seed the "
+    "macro last used here, seed=\"@image.N\" or \"@video.N\" the seed that picture or video "
+    "was made with, and a number that number. A fixed seed stays for every later run of that "
+    "macro in this conversation, until a call gives seed=\"new\": a new one each run again. "
+    "Fix one when the user wants to keep a picture's look or names a seed, and give "
+    "seed=\"new\" when they want something different again.")
+"""What a macro's reference says of its seed while the model may set it (2026-12-12: "lets
+give llm the ability to fix or set a seed instead if random")."""
+
+
 def plus_note(key) -> str:
     """What a Conversation+ thread's system prompt ends with, or ``""`` for any other.
 
-    Drawn from the list of macros alone -- names, kinds, labels, fixed or not -- and
-    never a guide: see the module docstring."""
+    The rules that hold for every message, and a note of each macro (:func:`macro_note`):
+    never a macro's reference, its settings or sizes, and nothing of the thread's BBox, so
+    llama-server's cache of the conversation holds from one message to the next however
+    a macro's guide, settings or sizes change and whenever BBox is turned on or off. A
+    macro's reference goes with the message while it is in use and the moment a call of
+    it opens; the rules of BBox, of a wildcard and of ``@object`` with the message they are
+    for (:func:`message_rules`).
+
+    2026-12-22: "we dont need all that sitting in the cache! Just like how images have
+    notes, i expected macro to have notes"."""
     if not is_plus(key):
         return ""
-    import mc_plus_layout
     import mc_plus_macros
 
     catalog = mc_plus_macros.catalog()
-    layouts = bool(state(key)["bbox"])
     # Said plainly (2026-12-09): "write a plain description" alone read as "describe
     # the picture in words", and four replies on the user's machine called nothing.
     example = next((record["name"] for record in catalog if record["kind"] == mc_plus_macros.IMAGE
@@ -1504,89 +1559,101 @@ def plus_note(key) -> str:
                      'dawn, soft light.</macro>')
     lines.append('A macro marked fixed prompt runs its own prompt: call it as <macro name="NAME"/>.')
     # Nothing is ticked until the user ticks it (2026-12-09: a call ran at 20 steps where
-    # the snapshot said 12, "I didn't enable that yet"), and an example names a setting
-    # that is ticked: one that is not would only teach the model to write it.
-    ticked = next((settable_keys(record)[0] for record in catalog if settable_keys(record)), "")
-    if ticked:
-        lines.append(
-            "A macro runs at the settings it was saved with. Where its entry says you may set "
-            "some, and only when the user asks for a different one, put each in the call: "
-            f'<macro name="NAME" {ticked}="...">the prompt</macro>. Never change a setting '
-            "the user did not ask for. Every setting its entry does not list is locked: only "
-            "the user can unlock one, in the macro's Settings list, so when they ask for one, "
-            "say so instead of writing it.")
-    if any("size" in settable_keys(record) for record in catalog):
-        # 2026-12-12: the generator says which sizes it takes, and the model picks from the
-        # recommended ones by what the user asks ("our LLM should be left to decide from
-        # whast is recommmended... which is a subset table").
-        lines.append(
-            'A size is written size="WIDTHxHEIGHT", the two numbers alone, and is one of the '
-            "sizes its macro's entry lists. Pick the one that matches what the user asks for -- bigger or smaller, "
-            "wider or taller, a shape such as 16:9 or portrait -- from the size it is at now, "
-            "which comes with a message that asks about a size.")
-    if any("seed" in settable_keys(record) for record in catalog):
-        # 2026-12-12: "lets give llm the ability to fix or set a seed instead if random" --
-        # a seed a call gives is fixed for that macro here until a call says new again.
-        lines.append(
-            "Each run draws a new seed until a call fixes one: seed=\"same\" fixes the seed "
-            "the macro last used here, seed=\"@image.N\" or \"@video.N\" the seed that picture "
-            "or video was made with, "
-            "and a number that number. A fixed seed stays for every later run of that macro in "
-            "this conversation, until a call gives seed=\"new\": a new one each run again. Fix "
-            "one when the user wants to keep a picture's look or names a seed, and give "
-            "seed=\"new\" when they want something different again.")
-    if not ticked:
-        lines.append("A macro runs at the settings it was saved with: a call carries its name, "
-                     "its prompt and its pictures, and nothing else. Its settings are locked: "
-                     "only the user can unlock one, in the macro's Settings list.")
+    # the snapshot said 12, "I didn't enable that yet"); which are is the macro's
+    # reference's to say (settings_lines).
+    lines.append(
+        "A macro runs at the settings it was saved with: a call carries its name, its prompt "
+        "and its pictures, and a setting only where the macro's reference says you may change "
+        "it and the user asks for a different one. Never change a setting the user did not "
+        "ask for.")
     # 2026-12-20: "If the model chooses the macro, i want it to use the how to prompt from
-    # that macro as well" -- a macro the model chooses has its guide put on the wire the
-    # moment its call opens (CHOSEN_GUIDE, mc_llm_conversation_ops._with_lookups), and the
-    # prompt in the call is the final one, whoever chose the macro: no pass after it.
+    # that macro as well"; 2026-12-22: "if the model is looking at any of the images that I
+    # attached, or I'm telling it to look at images that it created within the thread,
+    # that it can grab those macro without having to look at its notes".
     lines += [
-        "When the user names a macro, how to prompt it comes with their message. When you "
-        "choose a macro yourself, how to prompt it comes the moment you write "
-        '<macro name="NAME": read it, then finish the call with a prompt written that way. '
-        "Either way the prompt in your call is the final one: nothing rewrites it.",
+        "Each macro below is a note of what it is. Its reference -- how to prompt it, what "
+        "you may change, its sizes -- comes with the user's message when they name it, or "
+        "when a picture or video it made is in play; and the moment you write "
+        '<macro name="NAME" when you choose one yourself: read it, then finish the call '
+        "with a prompt written that way. Either way the prompt in your call is the final "
+        "one: nothing rewrites it. Rules for this message alone -- BBox's layouts, a "
+        "wildcard, an object -- come with it too.",
         "Pictures in this conversation are marked [@image.N]; a message of several marks "
         "each with its place, [picture 1: @image.N], in the order the user attached them, "
         "so \"image 1\" or \"the second picture\" is that one. @output.last is the newest "
         "picture a macro made. A macro that changes pictures takes them in order as "
-        'picture="@image.N", or several as picture="@image.3 @image.5", and runs with '
-        "none too; a video starts from first=\"@image.N\" (and may end at "
-        'last="@image.N"). Several calls in one reply run in order, and a later call can '
-        'use an earlier one\'s picture as picture="@step.1".',
+        'picture="@image.N", or several as picture="@image.3 @image.5", up to its limit, '
+        "and runs with none too; a video from a first frame starts from first=\"@image.N\" "
+        '(and may end at last="@image.N"). Several calls in one reply run in order, and a '
+        "later call can use an earlier one's picture as picture=\"@step.1\".",
         # 2026-12-19: "notes before that need to be pulled in by reference".
         LOOKUP_LINE,
-        "The four kinds of request, and the macros for each:",
+        "The user's macros: its name, what it makes, its model, and the user's description:",
     ]
-    for kind in mc_plus_macros.KINDS:
-        lines.append(kind_line(kind, [record for record in catalog if record["kind"] == kind],
-                               layouts))
+    lines += macros_lines(catalog)
     lines.append(
         "When no macro fits what is asked, say so in a sentence and suggest making one: "
         "Snapshot as macro, in the Forge Assistant's menu on Txt2Img, Img2Img or WanGP. "
         "Never invent a macro or call one that is not listed. When a macro needs a picture "
         "and none was given or named, ask for one instead of calling it. Otherwise reply "
         "as you always do.")
-    # 2026-12-11: "@wildcard.kangles tells the LLM a wildcard is in play".
-    lines.append(
-        "A [wildcard NAME: ...] in a message is a line drawn from the user's wildcard file "
-        "NAME for what is made now: use it in what you make. Where it says the line is put "
-        "in front of or at the end of your prompt or caption for you, do not write it again, "
-        "and do not contradict it.")
-    # 2026-12-11: "This @object tool should be defined somewhere teh same as the other in
-    # the hidden system prompt."
     import mc_plus_loras
-    import mc_plus_objects
 
-    lines.append(mc_plus_objects.NOTE)
+    lines.append(OBJECTS_LINE)
     # 2026-12-11: "lets say i have a macro @krea.realism I should be to specify lora for it
     # by @forge.lora".
     lines.append(mc_plus_loras.NOTE)
-    if layouts:
-        lines.append(mc_plus_layout.NOTE)
     return "\n".join(lines)
+
+
+def message_rules(key, message, bbox: bool, drawn=(), history=None) -> list:
+    """The rules that go with ``message``, the one being answered, for that request alone,
+    never in the system prompt: BBox's while any macro takes a layout
+    (:func:`mc_plus_layout.bbox_note`) -- on, or off in a thread whose ``history`` has a
+    reply that wrote a layout (:func:`wrote_layouts`), so it writes no more; a wildcard's,
+    when the message draws one; and ``@object``'s, when it names one
+    (:data:`mc_plus_objects.NOTE`).
+
+    2026-12-22: "can we make the model aware before a reply but not at the top of the
+    cache?" -- the reply knows whether BBox is on from its first word, so a message that
+    asks for a box for the basketball is read with the rules, and a change of BBox reads
+    nothing again."""
+    import mc_plus_layout
+    import mc_plus_macros
+
+    rules = []
+    if bbox or wrote_layouts(history):
+        note = mc_plus_layout.bbox_note(bbox, mc_plus_macros.catalog())
+        if note:
+            rules.append(note)
+    text = str(getattr(message, "text", "") or "")
+    if drawn or WILDCARD_WORD.search(text):
+        rules.append(WILDCARD_RULE)
+    try:
+        import mc_plus_objects
+
+        if mc_plus_objects.names_in(text):
+            rules.append(mc_plus_objects.NOTE)
+    except Exception:
+        logger.debug("Model Chain: could not read whether a message names an object",
+                     exc_info=True)
+    return rules
+
+
+LAYOUT_CALL = re.compile(r"<macro\b[^<>]*>\s*\{", re.IGNORECASE)
+"""A call whose prompt is a layout, one line of JSON (:mod:`mc_plus_layout`)."""
+
+
+def wrote_layouts(history) -> bool:
+    """Whether a reply of ``history`` wrote a call as a layout: then, with BBox off, the
+    message being answered says to write plain words again."""
+    return any(getattr(message, "role", "") == "assistant"
+               and LAYOUT_CALL.search(str(getattr(message, "text", "") or ""))
+               for message in history or ())
+
+
+WILDCARD_WORD = re.compile(r"@(?:object\.)?wildcard\b|\[wildcard ", re.IGNORECASE)
+"""A message that draws a wildcard by name, or carries one drawn already."""
 
 
 def setting_value(record: dict, row: dict, key=None) -> str:
@@ -2074,10 +2141,14 @@ def data_lines(record: dict, key=None, asked=frozenset(), history=None) -> list:
 
 
 def guide_block(record: dict, settings: bool = True, key=None, asked=frozenset(),
-                history=None) -> str:
-    """A macro's guide, as it goes with your message for one request: and, with
-    ``settings``, what it lets the model change (:func:`settings_lines`), and the values
-    and LoRAs your message ``asked`` about, as ``key``'s thread has them."""
+                history=None, bbox: bool = False) -> str:
+    """A macro's reference, as it goes with your message for one request: its guide and,
+    with ``settings``, what it lets the model change (:func:`settings_lines`), how a size
+    and a seed are written while it may set them, with its sizes (:func:`setting_rules`),
+    and the values and LoRAs your message ``asked`` about, as ``key``'s thread has them;
+    with ``bbox``, for a macro whose model reads a layout, that its prompt is one
+    (:data:`mc_plus_layout.LAYOUT_REMINDER`)."""
+    import mc_plus_layout
     import mc_plus_macros
 
     kind = mc_plus_macros.KIND_LABELS[record["kind"]].lower()
@@ -2085,9 +2156,31 @@ def guide_block(record: dict, settings: bool = True, key=None, asked=frozenset()
     lines = [f"[How to prompt @{record['name']} ({family}, {kind})]", record["guide"].strip()]
     if settings:
         lines += settings_lines(record, key, asked)
+        lines += setting_rules(record, asked)
         lines += data_lines(record, key, asked, history)
+    if bbox and mc_plus_layout.takes_layout(record):
+        lines.append(mc_plus_layout.LAYOUT_REMINDER)
     lines.append(f'Call it in your reply as <macro name="{record["name"]}">the prompt</macro>.')
     return "\n".join(line for line in lines if line)
+
+
+def setting_rules(record: dict, asked=frozenset()) -> list:
+    """How the size and the seed of a macro that lets the model set them are written, and
+    its sizes (:data:`SIZE_RULE`, :data:`SEED_RULE`): in its reference since 2026-12-22,
+    never in the system prompt ("having every width and height possible for a macro in the
+    cache is a waste!"). Its sizes are said once: :func:`settings_lines` says them for a
+    message that asks about a size."""
+    import mc_plus_size
+
+    settable = settable_keys(record)
+    lines = []
+    if "size" in settable:
+        lines.append(SIZE_RULE)
+        if "size" not in asked:
+            lines.append("Its sizes, by area: " + mc_plus_size.model_line(record) + ".")
+    if "seed" in settable:
+        lines.append(SEED_RULE)
+    return lines
 
 
 OPENING = re.compile(r"""<macro\s+name\s*=\s*(?:"(?P<double>[^"<>\n]{1,200})"|'(?P<single>[^'<>\n]{1,200})')""",
@@ -2130,10 +2223,34 @@ def chosen_guide(key, name, history=None, bbox: bool = False) -> str:
     2026-12-20: "If the model chooses the macro, i want it to use the how to prompt from
     that macro as well" -- the reply goes on with the guide in front of it, so the prompt
     it writes is the final one and no pass of the model comes after it (docs/28 §90)."""
-    import mc_plus_layout
     import mc_plus_macros
 
-    record = mc_plus_macros.get(name) or resolve(name)
+    record = macro_record(key, name)
+    if record is None or record["prompt"]["mode"] == mc_plus_macros.FIXED:
+        return ""
+    last = history[-1] if history else None
+    asked = (asked_in(getattr(last, "text", "") or "")
+             if last is not None and getattr(last, "role", "") == "user" else frozenset())
+    block = guide_block(record, key=key, asked=asked, history=history, bbox=bbox)
+    # Its call follows at once: the line that says how to write one is the call itself.
+    block = block.rsplit("\n", 1)[0]
+    return wire_guide(record["name"], block)
+
+
+def macro_record(key, name):
+    """The macro ``name`` calls in ``key``'s thread: one of the user's, or a macro of an
+    object the thread holds (:func:`mc_plus_objects.temporary`); ``None`` when it is
+    neither. Never raises."""
+    import mc_plus_macros
+
+    name = str(name or "").strip().lstrip("@")
+    if not name:
+        return None
+    try:
+        record = mc_plus_macros.get(name) or resolve(name)
+    except Exception:
+        logger.debug("Model Chain: the macros could not be read", exc_info=True)
+        record = None
     if record is None:
         try:
             import mc_plus_objects
@@ -2143,17 +2260,7 @@ def chosen_guide(key, name, history=None, bbox: bool = False) -> str:
             logger.debug("Model Chain: a thread's macros of objects could not be read",
                          exc_info=True)
             record = None
-    if record is None or record["prompt"]["mode"] == mc_plus_macros.FIXED:
-        return ""
-    last = history[-1] if history else None
-    asked = (asked_in(getattr(last, "text", "") or "")
-             if last is not None and getattr(last, "role", "") == "user" else frozenset())
-    block = guide_block(record, key=key, asked=asked, history=history)
-    # Its call follows at once: the line that says how to write one is the call itself.
-    block = block.rsplit("\n", 1)[0]
-    if bbox and mc_plus_layout.takes_layout(record):
-        block += "\n" + mc_plus_layout.LAYOUT_REMINDER
-    return wire_guide(record["name"], block)
+    return record
 
 
 GUIDE_SAID = ("This is put here for you as you begin its call. It is not part of your reply, "
@@ -2389,8 +2496,10 @@ def read_check(text, catalog=None) -> dict:
 def decide(key, history, target_kind: str) -> dict:
     """What a Conversation+ thread does with the message ``history`` ends on.
 
-    ``named``: the macros it names, or the pinned one; ``guides``: their guides, for the
-    request; ``canned``: the reply when every macro named has a fixed prompt (D, no
+    ``named``: the macros it names, or the pinned one; ``guided``: those in use besides
+    (:func:`in_use`); ``guides``: what goes with the message for this request alone --
+    the rules for it (:func:`message_rules`) and the reference of each macro named or in
+    use; ``canned``: the reply when every macro named has a fixed prompt (D, no
     model); ``refine`` and ``propose``: what a call in the reply does (B, C).
     ``mentioned``, ``words`` and ``picture``: the macros the message itself names, its
     words and the ``@image.N`` it carries -- what :func:`settle` calls a named macro
@@ -2401,7 +2510,7 @@ def decide(key, history, target_kind: str) -> dict:
     """
     import mc_plus_macros
 
-    found = {"plus": False, "named": [], "guides": "", "canned": None, "refine": False,
+    found = {"plus": False, "named": [], "guided": [], "guides": "", "canned": None, "refine": False,
              "propose": False, "mentioned": [], "pinned": "", "words": "", "picture": "",
              "check": False, "wildcards": [], "bbox": False, "refer": {}}
     if not is_plus(key):
@@ -2413,6 +2522,13 @@ def decide(key, history, target_kind: str) -> dict:
     if last is None or getattr(last, "role", "") != "user":
         found["refine"] = True
         found["propose"] = settings["ask_first"]
+        # A reply carried on: BBox's rules with the message it answers, as its first
+        # part had them.
+        asked = next((message for message in reversed(history or [])
+                      if getattr(message, "role", "") == "user"), None)
+        if asked is not None:
+            found["guides"] = "\n\n".join(message_rules(key, asked, found["bbox"],
+                                                         history=history))
         return found
     named = mentions(last.text)
     picture = ""
@@ -2454,6 +2570,12 @@ def decide(key, history, target_kind: str) -> dict:
     # saying that macro's own.
     asked = asked_in(getattr(last, "text", "") or "")
     media = media_asked(key, last) if asked & {"seed", "size", "tokens"} else []
+    bbox = found["bbox"]
+    # The rules for this message alone, then the reference of every macro in use: those
+    # it names, then those whose pictures or videos are in play (in_use).
+    rules = message_rules(key, last, bbox, drawn, history)
+    using = in_use(key, history, found["refer"], skip=[record["name"] for record in records])
+    found["guided"] = [record["name"] for record in using]
     if not records:
         found["refine"] = True
         found["propose"] = settings["ask_first"]
@@ -2461,8 +2583,10 @@ def decide(key, history, target_kind: str) -> dict:
         told = [seeds_line(key, media=media) if "seed" in asked else "",
                 sizes_line(key, media=media) if "size" in asked else "",
                 tokens_line(key, media=media) if "tokens" in asked else ""]
-        if any(told):
-            found["guides"] = "\n".join(line for line in told if line)
+        blocks = rules + [guide_block(record, key=key, asked=asked, history=history, bbox=bbox)
+                          for record in using]
+        blocks.append("\n".join(line for line in told if line))
+        found["guides"] = "\n\n".join(block for block in blocks if block)
         return found
     if all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
         lines = []
@@ -2478,7 +2602,10 @@ def decide(key, history, target_kind: str) -> dict:
         found["canned"] = "\n".join(lines)
         return found
     guided = [record for record in records if record["prompt"]["mode"] != mc_plus_macros.FIXED]
-    blocks = [guide_block(record, key=key, asked=asked, history=history) for record in guided]
+    guided += using
+    found["guided"] = [record["name"] for record in guided]
+    blocks = rules + [guide_block(record, key=key, asked=asked, history=history, bbox=bbox)
+                      for record in guided]
     if "seed" in asked:
         blocks.append(seeds_line(key, skip={record["name"] for record in guided}, media=media))
     if "size" in asked:
@@ -2486,6 +2613,65 @@ def decide(key, history, target_kind: str) -> dict:
     if "tokens" in asked:
         blocks.append(tokens_line(key, media=media, records=guided))
     found["guides"] = "\n\n".join(block for block in blocks if block)
+    return found
+
+
+def in_use(key, history, referred=None, skip=()) -> list:
+    """The macros in use for the message ``history`` ends on, other than those it names:
+    each that made a picture or video in play -- one the message carries or names, your
+    last attachments, those its words name, the message the last reply answered and what
+    that reply made (:func:`mc_llm_picture_notes.in_play`), and the videos the message
+    carries or names and the last reply made -- first seen first, each once, those with a
+    fixed prompt left out (they take no prompt). ``skip``: names already given. Never
+    raises.
+
+    2026-12-22: "if i mention macro(s) or attach an image(s) created by a macro, I'd like
+    its full content handed to the LLM before it replies"; "if the model is looking at any
+    of the images that I attached, or I'm telling it to look at images that it created
+    within the thread, that it can grab those macro without having to look at its notes"
+    -- their references go with the message (:func:`decide`), and a call of one is not
+    given its reference again."""
+    import mc_plus_macros
+
+    if not history or getattr(history[-1], "role", "") != "user":
+        return []
+    try:
+        import mc_llm_media
+        import mc_llm_picture_notes as notes
+
+        last = history[-1]
+        words = [word for word, _ in notes.in_play(key, list(history), len(history) - 1,
+                                                    referred=referred)]
+        for record in mc_llm_media.records_given(last):
+            if mc_llm_media.record_is_video(record):
+                words.append("@video.%d" % mc_llm_media.number_of(key, record, True))
+        reply = next((message for message in reversed(list(history)[:-1])
+                      if getattr(message, "role", "") == "assistant"), None)
+        for text in (getattr(last, "text", "") or "", getattr(reply, "text", "") or ""):
+            words += [ref["word"].split(".again")[0] for ref in mc_llm_media.references(text)
+                      if ref["kind"] == mc_llm_media.VIDEO]
+    except Exception:
+        logger.debug("Model Chain: could not read which pictures are in play", exc_info=True)
+        return []
+    seen = {str(name).lstrip("@").lower() for name in skip or ()}
+    found = []
+    for word in dict.fromkeys(words):
+        match = re.match(r"@(image|video)\.(\d{1,4})$", str(word), re.IGNORECASE)
+        if not match:
+            continue
+        try:
+            made = mc_llm_media.made_by(key, match.group(1).lower(), int(match.group(2)))
+        except Exception:
+            logger.debug("Model Chain: could not read what made a picture", exc_info=True)
+            made = None
+        name = str((made or {}).get("macro") or "").strip().lstrip("@")
+        if not name or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        record = macro_record(key, name)
+        if record is None or record["prompt"]["mode"] == mc_plus_macros.FIXED:
+            continue
+        found.append(record)
     return found
 
 

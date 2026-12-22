@@ -47,7 +47,7 @@ class TestAFamilyOfItsOwn:
 
     def test_the_note_names_it_and_how_many_pictures_it_reads(self, key):
         macro("klein.fix", target="img2img", family="klein", kind="edit")
-        assert "@klein.fix (Flux.2 Klein 9B; reads up to 4 pictures)" in mc_plus.plus_note(key)
+        assert "- @klein.fix: image edit, Flux.2 Klein 9B, up to 4 pictures" in mc_plus.plus_note(key)
 
 
 class TestASnapshot:
