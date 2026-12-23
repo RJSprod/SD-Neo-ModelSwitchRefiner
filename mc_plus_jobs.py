@@ -1622,6 +1622,9 @@ def named_inputs(job: dict) -> dict:
 
     found = {}
     for slot, raw in (job.get("inputs") or {}).items():
+        if raw == mc_plus.NO_PICTURE:
+            found[slot] = raw
+            continue
         words = []
         for ref in mc_plus.picture_refs(raw):
             match = mc_plus.REFERENCE.match(ref)
@@ -1978,6 +1981,9 @@ def _only_your_pictures(job: dict, record: dict, pictures: list) -> None:
         return
     if not macros.takes_pictures(record):
         return
+    if record["kind"] == macros.REF_VIDEO:
+        _your_reference(job, pictures)
+        return
     inputs = job.get("inputs") or {}
     raw = str(inputs.get("picture") or inputs.get("first") or "").strip()
     named = mc_plus.picture_refs(raw)
@@ -1993,6 +1999,37 @@ def _only_your_pictures(job: dict, record: dict, pictures: list) -> None:
     if named:
         logger.info("Model Chain: Conversation+ job for @%s edits %s, the pictures your message "
                     "carried, where its call named %s", _logged(job["macro"]), inputs["picture"], raw)
+
+
+def _your_reference(job: dict, pictures: list) -> None:
+    """The pictures of a reference to video in a reply to a message that carried or named
+    ``pictures``: a first and a last frame stay as its call names them -- you asked for
+    those -- and its reference is one of yours. A call whose ``picture`` names another, or
+    that names none, is given the first of yours that is not already a frame: a picture
+    you gave no place is the reference (2026-12-23). Named several, those that are its
+    frames are no reference. With every picture of yours a frame it has no reference, nor
+    with ``picture="none"``, which is kept."""
+    import mc_plus
+
+    inputs = dict(job.get("inputs") or {})
+    if inputs.get("picture") == mc_plus.NO_PICTURE:
+        return
+    frames = {str(inputs[slot]).lower() for slot in ("first", "last") if inputs.get(slot)}
+    named = mc_plus.picture_refs(inputs.get("picture") or "")
+    yours = {picture.lower() for picture in pictures}
+    kept = [ref for ref in named if ref.lower() in yours]
+    if len(kept) > 1:
+        kept = [ref for ref in kept if ref.lower() not in frames] or kept[:1]
+    if not kept:
+        kept = [ref for ref in pictures if ref.lower() not in frames][:1]
+    inputs.pop("picture", None)
+    if kept:
+        inputs["picture"] = " ".join(kept)
+    job["inputs"] = inputs
+    if named and not any(ref.lower() in yours for ref in named):
+        logger.info("Model Chain: Conversation+ job for @%s works from %s of your message as its "
+                    "reference, where its call named %s", _logged(job["macro"]),
+                    inputs.get("picture") or "no picture", " ".join(named))
 
 
 def _from_offered(job: dict, record: dict, offered) -> None:
@@ -2011,11 +2048,15 @@ def _from_offered(job: dict, record: dict, offered) -> None:
     results = [str(word) for word in offered.get("results") or ()]
     base = [str(word) for word in offered.get("base") or ()]
     inputs = dict(job.get("inputs") or {})
+    if record["kind"] == macros.REF_VIDEO and inputs.get("picture") == mc_plus.NO_PICTURE:
+        return
     named = mc_plus.picture_refs(inputs.get("picture") or inputs.get("first") or "")
     if not named:
         if not base or record.get("optional_picture"):
             return
-        inputs = {slot: ref for slot, ref in inputs.items() if slot not in ("picture", "first")}
+        frame = record["kind"] == macros.REF_VIDEO
+        inputs = {slot: ref for slot, ref in inputs.items()
+                  if slot != "picture" and (frame or slot != "first")}
         inputs["picture"] = " ".join(base)
         job["inputs"] = inputs
         named = list(base)
@@ -2238,6 +2279,8 @@ def _inputs(job: dict, record: dict) -> dict:
 
     kind = record["kind"]
     refs = dict(job.get("inputs") or {})
+    if kind == macros.REF_VIDEO:
+        return _reference_and_frames(job, record, refs)
     if macros.takes_pictures(record):
         # Only what its call names, or your message carried (_only_your_pictures): an
         # edit that names none is not handed an older picture of yours.
@@ -2277,6 +2320,32 @@ def _inputs(job: dict, record: dict) -> dict:
     for slot in wanted:
         if refs.get(slot):
             loaded[slot] = _picture(job, refs[slot])
+    return loaded
+
+
+def _reference_and_frames(job: dict, record: dict, refs: dict) -> dict:
+    """The pictures of a reference to video, loaded: ``picture`` its one reference, and
+    ``first`` and ``last`` when its call names them. Given none at all it takes the newest
+    picture of yours as its reference; named several references it takes the first, and
+    its card says so. With a frame and no reference it runs from the frame, and with
+    ``picture="none"`` from its frames alone, or from its prompt."""
+    import mc_plus
+
+    named = mc_plus.picture_refs(refs.get("picture") or "")
+    frames = {slot: refs[slot] for slot in ("first", "last") if refs.get(slot)}
+    if not named and not frames and refs.get("picture") != mc_plus.NO_PICTURE:
+        if not job.get("given"):
+            raise Refused(f"@{record['name']} works from a reference picture, and none was given "
+                          "or named. Say \"prompt only\" to make it without one.")
+        named = [job["given"]]
+    if len(named) > 1:
+        said = (f"It takes one reference picture, so {named[0]} went to it and "
+                f"{' '.join(named[1:])} {'was' if len(named) == 2 else 'were'} left out.")
+        if said not in str(job.get("note") or ""):
+            _set(job, note=" ".join(part for part in (job.get("note") or "", said) if part))
+    loaded = {slot: _picture(job, ref) for slot, ref in frames.items()}
+    if named:
+        loaded["picture"] = _picture(job, named[0])
     return loaded
 
 
@@ -2374,7 +2443,8 @@ def _size_for(record: dict, pictures: dict, changes=None) -> dict | None:
         own = _snapshot_size(record)
         return made(own[0], own[1], note=note) if own else ({"note": note} if note else None)
     width, height = int(size["width"]), int(size["height"])
-    source = pictures.get("picture") or pictures.get("first")
+    # A video starts on its first frame, whose shape comes before its reference's.
+    source = pictures.get("first") or pictures.get("picture") or pictures.get("last")
     if size.get("mode") == macros.SIZE_PICTURE and source is not None:
         area = float(width * height)
         aspect = source.size[0] / float(max(source.size[1], 1))
@@ -3622,6 +3692,8 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
         images["start"] = pictures["first"]
     if pictures.get("last") is not None:
         images["end"] = pictures["last"]
+    if pictures.get("picture") is not None:
+        images["references"] = [pictures["picture"]]
     before, after = _placed(job)
     # Every capital AND and OR in lower case before WanGP reads it (mc_prompt_capitals).
     import mc_prompt_capitals
@@ -3630,9 +3702,11 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
     if lowered:
         logger.info("Model Chain: Conversation+: %d capital AND or OR in a run's prompt were written "
                     "in lower case before WanGP read it", lowered)
-    answer = mini.submit({"snapshot": changed_snapshot(settings.get("snapshot"), record,
-                                                       changes if changes is not None else job.get("changes"),
-                                                       seed=seed),
+    snapshot = changed_snapshot(settings.get("snapshot"), record,
+                                changes if changes is not None else job.get("changes"), seed=seed)
+    if record["kind"] == macros.REF_VIDEO:
+        snapshot = with_picture_places(snapshot, images)
+    answer = mini.submit({"snapshot": snapshot,
                           "target": settings.get("target"), "model": settings.get("model")},
                          words, images=images or None,
                          size=_sides(size),
@@ -3702,6 +3776,34 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
                         "height": int((size or {}).get("height") or 0),
                         "type": suffix.lstrip(".") or "mp4", "seed": seed})
     return outputs
+
+
+def with_picture_places(snapshot, images: dict) -> dict | None:
+    """``snapshot`` with WanGP's two settings that say what a run's pictures are for
+    written for ``images`` alone; the macro's own untouched.
+
+    ``image_prompt_type``: ``S`` a first frame, ``E`` a last one. ``video_prompt_type``:
+    ``I`` a reference image; its ``K`` beside it takes the video's size from the picture,
+    over the run's own, and ``F`` puts it in the video as a frame. Mini Paint's bridge
+    turns on what a job's pictures need and leaves what is on already, which is not
+    enough here: for a last frame alone it turns on ``S`` as well, and WanGP then refuses
+    the job ("You must provide a Start Image"); for a reference it turns on ``KI``, and
+    leaves an ``F`` the snapshot had."""
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("settings"), dict):
+        return snapshot
+    changed = {**snapshot, "settings": dict(snapshot["settings"])}
+    settings = changed["settings"]
+
+    def letters(key, out, put):
+        kept = "".join(letter for letter in str(settings.get(key) or "") if letter not in out)
+        settings[key] = kept + put
+
+    first, last = bool(images.get("start")), bool(images.get("end"))
+    # A first frame takes the place of a video the snapshot continued (V, L), and so does a
+    # run of the prompt alone: WanGP's Text Only, which is no letter at all.
+    letters("image_prompt_type", "SETVL" if first or not images else "SET", ("S" if first else "") + ("E" if last else ""))
+    letters("video_prompt_type", "KFI", "I" if images.get("references") else "")
+    return changed
 
 
 def changed_snapshot(snapshot, record: dict, changes, seed=None) -> dict | None:

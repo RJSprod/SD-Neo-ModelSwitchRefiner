@@ -90,28 +90,34 @@ REF = "ref"
 """A new picture of the character in a reference picture, made with MOSS Ref Fast
 (:mod:`mc_moss_ref`): MOSS-Image's, on Txt2Img, its picture going in through ImageStitch
 (2026-12-22: "this should save a new macro type for moss, so not image or edit, but ref")."""
-KINDS = (IMAGE, EDIT, REF, VIDEO, FRAME_VIDEO)
+REF_VIDEO = "ref_video"
+"""A new video of who or what one reference picture shows, made with MiniMax H3's Ref2VA
+model in WanGP; a first and a last frame may go with it, when you ask for them
+(2026-12-23: "minimax h3 input image as reference (not first or last image)")."""
+KINDS = (IMAGE, EDIT, REF, VIDEO, FRAME_VIDEO, REF_VIDEO)
 KIND_LABELS = {
     IMAGE: "New image",
     EDIT: "Image edit",
     REF: "MOSS Ref",
     VIDEO: "New video",
     FRAME_VIDEO: "First frame to video",
+    REF_VIDEO: "Reference to video",
 }
 """The kinds of request, as the page names them."""
 KIND_WORDS = {IMAGE: "new image", EDIT: "image edit",
               REF: "new image of the character in a reference picture", VIDEO: "new video",
-              FRAME_VIDEO: "first frame to video"}
+              FRAME_VIDEO: "first frame to video",
+              REF_VIDEO: "new video of who or what a reference picture shows"}
 """What each kind of macro makes, as its note says it (``mc_plus.macro_note``)."""
 STITCH_LABEL = "Reference to image"
 """What a Txt2Img edit through ImageStitch is called on screen: its picture goes in as
 the edit model's reference (2026-12-10: "Krea and Moss reference to image via image
 stitch input"). The model is told it is an image edit, as before."""
-NEEDS_PICTURE = (EDIT, FRAME_VIDEO)
+NEEDS_PICTURE = (EDIT, FRAME_VIDEO, REF_VIDEO)
 """The kinds whose size may be taken from their picture."""
-WORKS_FROM_PICTURES = (EDIT, REF)
+WORKS_FROM_PICTURES = (EDIT, REF, REF_VIDEO)
 """The kinds a call hands pictures to as ``picture``."""
-MAKES_VIDEO = (VIDEO, FRAME_VIDEO)
+MAKES_VIDEO = (VIDEO, FRAME_VIDEO, REF_VIDEO)
 
 TXT2IMG = "txt2img"
 IMG2IMG = "img2img"
@@ -125,6 +131,9 @@ SDXL = "sdxl"
 KLEIN = "klein"
 QWEN21 = "qwen21"
 MINIMAX_H3 = "minimax_h3"
+REFERENCE_MODEL = "ref2va"
+"""Mini Paint NEO's word for MiniMax H3's Ref2VA (a snapshot's ``target``): the one WanGP
+model whose pictures may be references. FL2VA has the same family and takes frames alone."""
 LTX23 = "ltx23"
 LTX25 = "ltx25"
 FAMILIES = {
@@ -240,8 +249,8 @@ def needs_picture(record: dict) -> bool:
 
 
 def takes_pictures(record: dict) -> bool:
-    """Whether a macro is handed the pictures a call names: an edit, a MOSS Ref, or a
-    macro of an object's settings made through ImageStitch."""
+    """Whether a macro is handed the pictures a call names: an edit, a MOSS Ref, a reference
+    to video, or a macro of an object's settings made through ImageStitch."""
     record = record or {}
     return record.get("kind") in WORKS_FROM_PICTURES or bool(record.get("optional_picture"))
 
@@ -289,11 +298,20 @@ def kind_label(kind: str, stitch: bool = False) -> str:
     return KIND_LABELS.get(kind, "")
 
 
-def kinds_for(target: str, stitch: bool = False, ref: bool = False) -> tuple:
+def reads_reference(target: str, settings) -> bool:
+    """Whether a WanGP macro's or snapshot's ``settings`` are of the model that takes a
+    reference picture (:data:`REFERENCE_MODEL`)."""
+    return (target == WANGP and isinstance(settings, dict)
+            and str(settings.get("target") or "") == REFERENCE_MODEL)
+
+
+def kinds_for(target: str, stitch: bool = False, ref: bool = False,
+              reference: bool = False) -> tuple:
     """The kinds a macro of ``target`` may be. Txt2Img makes new pictures, or edits
     them through ImageStitch, or with MOSS Ref Fast on (``ref``) keeps the character of
     ImageStitch's picture; Img2Img edits; WanGP makes videos, from a first frame
-    or from words alone."""
+    or from words alone, and with its Ref2VA model (``reference``,
+    :func:`reads_reference`) from a reference picture first of all."""
     if target == TXT2IMG and ref:
         return (REF,)
     if target == TXT2IMG:
@@ -301,7 +319,7 @@ def kinds_for(target: str, stitch: bool = False, ref: bool = False) -> tuple:
     if target == IMG2IMG:
         return (EDIT,)
     if target == WANGP:
-        return (VIDEO, FRAME_VIDEO)
+        return (REF_VIDEO, VIDEO, FRAME_VIDEO) if reference else (VIDEO, FRAME_VIDEO)
     return ()
 
 
@@ -804,7 +822,8 @@ def _normalized(raw) -> dict | None:
     kind = raw.get("kind")
     if not NAME_RE.match(name) or target not in TARGETS or family not in FAMILIES:
         return None
-    if kind not in kinds_for(target, bool(raw.get("stitch")), kind == REF):
+    if kind not in kinds_for(target, bool(raw.get("stitch")), kind == REF,
+                             reads_reference(target, raw.get("settings"))):
         return None
     if kind == REF and family != MOSS:
         return None
@@ -985,7 +1004,8 @@ def public(record: dict) -> dict:
     shown["needs_picture"] = needs_picture(record)
     shown["picture_limit"] = picture_limit(record) if takes_pictures(record) else 0
     shown["makes_video"] = record["kind"] in MAKES_VIDEO
-    shown["kinds"] = list(kinds_for(record["target"], record["stitch"], record["kind"] == REF))
+    shown["kinds"] = list(kinds_for(record["target"], record["stitch"], record["kind"] == REF,
+                                    reads_reference(record["target"], record.get("settings"))))
     # Its note, as the model's list of macros has it, and what its editor builds the note
     # from as you change it (mc_plus.macro_note).
     import mc_plus
@@ -1077,7 +1097,7 @@ def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
     (``mc_plus_jobs.create``), kept as the prompt's ``own``."""
     if target not in TARGETS or family not in FAMILIES:
         raise Refused("That picture's or video's settings are of no macro this extension makes.")
-    if kind not in kinds_for(target, stitch, kind == REF):
+    if kind not in kinds_for(target, stitch, kind == REF, reads_reference(target, settings)):
         raise Refused("A snapshot of that tab cannot make that kind of thing.")
     if not isinstance(settings, dict) or not settings:
         raise Refused("The settings hold nothing to run.")
@@ -1134,7 +1154,8 @@ def suggest_name(family: str, kind: str) -> str:
     """A free name for a new macro of ``family`` and ``kind``."""
     base = {MOSS: "moss", KREA2: "krea", SDXL: "sdxl", KLEIN: "klein", QWEN21: "qwen", MINIMAX_H3: "minimax",
             LTX23: "ltx23", LTX25: "ltx25"}.get(family, "macro")
-    base += "." + {IMAGE: "image", EDIT: "edit", REF: "ref", VIDEO: "video", FRAME_VIDEO: "animate"}.get(kind, "make")
+    base += "." + {IMAGE: "image", EDIT: "edit", REF: "ref", VIDEO: "video", FRAME_VIDEO: "animate",
+                   REF_VIDEO: "ref"}.get(kind, "make")
     taken = {record["name"] for record in catalog()}
     if base not in taken:
         return base
@@ -1170,7 +1191,8 @@ def _edited(record: dict, changes: dict) -> dict:
         changed["guide"] = str(changes.get("guide") or "")[:MAX_GUIDE]
     if "kind" in changes:
         kind = changes.get("kind")
-        if kind not in kinds_for(changed["target"], changed["stitch"], changed["kind"] == REF):
+        if kind not in kinds_for(changed["target"], changed["stitch"], changed["kind"] == REF,
+                                 reads_reference(changed["target"], changed.get("settings"))):
             raise Refused("This macro cannot make that kind of thing.")
         changed["kind"] = kind
     if "prompt" in changes:
@@ -1308,7 +1330,8 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
     if family in FORGE_FAMILIES and target == WANGP or family in WANGP_FAMILIES and target != WANGP:
         raise Refused("That model does not run there.")
     stitch = bool(stitch) and target == TXT2IMG
-    if kind not in kinds_for(target, stitch, kind == REF) or kind == REF and family != MOSS:
+    if (kind not in kinds_for(target, stitch, kind == REF, reads_reference(target, settings))
+            or kind == REF and family != MOSS):
         raise Refused("A snapshot of that tab cannot make that kind of thing.")
     if not isinstance(settings, dict) or not settings:
         raise Refused("The snapshot holds no settings. Take it again.")
@@ -1461,7 +1484,11 @@ def retake(macro_id: str, *, target: str, family: str, settings: dict, sheet: li
                 raise Refused(f"@{record['name']} makes {KIND_LABELS[record['kind']]}, and with MOSS Ref "
                               f"Fast {'on' if ref else 'off'} the tab makes something else. Turn it "
                               f"{'off' if ref else 'on'}, or save the snapshot as a new macro.")
-            if record["kind"] not in kinds_for(target, stitch, ref):
+            if record["kind"] == REF_VIDEO and not reads_reference(target, settings):
+                raise Refused(f"@{record['name']} works from a reference picture, which only MiniMax H3's "
+                              "Ref2VA model takes. Load Ref2VA in WanGP and take it again, or save "
+                              "the snapshot as a new macro.")
+            if record["kind"] not in kinds_for(target, stitch, ref, reads_reference(target, settings)):
                 raise Refused(f"@{record['name']} makes {KIND_LABELS[record['kind']].lower()}, and with "
                               f"ImageStitch {'on' if stitch else 'off'} the tab makes something else. "
                               "Set ImageStitch as the macro had it, or save the snapshot as a new macro.")

@@ -6095,7 +6095,7 @@ snapshot may hold another extension's settings rather than Generate's own, and a
 run of it stops with a sentence asking for it
 ([docs/28 §15](docs/28-conversation-plus.md)).
 
-There are five kinds of request the model is told about:
+There are six kinds of request the model is told about:
 
 | Kind | Made from |
 |---|---|
@@ -6104,6 +6104,7 @@ There are five kinds of request the model is told about:
 | a MOSS Ref | Txt2Img on MOSS-Image with MOSS Ref Fast on |
 | a new video | WanGP |
 | first frame to video | WanGP |
+| reference to video | WanGP on MiniMax H3 Ref2VA |
 
 **What the model is told.** A Conversation+ thread's system prompt ends with
 how to call a macro and a **note** of each macro, one line taken from the macro
@@ -6237,6 +6238,23 @@ outfit replaced the reference's (2026-12-22: "Do you think we can use BBOX with 
 "Yes add both"). A macro made before keeps its text; **Use system default** in its editor
 brings the new one. Forge's own Reference Method for MOSS-Image has no part in it
 ([docs/31 §6 and §8](docs/31-moss-ref-fast.md)).
+
+**Reference to video macros** (2026-12-23: "minimax h3 input image as reference (not first
+or last image)"). A snapshot of WanGP on MiniMax H3's **Ref2VA** model is a **Reference to
+video** macro first of all: a new video of who or what one picture shows, the picture never a
+frame of it. A picture you attach without saying what it is for is the reference; of several,
+the model chooses the one that shows best what the video is of. A first and a last frame go
+with it when you ask ("create a new video with the reference image 1, and make image 2 the
+last image"), and only then: when none of your last four messages speaks of one, a call that
+gives a picture such a place is saved and run with it as the reference. The video is made at
+the run's own size, not the picture's. It wants a reference unless you say otherwise: say
+"prompt only", "text only" or "no reference" and the model calls it with `picture="none"`,
+WanGP's *Generate without Reference Images* -- with no frame either, its *Text Only*; "start on
+image 1, no reference" keeps the frame. With no picture and nothing said about it, it takes
+your newest earlier one, and with none anywhere its card says how to run it without. A
+macro of Ref2VA made before is a first frame to video; its editor's **Makes** changes it.
+FL2VA takes frames alone and does not offer the kind
+([docs/28 §106](docs/28-conversation-plus.md)).
 
 **Back to back, the model stays loaded** (2026-12-12: "If the model that is currently
 loaded is the same, and the lora are the same values and strength, there should be no

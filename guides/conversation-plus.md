@@ -34,6 +34,7 @@ A macro makes one of these:
 | MOSS Ref | Txt2Img with MOSS Ref Fast on |
 | New video | WanGP |
 | First frame to video | WanGP |
+| Reference to video | WanGP on MiniMax H3 Ref2VA |
 
 ## Making a macro
 
@@ -52,7 +53,21 @@ A macro makes one of these:
   Ask for a new picture, not an edit: "her on a skateboard", not "change her pose".
 - **WanGP** macros use MiniMax H3, LTX 2.3 or LTX 2.5. WanGP must be running,
   with Mini Paint NEO up to date.
+- For a **reference to video**, put WanGP on MiniMax H3 Ref2VA before the
+  snapshot. See *A video of someone in a picture*.
 - Use short, clear names. A macro is called by its name: `@krea.portrait`.
+
+## A video of someone in a picture
+
+A **Reference to video** macro makes a new video of who or what your picture
+shows. The picture is a reference, not a frame of the video.
+
+- Attach one picture and ask. That is enough.
+- Attach several and say nothing: the model picks the one that fits best.
+- To start or end the video on a picture, say so: "use image 1 as the
+  reference, and make image 2 the last image".
+- A picture you give no place is always the reference.
+- For no picture at all, say "prompt only".
 
 ## Changing a macro
 

@@ -131,7 +131,7 @@ form on the pop-over (`mcSheet`, docs/22 §3.58).
 |---|---|---|
 | Txt2Img | Krea 2, MOSS-Image | a **new image**; an **image edit** when ImageStitch is on |
 | Img2Img | Krea 2, MOSS-Image | an **image edit** |
-| WanGP | MiniMax H3 (FL2VA, Ref2VA), LTX 2.3 Distilled, LTX 2.5 Distilled | a **new video**, or **first frame to video** (offered first when the model takes a first frame) |
+| WanGP | MiniMax H3 (FL2VA, Ref2VA), LTX 2.3 Distilled, LTX 2.5 Distilled | a **new video**, or **first frame to video** (offered first when the model takes a first frame); on Ref2VA a **reference to video** first of all (§106) |
 
 These are the four kinds of request the model is told about
 (`mc_plus_macros.KINDS`). A snapshot of any other checkpoint or WanGP model is
@@ -6913,3 +6913,83 @@ square; a waiting frame the same square whatever size its run says). Translated:
 that held each tile at its picture's shape (`test_plus_settings_page.py`,
 `test_plus_attach_page.py`, `test_plus_breakers_page.py`), and `test_plus_row_first_page.py`'s
 three across, at 160 pixels now that a cell is narrower.
+
+## 106. Reference to video: MiniMax H3's Ref2VA (2026-12-23)
+
+> "I want to support minimax h3 input image as reference (not first or last image) ... it
+> should support only one image input, and it should be the reference image. ... i should be
+> able to attach a first and / or last image, but i would need to tell the LLM explicitly. So
+> if i just pass one image and don't declare ... the model should know to choose the most
+> relevant single image as a reference. BUT ... "create a new video with the reference image
+> 1, and make image 2 the last image"."
+
+### 106.1 The kind
+
+`ref_video` (`mc_plus_macros.REF_VIDEO`), of WanGP's Ref2VA alone: a snapshot's `target` is
+Mini Paint NEO's word for the model, `ref2va` (`reads_reference`). `family` cannot tell: FL2VA
+has the same one, and its pictures are frames. A Ref2VA snapshot starts on it; a macro of
+Ref2VA made before stays a first frame to video and can be changed in its editor. `retake`
+refuses a snapshot of FL2VA. `@object.info` of a video Ref2VA made is one too.
+
+### 106.2 Which picture is which
+
+- **Told.** `reference_rules` goes with the macro's guide, whatever the guide says: one
+  reference; no word about a picture means the reference; `first` and `last` only when you
+  say so, with your own example; and how H3 numbers them in the prompt (frames first). The
+  system prompt says a line of it, only while there is such a macro, so nobody else's
+  changes.
+- **Held.** `frames_asked` looks for a word of a frame, a start or an end in your last four
+  messages (four, so "the same, but slower" keeps what you asked before). With none, `settle`
+  writes the call's opening again with the picture as its reference (`_roles_kept`); its
+  prompt is untouched. With one, the model's reading stands.
+- **Given.** `_your_reference`: the reference is one of the message's pictures; a picture that
+  is neither named nor a frame is it when the call names none.
+- **The check** (§14) may answer `first` and `last` too, and a **fixed prompt** goes through
+  the model when which is which has to be read.
+
+### 106.3 What WanGP is handed
+
+Mini Paint NEO needed no change: its `submit` has taken `references` since it was written,
+and `narrow` leaves them for MiniMax. The flags did. Mini Paint's bridge turns on what a
+job's pictures need and leaves what is on already, which here was wrong three ways, each
+found by running its own `apply_media_to_settings` on WanGP's Ref2VA definition:
+
+- a last frame with no first came out `ES`, and WanGP refuses an `S` with no start image
+  ("You must provide a Start Image") -- the example above;
+- a reference came out `KI`, whose `K` takes the video's size from the picture over the
+  run's;
+- an `F` in the snapshot stayed, which puts the picture in the video as a frame.
+
+So `with_picture_places` writes `image_prompt_type` and `video_prompt_type` for exactly the
+run's pictures before the snapshot is handed over, and the bridge finds nothing to change.
+WanGP's Ref2VA takes both frames beside a reference (`image_prompt_types_allowed` `TSEVL`,
+`end_frames_always_enabled`).
+
+`_safe_prompt` keeps H3's labels (`<Subject 1>`, `<Picture 1>`, `<d>`) in a call written
+again, where every `<` had become `‹`.
+
+### 106.4 No reference, or no picture at all
+
+> "the LLM should be able to change the values in these images for the macro at run time. ... I
+> can choose text only input image, and toggle the reference separately. ... the reference macro
+> for the LLM should still want a reference image by default, but i should also be able to tell
+> the model there is no image, or prompt only so it knows to not input an image."
+
+A call's `picture="none"` (`mc_plus.NO_PICTURE`) is WanGP's *Generate without Reference Images*
+(`video_prompt_type` without `K`, `F` or `I`); `first` and `last` are its other control, and with
+neither it is *Text Only* (`image_prompt_type` empty, a continued video's `V` or `L` out too).
+Both are WanGP's own choices for Ref2VA (its `image_ref_choices` and `TSEVL`).
+
+The reply's `none` stands: your message's pictures (`_your_reference`), those offered
+(`_from_offered`), an older one of yours and the frame rule (`_roles_kept`) leave it alone, and
+Again and a run added keep it. Words are read (`no_picture_asked`) only where no reply chose: a
+macro the reply did not call runs with none when the message carries no picture, and a fixed
+prompt goes through the model. With no word of it the macro wants its reference as before, and
+the refusal says how to go without one. The check (§14) may answer `none` too.
+
+### 106.5 Tests
+
+`tests/test_plus_reference_video.py`, with the conversation's own path in
+`tests/test_plus_conversation.py` and the editor in `tests/test_plus_page.py`. 38 mutations,
+each failing a test, one once a test was tightened for it. Not run against a real WanGP, with
+a real chat model choosing among pictures, or on the user's machine.

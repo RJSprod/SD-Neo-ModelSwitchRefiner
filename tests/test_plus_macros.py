@@ -41,12 +41,12 @@ class TestWhatASnapshotCanBe:
         assert macros.kinds_for("wangp") == ("video", "frame_video")
         assert macros.kinds_for("extras") == ()
 
-    def test_the_five_kinds_and_the_eight_families(self):
-        assert macros.KINDS == ("image", "edit", "ref", "video", "frame_video")
+    def test_the_six_kinds_and_the_eight_families(self):
+        assert macros.KINDS == ("image", "edit", "ref", "video", "frame_video", "ref_video")
         assert set(macros.FAMILIES) == {"moss", "krea2", "sdxl", "klein", "qwen21", "minimax_h3",
                                         "ltx23", "ltx25"}
-        assert macros.NEEDS_PICTURE == ("edit", "frame_video")
-        assert macros.MAKES_VIDEO == ("video", "frame_video")
+        assert macros.NEEDS_PICTURE == ("edit", "frame_video", "ref_video")
+        assert macros.MAKES_VIDEO == ("video", "frame_video", "ref_video")
 
     def test_a_family_runs_only_where_it_runs(self):
         with pytest.raises(macros.Refused):

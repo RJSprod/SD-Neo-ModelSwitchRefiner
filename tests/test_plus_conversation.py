@@ -82,6 +82,17 @@ def macro(name, target="txt2img", family="krea2", kind="image", **fields):
                          settings=dict(SETTINGS, tab=target), **fields)
 
 
+def reference_macro():
+    """A macro of MiniMax H3's Ref2VA model, which works from a reference picture."""
+    return macros.create(target="wangp", family="minimax_h3", kind="ref_video", name="mini.ref",
+                         settings={"target": "ref2va", "snapshot": {"settings": {"prompt": "x"}}})
+
+
+def last_job(conversation):
+    found = snapshot(conversation)
+    return found["plus"]["jobs"][found["messages"][-1]["plus_jobs"][-1]]
+
+
 NOTE_ASKED = "Write down what you saw in "
 
 
@@ -352,6 +363,22 @@ class TestWhatAReplyLeaves:
         assert [job["inputs"] for job in jobs] == [{"picture": "@image.1"}] * 3
         assert [job["refine"] for job in jobs] == [False, False, False]
         assert [job["draft"] for job in jobs] == ["in snow", "at sea", "in a city"]
+
+    def test_a_video_of_a_reference_picture_takes_a_frame_only_when_you_ask(self, plus, monkeypatch):
+        """2026-12-23: "if i just pass one image and don't declare ... the model should know
+        to choose the most relevant single image as a reference. BUT ... make image 2 the
+        last image"."""
+        reference_macro()
+        Model(monkeypatch, reply='<macro name="mini.ref" first="@image.1">she dances</macro>')
+        send(plus, "make a video of her", attachment=png())
+        # The model gave it a place you never spoke of: saved, and run, as the reference.
+        assert last_job(plus)["inputs"] == {"picture": "@image.1"}
+        assert snapshot(plus)["messages"][-1]["text"].startswith('<macro name="mini.ref" picture="@image.1">')
+        Model(monkeypatch, reply='<macro name="mini.ref" picture="@image.1" last="@image.2">she '
+                                 'dances</macro>')
+        send(plus, "use her as the reference and end on this one", operation_id="op-2",
+             attachment=png((20, 30, 200)))
+        assert last_job(plus)["inputs"]["last"] == "@image.2"
 
     def test_the_pictures_a_reply_answers_are_its_messages_first_to_last(self, plus):
         from prompt_master.chat.history import Message
@@ -721,6 +748,24 @@ class TestTheCheck:
         assert chats.load("Ada", plus.identifier).messages[-1].text == \
             'Fresh.\n\n<macro name="moss.image">a fox</macro>'
 
+    def test_a_frame_the_answer_names_goes_to_a_reference_to_video(self, plus, monkeypatch, chats):
+        reference_macro()
+        answer = ('{"make": true, "macro": "mini.ref", "prompt": "she dances", '
+                  '"picture": "@image.1", "last": "@image.1"}')
+        Model(monkeypatch, reply="Rolling.", check=answer)
+        send(plus, "a video of her that ends on this", attachment=png())
+        assert chats.load("Ada", plus.identifier).messages[-1].text == \
+            'Rolling.\n\n<macro name="mini.ref" picture="@image.1" last="@image.1">she dances</macro>'
+
+    def test_and_not_when_you_spoke_of_none(self, plus, monkeypatch, chats):
+        reference_macro()
+        Model(monkeypatch, reply="Rolling.",
+              check='{"make": true, "macro": "mini.ref", "prompt": "she dances", '
+                    '"picture": "@image.1", "last": "@image.1"}')
+        send(plus, "a video of her", attachment=png())
+        assert chats.load("Ada", plus.identifier).messages[-1].text == \
+            'Rolling.\n\n<macro name="mini.ref" picture="@image.1">she dances</macro>'
+
     def test_a_fixed_prompt_chosen_is_called_with_its_own(self, plus, monkeypatch, chats):
         macro("moss.night", target="img2img", family="moss", kind="edit",
               prompt={"mode": "fixed", "text": "make it night"})
@@ -730,6 +775,14 @@ class TestTheCheck:
         send(plus, "make it night", attachment=png())
         assert chats.load("Ada", plus.identifier).messages[-1].text == \
             'Night falls.\n\n<macro name="moss.night" picture="@image.1"/>'
+
+    def test_the_check_may_choose_no_reference(self, plus, monkeypatch, chats):
+        # 2026-12-23: "tell the model there is no image, or prompt only so it knows".
+        reference_macro()
+        Model(monkeypatch, "Making it now.",
+              '{"make": true, "macro": "mini.ref", "prompt": "a dog runs", "picture": "none"}')
+        send(plus, "a video of a dog running, prompt only")
+        assert last_job(plus)["inputs"] == {"picture": "none"}
 
     def test_a_stopped_reply_is_not_followed_by_the_check(self, plus, monkeypatch, chats):
         asked = []

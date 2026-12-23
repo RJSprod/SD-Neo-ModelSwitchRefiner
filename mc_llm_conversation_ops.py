@@ -5159,7 +5159,8 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
                                                cut=cut,
                                                drafted=_reply_layout(operation, plan, whole),
                                                chosen=_layout_chosen(operation, plan),
-                                               each=_one_each(plus))
+                                               each=_one_each(plus),
+                                               frames=bool(plus.get("frames", True)))
         for note in notes:
             logger.info("Model Chain: Conversation+: %s", note)
         if not found:
@@ -5269,6 +5270,10 @@ def _plus_check(operation: Operation, plan: dict, text: str) -> tuple:
         inputs["first"] = refs[0]
     elif refs and mc_plus_macros.takes_pictures(record):
         inputs["picture"] = " ".join(refs)
+    elif record["kind"] == mc_plus_macros.REF_VIDEO and decision["picture"] == mc_plus.NO_PICTURE:
+        inputs["picture"] = mc_plus.NO_PICTURE
+    if record["kind"] == mc_plus_macros.REF_VIDEO and (plan.get("plus") or {}).get("frames", True):
+        inputs.update(decision["frames"])
     prompt = decision["prompt"] or (plan.get("plus") or {}).get("words") or ""
     text = text.rstrip() + "\n\n" + mc_plus.written(record["name"], prompt, inputs, fixed)
     found = mc_plus.calls(text)
@@ -5306,7 +5311,7 @@ def _check_request(operation: Operation, text: str, catalog, schema: bool = True
         # reply itself, whole, takes its place.
         wire.pop()
     wire.append({"role": "assistant", "content": str(text or "")})
-    wire.append({"role": "user", "content": mc_plus.check_question()})
+    wire.append({"role": "user", "content": mc_plus.check_question(catalog)})
     return sessions.ChatRequest(
         messages=wire, needs_vision=request.needs_vision, needs_video=request.needs_video,
         max_tokens=mc_plus.CHECK_TOKENS, seed=draw_seed(), temperature=CHECK_TEMPERATURE,
