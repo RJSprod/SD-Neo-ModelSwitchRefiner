@@ -776,6 +776,14 @@ class TestTheCheck:
         assert chats.load("Ada", plus.identifier).messages[-1].text == \
             'Night falls.\n\n<macro name="moss.night" picture="@image.1"/>'
 
+    def test_the_check_may_choose_no_reference(self, plus, monkeypatch, chats):
+        # 2026-12-23: "tell the model there is no image, or prompt only so it knows".
+        reference_macro()
+        Model(monkeypatch, "Making it now.",
+              '{"make": true, "macro": "mini.ref", "prompt": "a dog runs", "picture": "none"}')
+        send(plus, "a video of a dog running, prompt only")
+        assert last_job(plus)["inputs"] == {"picture": "none"}
+
     def test_a_stopped_reply_is_not_followed_by_the_check(self, plus, monkeypatch, chats):
         asked = []
 

@@ -10790,7 +10790,8 @@
             if (kind === "edit") parts.push(limit > 1 ? "up to " + limit + " pictures" : "1 picture");
             else if (kind === "ref") parts.push("needs that picture, as picture=\"@image.N\"");
             else if (kind === "frame_video") parts.push("needs a picture");
-            else if (kind === "ref_video") parts.push("needs that one picture, as picture=\"@image.N\"");
+            else if (kind === "ref_video") parts.push("takes that one picture, as picture=\"@image.N\", or "
+                + "picture=\"none\" when the user wants none");
             if (fields.fixed.checked) parts.push("fixed prompt");
             line.textContent = "@" + (String(fields.name.value || "").trim() || "name") + ": "
                 + parts.filter(Boolean).join(", ");
