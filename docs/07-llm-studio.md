@@ -9818,3 +9818,74 @@ depth were read* as before). Conversation+'s use of it: docs/28 §94.
 
 `tests/test_plus_open_while_loading.py`.
 
+## 94. Muse Glimmer 1.5, and the draft model beside it (23 December 2026)
+
+The user: "Im interested in expanding support in conversation+ to meta glimmer 1.5", "Also
+supporting the draft model", and after the sizes were compared, "build with both sizes, plus
+the draft model." Everything Conversation+ does goes through the LLM Studio server, so all of
+this is the server's.
+
+### 94.1 What was added
+
+Two catalogue entries, one model group: **IQ3_S** (Abiray's file, 14.8 GB) and **Q4_K_M**
+(mrfakename's, 16.9 GB). Both name the same vision projector and the same DFlash draft model
+from mrfakename's repository, so a file of an entry may name a repository and commit of its own
+(`Artifact.repo_id`, `revision`; a branch is refused). The sidecar of a paused download gains
+the two keys only where they are set, so nothing already paused starts again.
+
+The draft is a fourth kind of file: `draft.gguf`, role `draft` in `installed.json`, in
+`Installed.files` so moves and deletes carry it. `complete` is still the weights alone.
+`matches` is false without it, so Download puts back that one file.
+
+### 94.2 llama.cpp b13608
+
+Every family moves from b13007 (this replaces §54.1's pin, not its rules). b13007 loads the
+model and never ends its thinking: it has no parser for `<|eom|>`. b13586 has. Read between the
+two builds: every option passed here still exists, `LLAMA_STATE_SEQ_VERSION` is 4 and
+`LLAMA_SESSION_VERSION` 11 in both, and the log lines read here have not changed.
+
+The server drops an effort of `none` or `off` before the template sees it, and the template then
+writes its default, *Reasoning strength: 512*, into a request that wants no thinking. So
+`off_effort` answers `low` (strength 8) for `muse-glimmer`; the budget of 0 ends the thought.
+
+### 94.3 One setting, two mechanisms
+
+`auto` and `mtp` both ask for the backbone's own draft. `accelerator_choice` answers `mtp` for
+heads in the model's file and `dflash` where the entry has a draft model: a CUDA device, the file
+on disk, and no start it broke this session. `accelerator_plan` adds
+`--spec-type draft-dflash --model-draft FILE --n-gpu-layers-draft all --spec-draft-n-max 15`
+for a build that takes them. A preview asks the same questions (`_draft_model_of`), or a running
+server would be found short of a draft it could never have. §30 took DFlash2 out because it
+needed a llama.cpp of its own; it is in the official releases now, so none of that came back.
+
+### 94.4 The price and what gives way
+
+The draft costs its file, an f16 cache of its five blocks at the conversation's length (20 KB a
+token), its mask and 256 MB (`_draft_model_bytes`). It is in the placement (`draft_model`) and
+in the calibration's key (`/dflash`).
+
+A placement that does not fit gives up its extra warm caches, then the draft model, then goes
+down the ladder as before: on a dense model one block in system RAM costs more speed than the
+draft gives. Automatic, whose context is what is left over, is shortened for it instead, to
+`DRAFT_CONTEXT_FLOOR` (8,192) at the least. Room that comes back is worth one restart
+(`_worth_restarting`). A move to system RAM leaves it off. A start that fails with it for any
+reason but memory is made again without it, and a second failure clears it of blame.
+
+llama.cpp keeps the token embedding in system RAM. It is taken off the price for `muse-glimmer`
+alone (2.5 GB of the IQ3_S file): the other models' stored measurements were made against a
+price that held it. `Q2_0`, in the IQ3_S file, joined the tensor types this can size.
+
+### 94.5 Also mended
+
+The accepted share of a draft was never read from b10621 on: the line is `draft acceptance =
+0.71000 ( 213 accepted / 300 generated)` and the pattern wanted the two numbers side by side.
+MTP's share shows now too.
+
+### 94.6 What was run, and what was not
+
+`tests/test_llm_draft_model.py`. The published headers of all four files were read and priced.
+The Linux processor build of b13608 was started by the extension's own start with a small
+random-weight model and draft of the same two architectures: the flags were taken, tokens were
+drafted (none accepted, as random weights would have it), a reply came back, and the start with
+the draft given up named no draft file. **Not run:** the real weights, any Windows or CUDA
+build, a picture, the draft's real speed, and IQ3_S on the Intel GPU.

@@ -3505,8 +3505,8 @@ saved there before carries over. Top to bottom, with two columns beside them:
   [Generation Memory & Persistent LLM](#generation-memory--persistent-llm)) and
   with WanGP ([WanGP on the other card](#wangp-on-the-other-card)).
 - **Advanced**, folded -- *Weights on the card* (Automatic, All or do not start,
-  Every expert in RAM, None), the cache type for this model, the built-in draft
-  (MTP), Pictures, Gemma 4 (shown for a Gemma model only), Video (where
+  Every expert in RAM, None), the cache type for this model, its draft (MTP,
+  or a draft model), Pictures, Gemma 4 (shown for a Gemma model only), Video (where
   llama-server finds ffmpeg, and **Install ffmpeg** on Windows: [Video in a
   conversation](#video-in-a-conversation)), and Files: a `llama-server` of your
   own (**Use your own build**) and the **LLM data folder**.
@@ -3604,6 +3604,8 @@ and the model is started at settings chosen for it.
 | **Qwen4 35B-A3B Abliterated — UD-Q4_K_XL** | Quality · ~24.7 GB + 11.5 GB table + 903 MB vision |
 | **Qwen4 35B-A3B Abliterated — UD-Q5_K_XL** | Recommended for a 32 GB card · ~27.8 GB + 15.4 GB table + 903 MB vision |
 | **Qwen4 35B-A3B Abliterated — UD-Q8_K_XL** | Highest quality · ~40.5 GB + 21.8 GB table + 903 MB vision |
+| **Muse Glimmer 1.5 30B Abliterated — IQ3_S** | Recommended for a 24 GB card · ~14.8 GB + 1.66 GB vision + 1.88 GB draft model |
+| **Muse Glimmer 1.5 30B Abliterated — Q4_K_M** | Recommended for a 32 GB card · ~16.9 GB + 1.66 GB vision + 1.88 GB draft model |
 | **Gemma 4 26B-A4B Balanced** | Current large baseline · ~16.8 GB + 1.19 GB vision · Q4_K_M |
 
 The three **Qwen 3.8 27B** entries are one backbone at three weights, the same
@@ -3627,6 +3629,21 @@ another quantisation on its own.
 Because those four name the same 1.19 GB projector, byte for byte, installing a
 second one does not download it again: the verified copy already on disk is
 linked into the new bundle, and copied where the filesystem will not link.
+
+**Muse Glimmer 1.5 30B** is Meta's dense 30B at two weights, both abliterated, each
+seeing pictures and each downloaded with Meta's own **draft model**: a small second
+model that guesses the next words for the big one to check (see
+[Performance](#performance)). The vision projector and the draft model are the same
+files for both, so the second weight downloads its own model file only. **IQ3_S** is
+offered first on a card of 22 GB or more and **Q4_K_M** from 30 GB, on the Intel GPU
+and on the processor: IQ3_S is written partly in a 2-bit format (`Q2_0`) that
+llama.cpp's Intel build does not list, so it is not suggested there. Estimated on the
+card at 32,768 tokens, with the draft model, before Windows' own share: about 15.3 GB
+for IQ3_S and 19 GB for Q4_K_M, plus 1.7 GB when it can see. It starts at 32,768
+tokens and reads up to 1,048,576 (Setup → Context); a dense model's cache grows by
+about 28 KB a token, so 131,072 takes 3.5 GB of the card. The draft model is used
+on an NVIDIA card only. Thinking is off: its template has no word for off, so it is
+asked for its least and the server ends the thought at once.
 
 **Qwen4 35B-A3B** is one model at eight weights, every one of them seeing
 pictures through the same 903 MB projector, and each weight is two files: the
@@ -3744,7 +3761,7 @@ settings, and the presets are names for pairs of them.
 | | What it asks for |
 | --- | --- |
 | **Normal** | The fastest mechanism this backbone and runtime both have, using the VRAM that is already free. Never asks the image side for any. |
-| **Fast LLM** | The backbone's own multi-token heads, where it has them, and permission to release image residency **on this card** if the model needs the room. |
+| **Fast LLM** | The backbone's own draft, where it has one (multi-token heads, or a draft model), and permission to release image residency **on this card** if the model needs the room. |
 
 Normal is the default and is exactly what every earlier build did. Upgrading
 does not start releasing image VRAM because this exists.
@@ -3762,6 +3779,16 @@ room for. A backbone either has them or does not — the three Qwen 3.8 tiers do
 — and the line under the controls says which. It also needs a llama.cpp that
 takes `draft-mtp` as a speculative type; b10621 and later do, older builds do
 not, and there the backbone decodes ordinarily and the status line says so.
+
+**A draft model** is the same idea as a second file. Muse Glimmer 1.5 has one
+(DFlash), downloaded with its weights and used wherever MTP would be: under Auto,
+under Fast LLM, and off with None. It guesses up to 15 tokens at a time. It needs
+room of its own -- 1.8 GB, and a cache as long as the conversation's: about 2.7 GB
+at 32,768 tokens and 4.6 GB at 131,072 -- so on a card without it the draft is left
+off before anything else is given up, the log and Setup say so, and it comes back
+when there is room. An Automatic context is made shorter for it, down to 8,192
+tokens. A start it breaks is made again without it. If the file goes missing the
+model still runs, and Download in Setup fetches that one file again.
 
 If a llama.cpp ever refuses one of these optional flags outright, the start is
 retried without it rather than failing: a flag this extension got wrong is not
@@ -8161,20 +8188,21 @@ The first two exist so an existing Prompt Master install is reused as-is —
 runtime, weights, characters and chats — rather than downloaded again.
 
 **Which llama.cpp.** Every family -- CUDA 12.4, CUDA 13.5, the processor build
-and SYCL -- is pinned to llama.cpp b13007 (Qwen4 needs b12971 or later), with
+and SYCL -- is pinned to llama.cpp b13608 (Qwen4 needs b12971 or later, Muse
+Glimmer 1.5 b13586), with
 each archive's size and SHA-256 in `mc_llm_runtime_components.py`, whose pins
 win over the vendored manifest's. A runtime folder this extension downloaded
 before carries no release marker and is b10621: at its first start, with no
 other server of ours running from it, the pinned build is fetched and swapped
 into that very folder, and LLM Studio says *Updating llama.cpp from b10621 to
-b13007* meanwhile. A failed update leaves the start on the older build with a
+b13608* meanwhile. So is one marked b13007 or any other older release. A failed update leaves the start on the older build with a
 line in the log; a model the older build cannot read is refused in a sentence
 naming the update. A build you gave it yourself (Use your own build) is marked
-adopted and never replaced. What b13007 reads differently is handled:
+adopted and never replaced. What builds since b13007 read differently is handled:
 `--load-mode none` in place of `--no-mmap`, version-4 saved caches,
 `"echo": true` on every chat request so a continued reply's opening comes back
 to be taken off, and thinking turned off in the model's own words (Qwen4's
-"off", the rest "none").
+"off", Muse Glimmer's "low", the rest "none").
 
 ### First-time setup
 
@@ -8185,7 +8213,7 @@ what it lacks.
 **The llama.cpp runtime.** Each device gets its build the first time it needs
 one. A build already sitting in `<data directory>/runtime/` is used -- including
 one left there by a standalone install you pointed at -- and otherwise the
-switch fetches and SHA-256-verifies llama.cpp b13007 as pinned in
+switch fetches and SHA-256-verifies llama.cpp b13608 as pinned in
 `mc_llm_runtime_components.py` (see [What runs it](#what-runs-it)), the SYCL build
 for the Intel GPU, into a runtime directory of its own (see
 [Intel Arc through SYCL](#intel-arc-through-sycl)). Those are **Windows x64
@@ -9147,7 +9175,7 @@ spends compiling kernels.
 The console says so once: *image generation is on GPU 1 and the LLM is on the
 Intel GPU (SYCL0) — they use different processors and run at the same time.*
 
-**The runtime.** Download fetches the official `llama-b13007-bin-win-sycl-x64.zip`
+**The runtime.** Download fetches the official `llama-b13608-bin-win-sycl-x64.zip`
 — the same llama.cpp release every other family is pinned to, verified against
 the SHA-256 recorded in `mc_llm_runtime_components.py` — into
 `runtime-llama-runtime-sycl/` beside whatever CUDA or CPU family is already

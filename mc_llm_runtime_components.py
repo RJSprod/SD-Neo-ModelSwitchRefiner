@@ -17,7 +17,15 @@ probes for, the log lines it reads back and the verbosity scale it asks for are
 all facts about a build, and a machine running two releases side by side would
 be two sets of facts to keep straight.
 
-The release is b13007 since 2026-12-06. Qwen4's architecture (``qwen4exp``)
+The release is b13608 since 2026-12-23, for Muse Glimmer 1.5. b13007 loads that
+model and never ends its thinking when asked not to think: it has no parser for
+the template's own end of a thought (``<|eom|>``). b13586 does, and b13608 is the
+first release after it whose own projection counts a separate draft model beside
+the conversation, which ``mc_llm_runtime._ProjectionGuard`` reads. What the
+extension uses was compared between the two (docs/07): every option it passes is
+still there, and so are the saved cache's versions and the log lines it reads.
+
+It was b13007 from 2026-12-06. Qwen4's architecture (``qwen4exp``)
 first loads at b12971, and b13007 is the first release that also runs its
 built-in draft model correctly and keeps a picture's place in a chat. The
 vendored manifest still names b10621 for the CUDA and CPU families; the pins
@@ -46,7 +54,7 @@ from prompt_master.provisioning.manifest import Component
 logger = logging.getLogger("model_chain")
 """Handler is attached once, in mc_memory."""
 
-LLAMA_RELEASE = "b13007"
+LLAMA_RELEASE = "b13608"
 """The llama.cpp release every runtime family is pinned to. See the module docstring."""
 
 SYCL_RUNTIME = "llama-runtime-sycl"
@@ -62,32 +70,32 @@ def _pinned(component_id: str, archive: str, size: int, sha256: str, version: st
 
 
 # Each figure below is the official release's archive, streamed through
-# SHA-256 when it was pinned (2026-12-06): the size is the byte count that
+# SHA-256 when it was pinned (2026-12-23): the size is the byte count that
 # arrived, the hash what those bytes hashed to. The cudart 12.4 archive is the
 # same file b10621 published -- its hash did not change -- and the CUDA 13
 # build moved from 13.3 to 13.5 between the releases, so its archive names did.
 COMPONENTS: dict[str, Component] = {
     component.component_id: component for component in (
         _pinned("llama-runtime-cuda12", f"llama-{LLAMA_RELEASE}-bin-win-cuda-12.4-x64.zip",
-                375_814_085, "67cd80cea809282ce576a623306f948b545076e01ef61c59b56cb179a76851b5",
+                407_655_127, "1dd9f4310613ed1cf2e8e0adfcb6b7ba1a03311b100015d898fd1406a6b6db7a",
                 "cuda-12.4"),
         _pinned("llama-runtime-cuda12-cudart", "cudart-llama-bin-win-cuda-12.4-x64.zip",
                 391_443_627, "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
                 "cuda-12.4"),
         _pinned("llama-runtime-cuda13", f"llama-{LLAMA_RELEASE}-bin-win-cuda-13.5-x64.zip",
-                234_959_127, "972ce1f556817e917cc9faf79f90ad129c2c1b2f98a9b5965c75321158d263a6",
+                239_891_611, "a0be591e0bc7f6b47152d774b7084eed8790313396606ea3c55b59b0490d76c1",
                 "cuda-13.5"),
         _pinned("llama-runtime-cuda13-cudart", "cudart-llama-bin-win-cuda-13.5-x64.zip",
                 426_314_199, "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba",
                 "cuda-13.5"),
         _pinned("llama-runtime-cpu", f"llama-{LLAMA_RELEASE}-bin-win-cpu-x64.zip",
-                25_611_507, "ccabb7900ef842f72679b64845596c9fe67f17e6a3881c820bee56c58991ad26",
+                27_750_890, "0ebd2c0d37b17218c520282cb0365f98d64b43ced0feee1c2ed56839f347a244",
                 "cpu"),
         # The Intel build: llama-server.exe beside ggml-sycl.dll and the oneAPI
         # 2026.2 runtime it was built against (sycl9.dll where b10621 carried
         # sycl8.dll), and no cudart anything.
         _pinned(SYCL_RUNTIME, f"llama-{LLAMA_RELEASE}-bin-win-sycl-x64.zip",
-                174_593_266, "7843ed9eb6cb3886ec17bef5ab3b57f21fada99c1402009d1dccde01197407af",
+                179_516_723, "895d74e5fbcc365d37f13ba1830bea8f9273f1b6a5e932a5acecc89660c5f3d4",
                 "sycl"),
     )
 }
@@ -108,7 +116,7 @@ def components() -> dict[str, Component]:
 
     This module wins a collision, deliberately, and only for what it pins: the
     llama.cpp archives. The vendored manifest still names b10621 for its CUDA
-    and CPU families, and installing that beside a b13007 SYCL build is the
+    and CPU families, and installing that beside a newer SYCL build is the
     two-sets-of-facts machine the module docstring rules out -- and a b10621
     build cannot load Qwen4 at all. The vendored manifest's other components
     (its own model and projector pins) are passed through untouched.

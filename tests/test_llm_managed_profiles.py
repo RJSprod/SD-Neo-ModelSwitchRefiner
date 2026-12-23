@@ -250,13 +250,18 @@ class TestTheProfilesThemselves:
     def test_every_backbone_gets_the_same_short_context(self):
         """8192 is a decision about this application's workload -- a system
         instruction, four reference captions and a brief -- not about what each
-        model advertises. Qwen4 35B A3B is the one exception, by the catalogue's
+        model advertises. Qwen4 35B A3B is one of two exceptions, by the catalogue's
         own word: its profile asks for the million-token window it was built for
         (2026-12-06), and the window a start really gets is still decided where
         every start's is, against the card."""
         for profile in managed_profiles.PROFILES.values():
             if profile.profile_id == "qwen4-35b-a3b":
                 assert profile.context == 1048576
+                continue
+            if profile.profile_id == "muse-glimmer-15-30b":
+                # Dense, with a cache small enough for four times the short
+                # context: 0.9 GB. A million tokens of it would be 28 GB.
+                assert profile.context == 32768
                 continue
             assert profile.context == managed_profiles.CONTEXT_SIZE == 8192
 

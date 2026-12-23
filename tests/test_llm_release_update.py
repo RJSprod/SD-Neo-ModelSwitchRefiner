@@ -1,7 +1,7 @@
-"""llama.cpp b13007: every family pinned together, and an older build of ours replaced.
+"""llama.cpp b13608: every family pinned together, and an older build of ours replaced.
 
 The user's choice on 2026-12-06: Qwen4 needs a llama.cpp from b12971 on, every
-family moves to b13007 together, and each device gets the new build the first
+family moves to b13608 together, and each device gets the new build the first
 time it starts. These tests hold the four things that choice rests on: the
 pins themselves, which directory is "an older build of ours" (and which never
 is), the replacement at the first start, and the requests a newer server
@@ -60,26 +60,26 @@ def make_build(directory, family="", release=None, name="llama-server"):
 
 class TestThePins:
     def test_every_family_is_on_one_release(self):
-        assert pinned.LLAMA_RELEASE == "b13007"
+        assert pinned.LLAMA_RELEASE == "b13608"
         found = pinned.components()
         for key in ("llama-runtime-cuda12", "llama-runtime-cuda12-cudart",
                     "llama-runtime-cuda13", "llama-runtime-cuda13-cudart",
                     "llama-runtime-cpu", pinned.SYCL_RUNTIME):
-            assert found[key].version.startswith("b13007-"), key
-            assert "b13007" in found[key].url or "cudart" in key, key
+            assert found[key].version.startswith("b13608-"), key
+            assert "b13608" in found[key].url or "cudart" in key, key
 
     def test_the_archives_are_the_ones_read_on_the_day(self):
-        """Sizes and digests streamed from the release on 2026-12-06."""
+        """Sizes and digests streamed from the release on 2026-12-23."""
         found = pinned.components()
-        assert found["llama-runtime-cpu"].size == 25611507
+        assert found["llama-runtime-cpu"].size == 27750890
         assert found["llama-runtime-cpu"].sha256 == (
-            "ccabb7900ef842f72679b64845596c9fe67f17e6a3881c820bee56c58991ad26")
+            "0ebd2c0d37b17218c520282cb0365f98d64b43ced0feee1c2ed56839f347a244")
         assert found[pinned.SYCL_RUNTIME].sha256 == (
-            "7843ed9eb6cb3886ec17bef5ab3b57f21fada99c1402009d1dccde01197407af")
+            "895d74e5fbcc365d37f13ba1830bea8f9273f1b6a5e932a5acecc89660c5f3d4")
         assert found["llama-runtime-cuda12"].url.endswith(
-            "llama-b13007-bin-win-cuda-12.4-x64.zip")
+            "llama-b13608-bin-win-cuda-12.4-x64.zip")
         assert found["llama-runtime-cuda13"].url.endswith(
-            "llama-b13007-bin-win-cuda-13.5-x64.zip")
+            "llama-b13608-bin-win-cuda-13.5-x64.zip")
         assert found["llama-runtime-cuda13-cudart"].sha256 == (
             "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba")
 
@@ -94,7 +94,7 @@ class TestThePins:
 
         found = pinned.components()
 
-        assert found["llama-runtime-cpu"].size == 25611507
+        assert found["llama-runtime-cpu"].size == 27750890
         assert found["model-x"] is stale
 
     def test_a_family_is_fetched_from_its_own_archives(self):
@@ -121,7 +121,7 @@ class TestOutdated:
         assert setup.outdated(server) == "b12000"
 
     def test_the_pinned_release_is_not_outdated(self, root):
-        server = make_build(root / "runtime", family="llama-runtime-cpu", release="b13007")
+        server = make_build(root / "runtime", family="llama-runtime-cpu", release="b13608")
 
         assert setup.outdated(server) == ""
 
@@ -157,7 +157,7 @@ class TestTheUpdate:
     def test_it_replaces_exactly_the_directory_that_is_out_of_date(self, root, monkeypatch):
         """Not wherever a fresh install would go today: the path every state
         file records is the path that is replaced."""
-        make_build(root / "runtime", family="llama-runtime-cpu", release="b13007")
+        make_build(root / "runtime", family="llama-runtime-cpu", release="b13608")
         server = make_build(root / "runtime-llama-runtime-cuda13", family="llama-runtime-cuda13")
         asked = {}
 
@@ -174,7 +174,7 @@ class TestTheUpdate:
         assert found == server
 
     def test_a_current_build_is_left_alone(self, root, monkeypatch):
-        server = make_build(root / "runtime", family="llama-runtime-cpu", release="b13007")
+        server = make_build(root / "runtime", family="llama-runtime-cpu", release="b13608")
         monkeypatch.setattr(setup, "download", lambda *a, **k: pytest.fail("downloaded"))
 
         assert setup.update(server, None) == server
@@ -200,14 +200,14 @@ class TestTheUpdate:
         assert found == server
         assert fetched == ["llama-runtime-cuda13", "llama-runtime-cuda13-cudart"]
         assert setup.family_in(server.parent) == "llama-runtime-cuda13"
-        assert setup.release_in(server.parent) == "b13007"
+        assert setup.release_in(server.parent) == "b13608"
         assert not (server.parent / "old-only.dll").exists()
         assert setup.outdated(server) == ""
 
     def test_the_caption_says_what_is_happening_and_only_then(self, root):
         old = make_build(root / "runtime", family="llama-runtime-cpu")
-        assert "b10621 to b13007" in setup.update_caption(old)
-        current = make_build(root / "runtime-x", family="llama-runtime-x", release="b13007")
+        assert "b10621 to b13608" in setup.update_caption(old)
+        current = make_build(root / "runtime-x", family="llama-runtime-x", release="b13608")
         assert setup.update_caption(current) == ""
 
 
@@ -234,7 +234,7 @@ class TestAtTheFirstStart:
     def test_a_current_or_adopted_build_is_never_touched(self, root, monkeypatch):
         monkeypatch.setattr(setup, "update", lambda *a: pytest.fail("updated"))
         runtime._bring_up_to_date(a_configuration(
-            make_build(root / "runtime", family="llama-runtime-cpu", release="b13007")))
+            make_build(root / "runtime", family="llama-runtime-cpu", release="b13608")))
         runtime._bring_up_to_date(a_configuration(make_build(root / "mine")))
         runtime._bring_up_to_date(a_configuration(None))
 
@@ -248,7 +248,7 @@ class TestAtTheFirstStart:
         with caplog.at_level(logging.INFO, logger="model_chain"):
             runtime._bring_up_to_date(a_configuration(server))
 
-        assert "updated to b13007 at the next start" in caplog.text
+        assert "updated to b13608 at the next start" in caplog.text
 
     def test_a_server_from_another_directory_does_not_hold_it(self, root, monkeypatch):
         server = make_build(root / "runtime", family="llama-runtime-cpu")
@@ -285,7 +285,7 @@ class TestAtTheFirstStart:
             "unknown model architecture: 'qwen4exp'\n")
 
         assert "cannot load qwen4exp models" in failure.text
-        assert "b13007" in failure.text
+        assert "b13608" in failure.text
         assert not failure.out_of_memory
 
 

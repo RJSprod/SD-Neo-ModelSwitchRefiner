@@ -634,10 +634,10 @@ class TestThePlanFollowsThePlacement:
         assert runtime._plan_for(plan, negotiation(ctx.Placement(), True)) is plan
 
     def test_only_a_plan_that_carries_mtps_flags_builds_a_draft(self):
-        assert runtime._decodes_with_mtp(accel.Plan(accelerator=accel.ACCEL_MTP,
+        assert runtime._decodes_with_a_draft(accel.Plan(accelerator=accel.ACCEL_MTP,
                                                     flags=MTP_FLAGS))
-        assert not runtime._decodes_with_mtp(accel.Plan(accelerator=accel.ACCEL_MTP))
-        assert not runtime._decodes_with_mtp(accel.Plan(accelerator=accel.ACCEL_NONE))
+        assert not runtime._decodes_with_a_draft(accel.Plan(accelerator=accel.ACCEL_MTP))
+        assert not runtime._decodes_with_a_draft(accel.Plan(accelerator=accel.ACCEL_NONE))
 
 
 @pytest.fixture

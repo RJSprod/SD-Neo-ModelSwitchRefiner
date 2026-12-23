@@ -385,15 +385,15 @@ class TestTheSyclRuntimeFamily:
     def test_the_exact_release_and_sha256_are_pinned(self):
         found = pinned.components()["llama-runtime-sycl"]
 
-        assert found.url.endswith("/b13007/llama-b13007-bin-win-sycl-x64.zip")
+        assert found.url.endswith("/b13608/llama-b13608-bin-win-sycl-x64.zip")
         assert found.url.startswith("https://github.com/ggml-org/llama.cpp/releases/download/")
-        assert found.sha256 == ("7843ed9eb6cb3886ec17bef5ab3b57f21fada99c1402009d1dccde01"
-                                "197407af")
-        assert found.version == "b13007-sycl"
+        assert found.sha256 == ("895d74e5fbcc365d37f13ba1830bea8f9273f1b6a5e932a5acecc896"
+                                "60c5f3d4")
+        assert found.version == "b13608-sycl"
         # The CUDA and processor families are pinned here too, at the same
-        # release, since every family moved to b13007 together.
-        assert pinned.components()["llama-runtime-cuda12"].version.startswith("b13007-")
-        assert pinned.components()["llama-runtime-cpu"].version.startswith("b13007-")
+        # release, since every family moved to b13608 together.
+        assert pinned.components()["llama-runtime-cuda12"].version.startswith("b13608-")
+        assert pinned.components()["llama-runtime-cpu"].version.startswith("b13608-")
 
     def test_the_vendored_manifest_is_not_edited(self):
         import json

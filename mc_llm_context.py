@@ -239,11 +239,24 @@ class Placement:
     then leaves the MTP flags off.
     """
 
-    def with_draft(self, draft: bool = True) -> "Placement":
-        """The same placement with the draft context built, or without it."""
+    draft_model: "Path | None" = None
+    """The draft model's own file, when the draft is one (Muse Glimmer 1.5's DFlash)
+    rather than blocks in the model's file. With :attr:`draft` it is loaded beside
+    the model and costs its weights too (:func:`draft_bytes`); without, it says what
+    a start that gave the draft up gave up."""
+
+    def with_draft(self, draft: bool = True, model=None) -> "Placement":
+        """The same placement with the draft context built, or without it. ``model``
+        is the draft model's file, kept as it was when not named."""
         from dataclasses import replace
 
-        return replace(self, draft=bool(draft))
+        return replace(self, draft=bool(draft),
+                       draft_model=self.draft_model if model is None else Path(model))
+
+    @property
+    def draft_name(self) -> str:
+        """What the draft is called in a sentence."""
+        return "MTP" if self.draft_model is None else "the draft model"
 
     def with_slots(self, slots: int) -> "Placement":
         from dataclasses import replace
@@ -351,7 +364,7 @@ class Placement:
         return (f"{self.gpu_layers}/{self.kv_type_k}/{self.kv_type_v}/"
                 f"{int(self.on_gpu)}/{self.experts_key}{'/uma' if self.uma else ''}"
                 f"{'/shared' if self.unified_extra > 0 else ''}"
-                f"{'/draft' if self.draft else ''}")
+                f"{('/draft' if self.draft_model is None else '/dflash') if self.draft else ''}")
 
     @property
     def speed_token(self) -> str:
@@ -638,13 +651,32 @@ def weights_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
     # ``mc_gguf.Gguf.expert_share`` and :func:`expert_fraction_moved` -- and
     # superseded by the load report llama.cpp writes once the server is up.
     resident = max(1.0 - expert_fraction_moved(gguf, placement), 0.0)
+    size = max(gguf.file_bytes - host_embedding_bytes(gguf), 0)
     if placement.gpu_layers == ALL_LAYERS:
-        return int(gguf.file_bytes * resident)
+        return int(size * resident)
     blocks = gguf.block_count
     if blocks <= 0 or placement.gpu_layers <= 0:
         return 0
     share = min(max(int(placement.gpu_layers), 0), blocks) / blocks
-    return int(gguf.file_bytes * share * resident)
+    return int(size * share * resident)
+
+
+HOST_EMBEDDING_ARCHITECTURES = frozenset({"muse-glimmer"})
+"""Models priced without their token embedding, which llama.cpp keeps in system RAM.
+
+True of every model, and charged to the card for every other one: their stored
+calibrations were measured against a price that held it, so taking it out for
+them would leave each of those starts under-priced by the embedding until it was
+measured again. Muse Glimmer has no such history and 202,048 tokens of it at a
+width of 6,656: 2.5 GB of a 14.8 GB file, which is the difference between a
+24 GB card holding the model and giving up its draft for nothing."""
+
+
+def host_embedding_bytes(gguf: mc_gguf.Gguf) -> int:
+    """What of the file is a token embedding this estimate leaves off the card."""
+    if getattr(gguf, "architecture", "") not in HOST_EMBEDDING_ARCHITECTURES:
+        return 0
+    return max(int(getattr(gguf, "embedding_bytes", 0) or 0), 0)
 
 
 def compute_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
@@ -800,6 +832,15 @@ The draft graph is one block deep, and Qwen4's reported 85.5 MiB beside the
 2,904 its selection took at a million cells; a round figure on the high side,
 for the reason :data:`COMPUTE_BASE_BYTES` gives."""
 
+DRAFT_MODEL_BASE_BYTES = 256 * _MB
+"""A separate draft model's compute buffer beyond its mask and the conversation's.
+
+llama.cpp b13608 lets the two contexts share one buffer ("sharing the compute
+buffers of the parent context"), as large as the larger. The draft's holds a row
+of the vocabulary for every token of a micro-batch -- 395 MiB at 202,048 tokens
+-- where :func:`compute_bytes` allows the conversation about 500, so this is a
+margin over that rather than a second buffer."""
+
 BATCH = 2048
 """llama-server's default logical batch (``-b``), which this extension never
 changes: the rows of the draft's hidden-state buffer (``h_nextn``)."""
@@ -829,6 +870,8 @@ def draft_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
     """
     if not _working(gguf, placement) or not placement.draft:
         return 0
+    if placement.draft_model is not None:
+        return _draft_model_bytes(placement)
     blocks = getattr(gguf, "draft_attention", ()) or ()
     if not blocks:
         return 0
@@ -842,14 +885,33 @@ def draft_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
     return int((cache + indexer) * cells + compute + draft_hidden_bytes(gguf, placement))
 
 
+def _draft_model_bytes(placement: Placement) -> int:
+    """A separate draft model on the card: its file, a cache for every block of it
+    in f16 at the conversation's length, its mask and :data:`DRAFT_MODEL_BASE_BYTES`.
+
+    All of its file: a DFlash draft has no embedding and no output matrix, it uses
+    the conversation's. A sliding window in it is charged in full, as every cache
+    here is (``mc_llm_runtime.FULL_ATTENTION_WINDOW_FLAG``)."""
+    described = mc_gguf.describe(placement.draft_model)
+    if described is None:
+        return 0
+    cache = sum(heads * (key + value) for heads, key, value
+                in zip(described.head_counts_kv, described.key_lengths,
+                       described.value_lengths)) * DRAFT_CACHE_BYTES
+    return int(described.file_bytes + cache * max(int(placement.total_context), 0)
+               + 2 * UBATCH * placement.stream_cells + DRAFT_MODEL_BASE_BYTES)
+
+
 def draft_hidden_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
     """The draft's copy of the target's hidden states (``h_nextn``), when built.
 
     :attr:`embedding_length_out <mc_gguf.Gguf.embedding_length_out>` floats for
     every row of a batch and one more per sequence. The one part of
     :func:`draft_bytes` llama.cpp's own projection leaves out, so the start's
-    guard adds it (``mc_llm_runtime._ProjectionGuard``)."""
-    if not _working(gguf, placement) or not placement.draft:
+    guard adds it (``mc_llm_runtime._ProjectionGuard``). None for a separate
+    draft model, which b13608 projects whole."""
+    if (not _working(gguf, placement) or not placement.draft
+            or placement.draft_model is not None):
         return 0
     if not getattr(gguf, "draft_attention", ()):
         return 0

@@ -40,7 +40,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-VERSION = "3"
+VERSION = "4"
 """Bumped when any value below changes.
 
 Recorded in the setup state beside the model id, so an installation can say
@@ -195,6 +195,22 @@ PROFILES: dict[str, ManagedProfile] = {
         context=1048576,
         sampling={"top_k": 20, "min_p": 0.00, "repeat_penalty": 1.00,
                   "presence_penalty": 0.00, "frequency_penalty": 0.00},
+    ),
+
+    # -- Muse Glimmer 1.5 --------------------------------------------------- #
+    #
+    # One profile for both weights, as the 27B and Qwen4 have. Meta recommends
+    # three samplers (temperature 1.0, top_p 0.95, top_k 64); the first two are
+    # Creative Mode's curve here and the conversation's own settings there
+    # (``mc_llm_generation.RECOMMENDED``), so top-k is the whole of this.
+    #
+    # The context is 32,768 of the 1,048,576 it was trained for: a dense model
+    # whose cache is 28 KB a token at q8_0, so its full length would be 28 GB.
+    # 32K is 0.9 GB and a long conversation; Setup → Context asks for more.
+    "muse-glimmer-15-30b": ManagedProfile(
+        profile_id="muse-glimmer-15-30b",
+        context=32768,
+        sampling={"top_k": 64},
     ),
 
     # -- The baseline ------------------------------------------------------- #

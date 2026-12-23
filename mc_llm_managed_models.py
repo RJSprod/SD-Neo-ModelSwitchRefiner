@@ -68,6 +68,7 @@ _GB = 1024**3
 
 MODEL_FILENAME = "model.gguf"
 MMPROJ_FILENAME = "mmproj.gguf"
+DRAFT_FILENAME = "draft.gguf"
 INSTALLED_FILENAME = "installed.json"
 SIDECAR_FILENAME = "download-state.json"
 """The four names a managed bundle is allowed to contain.
@@ -226,6 +227,14 @@ class Artifact:
     hard-linked into each bundle that needs it (see :mod:`mc_llm_library`)."""
     label: str = ""
     """What the file is, in a few words, for a step's label ("n-gram table")."""
+    repo_id: str = ""
+    revision: str = ""
+    """Where this one file comes from, when it is not the entry's own repository.
+
+    Empty for nearly every file. Two builds of one model by two publishers can
+    use the same vision projector and draft model, and only one of the two
+    publishes them: the other's entry names the first's, so the bytes are the
+    same bytes in both bundles and are kept once (:func:`_reusable`)."""
 
     @property
     def approximate_bytes(self) -> int:
@@ -245,6 +254,9 @@ class Artifact:
         return int(float(found.group(1)) * _SIZE_UNITS[found.group(2).upper()])
 
     def url(self, repo_id: str, revision: str) -> str:
+        """The file's address: in its own repository when it names one, else the entry's."""
+        if self.repo_id:
+            repo_id, revision = self.repo_id, self.revision
         return f"https://huggingface.co/{repo_id}/resolve/{revision}/{self.filename}"
 
 
@@ -268,6 +280,20 @@ class Multitoken:
 
 
 @dataclass(frozen=True)
+class Drafter:
+    """A draft model of the backbone's own: a second, small file beside the weights.
+
+    Meta's Muse Glimmer 1.5 has one (DFlash, 1.9 GB), and llama.cpp runs it with
+    ``--spec-type draft-dflash``. Unlike :class:`Multitoken` it is a file to
+    download, which is the entry's :attr:`ManagedModel.draft`, and a context to
+    find room for; a bundle without the file decodes as any other model does.
+    """
+
+    draft_tokens: int = 0
+    """How many tokens the publisher drafts per step. Zero leaves it to llama.cpp."""
+
+
+@dataclass(frozen=True)
 class Accelerators:
     """What a backbone can be made to decode faster with, if anything.
 
@@ -279,10 +305,11 @@ class Accelerators:
     """
 
     mtp: Multitoken | None = None
+    dflash: Drafter | None = None
 
     @property
     def any(self) -> bool:
-        return self.mtp is not None
+        return self.mtp is not None or self.dflash is not None
 
 
 @dataclass(frozen=True)
@@ -315,18 +342,19 @@ class ManagedModel:
     """What that model is called, once for all of its tiers."""
     tier: str = ""
     """This entry's quantisation within its model, e.g. ``UD-Q5_K_XL``."""
+    draft: Artifact | None = None
+    """The backbone's draft model, when it has one (:class:`Drafter`)."""
 
     @property
     def artifacts(self) -> tuple[Artifact, ...]:
-        """What an ordinary install downloads: the weights and the projector.
+        """What an ordinary install downloads: the weights, the projector, the draft model.
 
         The weights -- one file, or every part of a split model in order --
-        and the projector, which is the whole of what a managed bundle holds.
-        Accelerator metadata describes the file that is already being
-        downloaded rather than naming another one.
+        and whichever of the two others the entry names, which is the whole of
+        what a managed bundle holds.
         """
-        files = (self.model, *self.shards)
-        return files if self.projector is None else (*files, self.projector)
+        sidecars = tuple(file for file in (self.projector, self.draft) if file is not None)
+        return (self.model, *self.shards, *sidecars)
 
     @property
     def group_id(self) -> str:
@@ -351,7 +379,8 @@ class ManagedModel:
         """What goes on a device: the first part and the projector.
 
         The parts after the first of a Qwen4 tier are its n-gram table, which
-        llama.cpp maps from the disk as it reads it rather than placing it.
+        llama.cpp maps from the disk as it reads it rather than placing it. The
+        draft model is left out too: a start without room for it leaves it off.
         """
         projector = self.projector.approximate_bytes if self.projector is not None else 0
         return self.model.approximate_bytes + projector
@@ -435,10 +464,14 @@ class ManagedModel:
         for part in self.shards:
             size = part.display_size or _bytes_label(part.approximate_bytes)
             main = f"{main} + {size} {part.label}" if part.label else f"{main} + {size}"
+        draft = ""
+        if self.draft is not None:
+            size = self.draft.display_size or _bytes_label(self.draft.approximate_bytes)
+            draft = f" + {size} draft model"
         if self.projector is None:
-            return f"{main} · text only"
+            return f"{main}{draft} · text only"
         vision = self.projector.display_size or _bytes_label(self.projector.approximate_bytes)
-        return f"{main} + {vision} vision"
+        return f"{main} + {vision} vision{draft}"
 
 
 @dataclass(frozen=True)
@@ -644,6 +677,11 @@ def _read_entry(raw, registry_version: str) -> ManagedModel:
                                required=False)
     if bool(raw.get("multimodal", True)) and projector is None:
         raise ManagedError(f"{identifier}: is marked multimodal but names no projector.")
+    draft = _read_artifact(identifier, raw.get("draft"), DRAFT_FILENAME, required=False)
+    accelerators = _read_accelerators(identifier, raw.get("accelerators"))
+    if (draft is None) != (accelerators.dflash is None):
+        raise ManagedError(f"{identifier}: a draft model and accelerators.dflash go together, "
+                           f"and it names only one of them.")
 
     model_group = str(raw.get("model_group") or "").strip()
     if model_group and not _ID.match(model_group):
@@ -664,7 +702,8 @@ def _read_entry(raw, registry_version: str) -> ManagedModel:
         projector=projector,
         multimodal=bool(raw.get("multimodal", True)),
         registry_version=registry_version,
-        accelerators=_read_accelerators(identifier, raw.get("accelerators")),
+        accelerators=accelerators,
+        draft=draft,
         shards=shards,
         model_group=model_group,
         model_label=str(raw.get("model_label") or "").strip(),
@@ -695,18 +734,13 @@ def _read_shards(identifier: str, model: Artifact, raw) -> tuple[Artifact, tuple
     if len(raw) > MAX_SHARDS:
         raise ManagedError(f"{identifier}: names more parts than this extension will install.")
     total = len(raw) + 1
-    model = Artifact(filename=model.filename, sha256=model.sha256,
-                     local_name=split_name(1, total), size=model.size,
-                     display_size=model.display_size, label=model.label)
+    model = dataclasses.replace(model, local_name=split_name(1, total))
     parts = [model]
     for number, item in enumerate(raw, start=2):
         part = _read_artifact(identifier, item, split_name(number, total), required=True)
         # Only a part after the first can be shared: the first is what makes a
         # tier the tier it is.
-        parts.append(Artifact(filename=part.filename, sha256=part.sha256,
-                              local_name=part.local_name, size=part.size,
-                              display_size=part.display_size, label=part.label,
-                              shared=bool(item.get("shared", False))))
+        parts.append(dataclasses.replace(part, shared=bool(item.get("shared", False))))
     stems = set()
     for number, part in enumerate(parts, start=1):
         folder, _, name = part.filename.rpartition("/")
@@ -745,7 +779,15 @@ def _read_accelerators(identifier: str, raw) -> Accelerators:
                          draft_tokens=_whole(identifier, raw_mtp.get("draft_tokens"),
                                              "accelerators.mtp.draft_tokens"))
 
-    return Accelerators(mtp=mtp)
+    dflash = None
+    raw_dflash = raw.get("dflash")
+    if raw_dflash is not None:
+        if not isinstance(raw_dflash, dict):
+            raise ManagedError(f"{identifier}: accelerators.dflash is not a JSON object.")
+        dflash = Drafter(draft_tokens=_whole(identifier, raw_dflash.get("draft_tokens"),
+                                             "accelerators.dflash.draft_tokens"))
+
+    return Accelerators(mtp=mtp, dflash=dflash)
 
 
 def _whole(identifier: str, value, field_name: str) -> int:
@@ -818,9 +860,23 @@ def _read_artifact(identifier: str, raw, local_name: str, required: bool) -> Art
         if size <= 0:
             raise ManagedError(f"{identifier}: {filename} has an impossible byte count.")
 
+    # A file from another repository is held to the rule an entry is, and to one
+    # more: its revision is a commit. The entry's own page is where a reader
+    # looks, so a branch of somebody else's moving under it is not a thing to
+    # find out from a hash that stopped matching.
+    repo_id = str(raw.get("repo_id") or "").strip()
+    revision = str(raw.get("revision") or "").strip()
+    if repo_id or revision:
+        if not _REPO_ID.match(repo_id):
+            raise ManagedError(f"{identifier}: {repo_id!r} is not a Hugging Face repository id.")
+        if not _COMMIT.match(revision):
+            raise ManagedError(f"{identifier}: {filename} comes from another repository and "
+                               f"names no commit of it.")
+
     return Artifact(filename=filename, sha256=sha256.casefold(), local_name=local_name,
                     size=size, display_size=str(raw.get("display_size") or ""),
-                    label=str(raw.get("label") or "").strip())
+                    label=str(raw.get("label") or "").strip(),
+                    repo_id=repo_id, revision=revision)
 
 
 # --------------------------------------------------------------------------- #
@@ -852,6 +908,8 @@ class Installed:
     """What the manifest recorded each stored file's size as, by stored name."""
     shared: tuple[str, ...] = ()
     """The stored names that are a table several bundles share."""
+    draft: Path | None = None
+    """The backbone's draft model, when it has one and it is on disk."""
 
     @property
     def sees(self) -> bool:
@@ -864,8 +922,10 @@ class Installed:
 
     @property
     def files(self) -> tuple[Path, ...]:
-        """Every file of the bundle that is a model's, the projector when present."""
-        return self.weights if self.mmproj is None else (*self.weights, self.mmproj)
+        """Every file of the bundle that is a model's: the projector and the draft
+        model when present."""
+        return (*self.weights,
+                *(path for path in (self.mmproj, self.draft) if path is not None))
 
     @property
     def complete(self) -> bool:
@@ -880,7 +940,12 @@ class Installed:
         not changed the bytes, and re-downloading eight gigabytes to obtain the
         same eight gigabytes would be a poor way to celebrate it. A *changed*
         hash is a different model wearing the same id, and the panel says so.
+
+        A draft model the entry names and the folder no longer holds is not a
+        match either, so that downloading again fetches it: nothing else would.
         """
+        if model.draft is not None and self.draft is None:
+            return False
         wanted = {artifact.local_name: artifact.sha256 for artifact in model.artifacts}
         return all(str(self.hashes.get(name, "")).casefold() == sha
                    for name, sha in wanted.items())
@@ -899,7 +964,8 @@ def _stored_name(value) -> str:
     are ever joined onto its directory.
     """
     name = str(value or "")
-    if name in (MODEL_FILENAME, MMPROJ_FILENAME) or _SPLIT_LOCAL.match(name):
+    if (name in (MODEL_FILENAME, MMPROJ_FILENAME, DRAFT_FILENAME)
+            or _SPLIT_LOCAL.match(name)):
         return name
     return ""
 
@@ -919,7 +985,7 @@ def _manifest_files(document: dict) -> list[dict]:
                 continue
             name = _stored_name(item.get("stored_as"))
             role = str(item.get("role") or "")
-            if not name or role not in ("model", "shard", "projector"):
+            if not name or role not in ("model", "shard", "projector", "draft"):
                 continue
             found.append({"stored_as": name, "sha256": str(item.get("sha256") or "").casefold(),
                           "bytes": item.get("bytes"), "role": role,
@@ -977,6 +1043,7 @@ def _read_bundle(folder) -> Installed | None:
     shards = tuple(folder / item["stored_as"] for item in files if item["role"] == "shard")
     projectors = [item for item in files if item["role"] == "projector"]
     mmproj = folder / (projectors[0]["stored_as"] if projectors else MMPROJ_FILENAME)
+    drafts = [folder / item["stored_as"] for item in files if item["role"] == "draft"]
 
     sizes = {}
     for item in files:
@@ -1001,6 +1068,7 @@ def _read_bundle(folder) -> Installed | None:
         group=str(document.get("model_group") or ""),
         sizes=sizes,
         shared=tuple(item["stored_as"] for item in files if item["shared"]),
+        draft=drafts[0] if drafts and drafts[0].is_file() else None,
     )
 
 
@@ -1487,6 +1555,11 @@ def status(model: ManagedModel, chosen: Selection | None = None) -> Status:
                           "Part of this download is already on disk; it will carry on from "
                           "there.")
         return Status(model, NOT_DOWNLOADED, None, _pin_note(model))
+    if model.draft is not None and bundle.draft is None and model.draft.sha256 in {
+            str(value).casefold() for value in bundle.hashes.values()}:
+        return Status(model, SUPERSEDED, bundle,
+                      "Its draft model is missing from its folder, so replies decode one token "
+                      "at a time. Download it again to put it back; only that file is fetched.")
     if not bundle.matches(model):
         return Status(model, SUPERSEDED, bundle,
                       "The catalogue now names different files for this backbone. Download "
@@ -1989,6 +2062,8 @@ def _what(model: ManagedModel, artifact: Artifact) -> str:
     """What a file is, in a step's words: "19.4 GB file", "vision projector"."""
     if model.projector is not None and artifact.local_name == model.projector.local_name:
         return "vision projector"
+    if model.draft is not None and artifact.local_name == model.draft.local_name:
+        return "draft model"
     size = _decimal_label(artifact.approximate_bytes)
     if artifact.local_name == model.model.local_name:
         return f"{size} file"
@@ -2411,12 +2486,19 @@ def _prepare_staging(model: ManagedModel, staging: Path, artifacts=None) -> None
     model has not changed the bytes of this one, and a paused download of it
     should carry on rather than start again.
     """
+    def expected_of(artifact: Artifact) -> dict:
+        found = {"filename": artifact.filename, "sha256": artifact.sha256,
+                 "bytes": artifact.size}
+        if artifact.repo_id:
+            # Only where there is one to say, so a download paused before a file
+            # could have a repository of its own still matches and carries on.
+            found.update(repo_id=artifact.repo_id, revision=artifact.revision)
+        return found
+
     wanted = {
         "revision": model.revision,
         "repo_id": model.repo_id,
-        "artifacts": {artifact.local_name: {"filename": artifact.filename,
-                                            "sha256": artifact.sha256,
-                                            "bytes": artifact.size}
+        "artifacts": {artifact.local_name: expected_of(artifact)
                       for artifact in (model.artifacts if artifacts is None
                                        else artifacts)},
     }
@@ -2518,7 +2600,7 @@ def _fetch(model: ManagedModel, artifact: Artifact, destination: Path, report, s
         destination=artifact.local_name,
         size=artifact.size,
         sha256=artifact.sha256,
-        version=model.revision,
+        version=artifact.revision or model.revision,
     )
     try:
         component.validate()
@@ -2585,15 +2667,20 @@ def _write_manifest(model: ManagedModel, staging: Path) -> None:
     as it was, the model's first part in it, for anything that reads it.
     """
     def described(artifact: Artifact) -> dict:
-        return {"filename": artifact.filename, "stored_as": artifact.local_name,
-                "sha256": artifact.sha256,
-                "bytes": _size_of(staging / artifact.local_name)}
+        found = {"filename": artifact.filename, "stored_as": artifact.local_name,
+                 "sha256": artifact.sha256,
+                 "bytes": _size_of(staging / artifact.local_name)}
+        if artifact.repo_id:
+            found.update(repo_id=artifact.repo_id, revision=artifact.revision)
+        return found
 
     def role(artifact: Artifact) -> str:
         if artifact.local_name == model.model.local_name:
             return "model"
         if model.projector is not None and artifact.local_name == model.projector.local_name:
             return "projector"
+        if model.draft is not None and artifact.local_name == model.draft.local_name:
+            return "draft"
         return "shard"
 
     document = {

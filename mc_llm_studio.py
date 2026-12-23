@@ -1141,7 +1141,7 @@ def _accelerator_choices() -> list[tuple[str, str]]:
     advertised = _advertised()
     offered = []
     for value, label in mc_llm_accel.ACCELERATORS:
-        if value == mc_llm_accel.ACCEL_MTP and not getattr(advertised, "mtp", None):
+        if value == mc_llm_accel.ACCEL_MTP and not getattr(advertised, "any", False):
             label = f"{label} — not in this backbone"
         offered.append((label, value))
     return offered
@@ -1187,12 +1187,13 @@ def _performance_line(role: str = "") -> str:
         if chosen.refused:
             said.append(chosen.refusal)
             kind = "warn"
-        elif chosen.accelerator != found.accelerator and found.forced:
+        elif not chosen.honoured:
             said.extend(chosen.notes)
             kind = "warn"
         elif found.accelerator == mc_llm_accel.ACCEL_AUTO:
             said.append(f"Auto would use {mc_llm_accel.short_label(chosen.accelerator)} "
                         f"for this backbone right now.")
+            said.extend(chosen.notes)
         ran = _accelerator_ran()
         if ran:
             said.append(ran)

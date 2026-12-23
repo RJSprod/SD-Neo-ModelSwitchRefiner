@@ -97,6 +97,11 @@ class Gguf:
     falls back to its arithmetic from the header."""
     tensor_bytes: int = 0
     """Every tensor in this file, in bytes. Zero when not measured."""
+    embedding_bytes: int = 0
+    """The token embedding (``token_embd.weight``), in bytes, for a file with an
+    output matrix of its own (``output.weight``). llama.cpp keeps the embedding
+    in system RAM wherever the blocks go. Zero when not measured, and for a file
+    whose output *is* its embedding: that one is on the card too."""
 
     # -- the numbers the estimator actually needs ------------------------- #
 
@@ -613,12 +618,12 @@ def read(path: str | Path) -> Gguf:
             value_type, = struct.unpack("<I", reader.take(4))
             metadata[key] = reader.value(value_type)
 
-        experts, tensors = _tensor_sizes(handle, int(tensor_count), size)
+        experts, tensors, embedding = _tensor_sizes(handle, int(tensor_count), size)
 
     architecture = str(metadata.get("general.architecture") or "")
     return Gguf(path=file_path, architecture=architecture, metadata=metadata,
                 file_bytes=size, tensor_count=int(tensor_count),
-                expert_bytes=experts, tensor_bytes=tensors)
+                expert_bytes=experts, tensor_bytes=tensors, embedding_bytes=embedding)
 
 
 GGML_TYPE_SIZES = {
@@ -627,7 +632,7 @@ GGML_TYPE_SIZES = {
     14: (210, 256), 15: (292, 256), 16: (66, 256), 17: (74, 256), 18: (98, 256),
     19: (50, 256), 20: (18, 32), 21: (110, 256), 22: (82, 256), 23: (136, 256), 24: (1, 1),
     25: (2, 1), 26: (4, 1), 27: (8, 1), 28: (8, 1), 29: (56, 256), 30: (2, 1),
-    34: (54, 256), 35: (66, 256), 39: (17, 32),
+    34: (54, 256), 35: (66, 256), 39: (17, 32), 42: (18, 64),
 }
 """Bytes per block and elements per block of every ggml tensor type a GGUF holds.
 
@@ -647,26 +652,28 @@ written with zeros where its tensors should be -- every fake model in the
 tests -- or a reading gone wrong, and either way not a measurement."""
 
 
-def _tensor_sizes(handle, count: int, file_bytes: int) -> tuple[int, int]:
-    """``(expert bytes, all tensor bytes)`` from the table after the metadata.
+def _tensor_sizes(handle, count: int, file_bytes: int) -> tuple[int, int, int]:
+    """``(expert bytes, all tensor bytes, embedding bytes)`` from the table after the metadata.
 
     Read only far enough to know each tensor's name, shape and type -- never
     the weights -- and only to answer how much of the file the routed experts
-    are. ``(0, 0)`` whenever the answer is anything short of certain: a type
-    this does not know, a table that runs past its budget or the file, or
-    tensors that do not add up to the file they are in.
+    are, and its token embedding (:attr:`Gguf.embedding_bytes`). Zeros whenever
+    the answer is anything short of certain: a type this does not know, a table
+    that runs past its budget or the file, or tensors that do not add up to the
+    file they are in.
     """
     try:
         budget = MAX_TENSOR_TABLE_BYTES
-        experts = total = 0
+        experts = total = embedding = 0
+        output = False
         for _ in range(min(int(count), 1_000_000)):
             length, = struct.unpack("<Q", _exactly(handle, 8))
             if length > 4096:
-                return 0, 0
+                return 0, 0, 0
             name = _exactly(handle, int(length)).decode("utf-8", "replace")
             dimensions, = struct.unpack("<I", _exactly(handle, 4))
             if dimensions > 8:
-                return 0, 0
+                return 0, 0, 0
             elements = 1
             for _ in range(dimensions):
                 extent, = struct.unpack("<Q", _exactly(handle, 8))
@@ -675,17 +682,19 @@ def _tensor_sizes(handle, count: int, file_bytes: int) -> tuple[int, int]:
             _exactly(handle, 8)  # the tensor's offset in the data section
             budget -= 24 + int(length) + 8 * dimensions
             if budget < 0 or kind not in GGML_TYPE_SIZES:
-                return 0, 0
+                return 0, 0, 0
             block_bytes, block_elements = GGML_TYPE_SIZES[kind]
             size = elements // block_elements * block_bytes
             total += size
             if "_exps" in name:
                 experts += size
+            embedding = size if name == "token_embd.weight" else embedding
+            output = output or name == "output.weight"
     except (GgufError, OSError, struct.error, ValueError):
-        return 0, 0
+        return 0, 0, 0
     if total <= 0 or total > file_bytes or total < file_bytes * (1 - TENSOR_TABLE_SLACK):
-        return 0, 0
-    return experts, total
+        return 0, 0, 0
+    return experts, total, embedding if output else 0
 
 
 _described: dict[Path, tuple[tuple, "Gguf"]] = {}

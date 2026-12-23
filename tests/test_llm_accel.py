@@ -354,7 +354,8 @@ class TestTheShippedQwen:
         for model in managed.catalogue():
             for artifact in model.artifacts:
                 assert (artifact.local_name in (managed.MODEL_FILENAME,
-                                                managed.MMPROJ_FILENAME)
+                                                managed.MMPROJ_FILENAME,
+                                                managed.DRAFT_FILENAME)
                         or managed._SPLIT_LOCAL.match(artifact.local_name))
                 assert "/" not in artifact.local_name and "\\" not in artifact.local_name
 

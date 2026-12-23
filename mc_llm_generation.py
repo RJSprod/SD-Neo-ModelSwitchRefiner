@@ -218,6 +218,10 @@ RECOMMENDED = {
         ON_SET: {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
                  "presence_penalty": 0.0, "repeat_penalty": 1.0, "reply_tokens": 131072},
     },
+    "muse-glimmer": {
+        "name": "Muse Glimmer",
+        OFF_SET: {"temperature": 1.0, "top_p": 0.95, "top_k": 64},
+    },
 }
 """A model card's own recommendations, by GGUF ``general.architecture``, so a
 Qwen4 file of the user's own gets them too. Qwen4's card ("API Usage", "Best
@@ -226,7 +230,8 @@ presence_penalty=0.0, repetition_penalty=1.0``; non-thinking ``temperature=0.7,
 top_p=0.80, top_k=20, min_p=0.0, presence_penalty=1.5,
 repetition_penalty=1.0``; 131,072 tokens for the answer and 262,144 for the
 reasoning. Its own default effort is High; the user chose Off ("keep off as
-default", 2026-12-05). Every other model: the file's ``general.sampling.*``,
+default", 2026-12-05). Muse Glimmer's card gives one set, ``temperature = 1.0,
+top_p = 0.95, top_k = 64``. Every other model: the file's ``general.sampling.*``,
 else llama.cpp's own, and 8,192 reply tokens where neither names a length (512 until
 2026-12-12: :data:`REPLY_DEFAULT`)."""
 

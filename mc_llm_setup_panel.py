@@ -934,6 +934,13 @@ def plan(place_token, group_name: str | None = None) -> Plan:
                 other_file=other_file and not current, recorded=current, speed=found.speed)
 
 
+def _full_speed_keeps(speed) -> str:
+    """What full speed keeps on the card, as the notes say it."""
+    if not getattr(speed, "draft", False):
+        return "every expert"
+    return f"every expert and {getattr(speed, 'draft_name', 'MTP')}"
+
+
 def _speed_notes(speed, configuration, group_name: str | None = None) -> list:
     """Full speed in the Setup's words: the longest length that keeps every
     expert (and MTP) on the card, and, when the required one is longer, what
@@ -941,7 +948,7 @@ def _speed_notes(speed, configuration, group_name: str | None = None) -> list:
     does. Nothing where there is no answer."""
     if speed is None:
         return []
-    kept = "every expert and MTP" if getattr(speed, "draft", False) else "every expert"
+    kept = _full_speed_keeps(speed)
     tokens = int(speed.context or 0)
     wanted = int(speed.required or 0)
     if not tokens:
@@ -952,7 +959,8 @@ def _speed_notes(speed, configuration, group_name: str | None = None) -> list:
     elif wanted:
         line = (f"Full speed: {kept} on the card up to {tokens:,} tokens. At the required "
                 f"{wanted:,}, experts move to system RAM"
-                + (" or MTP is left off" if getattr(speed, "draft", False) else "")
+                + (f" or {getattr(speed, 'draft_name', 'MTP')} is left off"
+                   if getattr(speed, "draft", False) else "")
                 + ", and replies are slower.")
     else:
         line = f"Full speed: {kept} on the card up to {tokens:,} tokens."
@@ -2227,7 +2235,7 @@ def apply_weights(value) -> str:
 
 
 def accelerator_value() -> str:
-    """Built-in draft: Automatic or Off. A stored *MTP* reads as Automatic."""
+    """The model's own draft: Automatic or Off. A stored *MTP* reads as Automatic."""
     try:
         import mc_llm_accel
 
@@ -2600,7 +2608,7 @@ def on_speed(token, group_name=None):
                                ui.notice(str(exc) or "That is not a context length.", "warn")))
     logger.info("Model Chain: Setup — the required context was set to the full-speed length, "
                 "%s tokens (was %s)", f"{tokens:,}", f"{was:,}")
-    kept = "every expert and MTP" if getattr(found.speed, "draft", False) else "every expert"
+    kept = _full_speed_keeps(found.speed)
     message = ui.notice(f"This model now requires {tokens:,} tokens, with {kept} on the card. "
                         f"The next start uses it; a conversation longer than that leaves out "
                         f"its oldest part.", "info")
@@ -3286,7 +3294,7 @@ def build() -> dict:
                                                interactive=model is not None,
                                                elem_id=ui.ident("setup", "cache-type"),
                                                elem_classes=ui.classes("setup-choice"))
-                draft = gr.Radio(label="Built-in draft (MTP)",
+                draft = gr.Radio(label="Draft (MTP, or a draft model)",
                                  choices=[("Automatic", "auto"), ("Off", "none")],
                                  value=accelerator_value(),
                                  elem_classes=ui.classes("setup-choice"))
