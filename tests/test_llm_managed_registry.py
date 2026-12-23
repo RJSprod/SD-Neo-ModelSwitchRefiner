@@ -93,6 +93,8 @@ class TestTheShippedCatalogue:
             "qwen4-35b-a3b-ud-q4-k-xl",
             "qwen4-35b-a3b-ud-q5-k-xl",
             "qwen4-35b-a3b-ud-q8-k-xl",
+            "muse-glimmer-15-30b-iq3-s",
+            "muse-glimmer-15-30b-q4-k-m",
             "gemma4-26b-a4b-balanced",
         ]
 

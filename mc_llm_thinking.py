@@ -41,7 +41,8 @@ logger = logging.getLogger("model_chain")
 """Handler is attached once, in mc_memory."""
 
 OFF = "none"
-"""The OpenAI word for "do not reason", and what every model but Qwen4 is asked."""
+"""The OpenAI word for "do not reason", and what every model without a word of its
+own here is asked."""
 
 TEMPLATE_OFF = "off"
 """Qwen4's template's own word for it."""
@@ -52,6 +53,19 @@ TEMPLATE_OFF_ARCHITECTURES = frozenset({"qwen4exp"})
 Read from the model file's ``general.architecture``. Qwen4's GGUFs are written
 as ``qwen4exp`` (llama.cpp's name for the architecture, b12971 onwards).
 """
+
+
+LEAST_ARCHITECTURES = frozenset({"muse-glimmer"})
+"""Architectures whose template has no word for off, asked for their least instead.
+
+Muse Glimmer 1.5's template takes ``low``, ``medium``, ``high`` and ``xhigh``, writes
+the level into every prompt as a strength from 8 to 512, and defaults to 512. The
+server drops ``none`` before the template sees it, so asking for that told the model
+to think its hardest in the same request that cut its thinking to nothing. ``low``
+says 8; the thinking itself is ended by the server's budget of 0
+(``--reasoning-budget``), which is why llama.cpp b13586 or later is needed."""
+
+LEAST = "low"
 
 
 def architecture(model) -> str:
@@ -72,7 +86,10 @@ def architecture(model) -> str:
 
 def off_effort(model) -> str:
     """The ``reasoning_effort`` that turns this model's thinking off."""
-    return TEMPLATE_OFF if architecture(model) in TEMPLATE_OFF_ARCHITECTURES else OFF
+    found = architecture(model)
+    if found in LEAST_ARCHITECTURES:
+        return LEAST
+    return TEMPLATE_OFF if found in TEMPLATE_OFF_ARCHITECTURES else OFF
 
 
 def template_fields(model) -> dict:

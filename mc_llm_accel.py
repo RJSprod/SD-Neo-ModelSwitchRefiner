@@ -22,20 +22,18 @@ So they are two controls and the presets are a mapping over them:
     Normal    auto + cooperative
     Fast LLM  mtp  + llm_priority
 
-The accelerator that is not here
---------------------------------
-There was a third, DFlash2: a separately downloaded draft model running on a
-separately built llama.cpp, because it is an unmerged pull request. It was
-removed at the request of the person it was built for, whose CUDA build cannot
-run it -- three and a half thousand lines of runtime family, capability record,
-residency planner and Setup panel for a mechanism that could not start on the
-machine it was for.
+The draft, which is one setting and two mechanisms
+--------------------------------------------------
+``mtp`` asks for *the backbone's own draft*, and which kind it is is the
+backbone's to say. Most have multi-token heads in their own file
+(:data:`ACCEL_MTP`). Muse Glimmer 1.5 has a DFlash draft model, a second file
+its catalogue entry downloads (:data:`ACCEL_DFLASH`), run with
+``--spec-type draft-dflash``. Nobody chooses between them: no backbone has both.
 
-The *shape* it argued for is what stayed. Acceleration and memory priority are
-still two axes rather than one switch, because that was never a fact about
-DFlash2: it is a fact about the difference between how a model decodes and who
-owns the card, and MTP with cooperative memory is as real a combination as it
-ever was.
+DFlash was here once before, removed on request: it was an unmerged pull request
+then, needed a llama.cpp built apart, and that build could not run on the user's
+card. It is in the official releases now, so what came back is a few flags and a
+file beside the weights, and none of the runtime family that went.
 
 Where the launch contract lives, and why here
 ---------------------------------------------
@@ -72,11 +70,17 @@ _GB = 1024**3
 ACCEL_AUTO = "auto"
 ACCEL_NONE = "none"
 ACCEL_MTP = "mtp"
+ACCEL_DFLASH = "dflash"
+"""What a plan runs when the backbone's draft is a model of its own. Never a
+setting: it is what ``auto`` and ``mtp`` come to for such a backbone."""
+
+DRAFTS = frozenset({ACCEL_MTP, ACCEL_DFLASH})
+"""The mechanisms that build a draft context beside the conversation's."""
 
 ACCELERATORS = (
     (ACCEL_AUTO, "Auto — the fastest mechanism this backbone and runtime both have"),
     (ACCEL_NONE, "None — ordinary decoding"),
-    (ACCEL_MTP, "MTP — the backbone's own multi-token prediction heads"),
+    (ACCEL_MTP, "MTP — the backbone's own draft: built-in heads, or its draft model"),
 )
 """``(value, label)`` pairs, the shape every option table in this extension has.
 
@@ -139,7 +143,7 @@ PRESET_DETAIL = {
     PRESET_NORMAL: ("Ordinary decoding unless the backbone and runtime both offer something "
                     "faster. The language model uses the VRAM that is free and never asks "
                     "the image side for any."),
-    PRESET_FAST: ("The backbone's own multi-token heads, where it has them, and permission "
+    PRESET_FAST: ("The backbone's own draft, where it has one, and permission "
                   "to release image residency on this card if the model needs the room."),
 }
 """One sentence per preset for the panel, saying what it will and will not do.
@@ -347,7 +351,7 @@ def label_for(table, value: str) -> str:
 
 def short_label(accelerator: str) -> str:
     """One word for a status line: ``MTP`` or ``ordinary decoding``."""
-    return {ACCEL_MTP: "MTP", ACCEL_NONE: "ordinary decoding",
+    return {ACCEL_MTP: "MTP", ACCEL_DFLASH: "draft model", ACCEL_NONE: "ordinary decoding",
             ACCEL_AUTO: "auto"}.get(accelerator, str(accelerator or ""))
 
 
@@ -357,6 +361,13 @@ def short_label(accelerator: str) -> str:
 
 SPEC_TYPE_FLAG = "--spec-type"
 SPEC_MAX_FLAG = "--spec-draft-n-max"
+
+SPEC_TYPE_DFLASH = "draft-dflash"
+DRAFT_MODEL_FLAG = "--model-draft"
+DRAFT_LAYERS_FLAG = "--n-gpu-layers-draft"
+"""A DFlash draft's own: which file it is, and that all of it goes on the card.
+Without the second llama.cpp fits the draft's layers to what is free by itself,
+and one of them in system RAM is slower than no draft at all."""
 
 SPEC_TYPE_MTP = "draft-mtp"
 """The two options MTP needs, and the value llama.cpp spells it with.
@@ -397,6 +408,16 @@ class Plan:
     """Why a named request could not be honoured. Empty on every plan that can
     run, including one that stepped down from ``auto``."""
     notes: tuple[str, ...] = field(default_factory=tuple)
+    draft_model: Path | None = None
+    """The draft model's file, for :data:`ACCEL_DFLASH`."""
+
+    @property
+    def honoured(self) -> bool:
+        """Whether what was asked for by name is what runs: either kind of draft
+        answers a request for the backbone's own."""
+        if self.requested == ACCEL_MTP:
+            return self.accelerator in DRAFTS
+        return not self.forced or self.accelerator == self.requested
 
     @property
     def forced(self) -> bool:
@@ -431,6 +452,8 @@ class Plan:
         """One clause for the status line, naming the mechanism that ran."""
         if self.accelerator == ACCEL_MTP:
             return "MTP · the backbone's own draft heads"
+        if self.accelerator == ACCEL_DFLASH:
+            return "the backbone's own draft model"
         return "ordinary decoding"
 
 
@@ -461,6 +484,44 @@ def mtp_flags(multitoken, *, supports, accepts) -> tuple[str, ...]:
     if multitoken.draft_tokens and supports(SPEC_MAX_FLAG):
         flags += [SPEC_MAX_FLAG, str(int(multitoken.draft_tokens))]
     return tuple(flags)
+
+
+def dflash_flags(drafter, model, *, supports, accepts) -> tuple[str, ...]:
+    """What asks a build to draft with ``model``, the backbone's own draft model.
+
+    Gated as :func:`mtp_flags` is, and on the build taking a draft model's file:
+    nothing at all when any of the three is missing."""
+    if drafter is None or model is None:
+        return ()
+    if not (supports(SPEC_TYPE_FLAG) and supports(DRAFT_MODEL_FLAG)
+            and accepts(SPEC_TYPE_DFLASH)):
+        return ()
+    flags = [SPEC_TYPE_FLAG, SPEC_TYPE_DFLASH, DRAFT_MODEL_FLAG, str(model)]
+    if supports(DRAFT_LAYERS_FLAG):
+        flags += [DRAFT_LAYERS_FLAG, "all"]
+    if drafter.draft_tokens and supports(SPEC_MAX_FLAG):
+        flags += [SPEC_MAX_FLAG, str(int(drafter.draft_tokens))]
+    return tuple(flags)
+
+
+def draft_missing(label: str) -> str:
+    return (f"{label}'s draft model is not in its folder, so this runs at ordinary decoding "
+            f"speed. Download the model again to get it.")
+
+
+def draft_needs_a_card(label: str) -> str:
+    return (f"{label}'s draft model is used on an NVIDIA card only, so this runs at ordinary "
+            f"decoding speed.")
+
+
+def draft_refused(label: str) -> str:
+    return (f"{label}'s draft model did not start here, so this runs at ordinary decoding "
+            f"speed.")
+
+
+def no_draft_option(label: str) -> str:
+    return (f"This llama.cpp build cannot run {label}'s draft model, so it is not used. "
+            f"Update the runtime in Setup to get it.")
 
 
 def no_heads(label: str) -> str:

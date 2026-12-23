@@ -626,6 +626,13 @@ def negotiate(configuration: Config | None = None,
     preview prices what a start would. A long required context may give the
     draft up (:attr:`Placement.draft <mc_llm_context.Placement.draft>` false on
     the answer), and the start then leaves the MTP flags off.
+
+    A draft that is a model of its own (Muse Glimmer 1.5's) goes next after the
+    warm caches, at any length: it is two gigabytes and a cache for a faster
+    reply, on a dense model where one block in system RAM costs more speed than
+    the draft gives. So a placement that does not fit with it is negotiated again
+    without it, from the top. Under Automatic the context gives ground for it
+    first (:func:`_shorter_beside_the_draft`).
     """
     configuration = configuration or config()
     if not configuration.configured:
@@ -681,6 +688,24 @@ def negotiate(configuration: Config | None = None,
             notes.append(given)
         if _fits(estimate, reserve, already_ours, card_of(configuration), configuration):
             return Negotiation(placement, estimate, tuple(notes), True)
+
+    if wanted.draft and wanted.draft_model is not None:
+        if not required(configuration):
+            # Automatic: the context is what is left over, so it makes the room.
+            shorter = _shorter_beside_the_draft(configuration, placement, described, reserve,
+                                                already_ours)
+            if shorter is not None:
+                notes.append(f"context reduced from {placement.context:,} to "
+                             f"{shorter[0].context:,} tokens to fit the free VRAM")
+                return Negotiation(*shorter, tuple(notes), True)
+        lighter = negotiate(configuration, described, reclaim=reclaim,
+                            already_ours=already_ours, extra_reserve=extra_reserve,
+                            vision=vision, expert_floor=expert_floor, context=context,
+                            draft=False)
+        return _replaced(
+            lighter, draft_given_up=True,
+            placement=lighter.placement.with_draft(False, wanted.draft_model),
+            notes=(_draft_model_given_up(estimate.draft_bytes), *lighter.notes))
 
     if required(configuration):
         return _keep_the_context(configuration, placement, described, reserve, already_ours,
@@ -762,6 +787,47 @@ def _draft_given_up(draft_bytes: int) -> str:
             + " did not fit beside the conversation, so replies decode one token at a time")
 
 
+DRAFT_CONTEXT_FLOOR = 8192
+"""The shortest Automatic context that keeps a separate draft model: the length
+every managed backbone runs at unless its profile says otherwise. Below it the
+context is worth more than the speed, and the draft goes."""
+
+
+def _shorter_beside_the_draft(configuration: Config, placement, gguf, reserve: int,
+                              already_ours: int):
+    """``(placement, estimate)`` at the longest context that fits with the draft model
+    on the card, or None when :data:`DRAFT_CONTEXT_FLOOR` does not.
+
+    Searched rather than divided out as :func:`_shrink_context` does, because the
+    draft's own cache is as long as the conversation's and shrinks with it."""
+    step = mc_llm_context.CONTEXT_GRANULARITY
+    card = card_of(configuration)
+
+    def at(steps: int):
+        shorter = placement.with_context(steps * step)
+        estimate = mc_llm_context.estimate(configuration.model, shorter, gguf)
+        fits = _fits(estimate, reserve, already_ours, card, configuration)
+        return (shorter, estimate) if fits else None
+
+    low, high = -(-DRAFT_CONTEXT_FLOOR // step), int(placement.context) // step
+    best = at(low) if low < high else None
+    while best is not None and high - low > 1:
+        middle = (low + high) // 2
+        found = at(middle)
+        if found is None:
+            high = middle
+        else:
+            low, best = middle, found
+    return best
+
+
+def _draft_model_given_up(draft_bytes: int) -> str:
+    """The note for a start that left a separate draft model off to fit."""
+    cost = f" ({draft_bytes / _GB:.1f} GB with its cache)" if draft_bytes > 0 else ""
+    return ("The draft model was left off for this start: it" + cost
+            + " did not fit beside the model, so replies decode one token at a time")
+
+
 def _long_ladder(configuration: Config, placement) -> bool:
     """Whether a required context takes the long ladder (experts only).
 
@@ -825,6 +891,9 @@ class FullSpeed:
     required: int = 0
     target: int = 0
     draft: bool = False
+    draft_name: str = "MTP"
+    """What that draft is called in a sentence (:attr:`Placement.draft_name
+    <mc_llm_context.Placement.draft_name>`)."""
     weights_bytes: int = 0
     weights_room: int = 0
     rooms: tuple = ()
@@ -889,14 +958,15 @@ def full_speed(configuration: Config | None = None, gguf: mc_gguf.Gguf | None = 
                               cpu_expert_layers=mc_llm_context.NO_EXPERTS)
         return placement, mc_llm_context.estimate(configuration.model, placement, described)
 
-    found, drafted, weights = 0, False, 0
+    found, drafted, weights, called = 0, False, 0, "MTP"
     rooms: list[tuple[int, int]] = []
     for tokens in offered:
         answer = priced(tokens)
         if answer is None:
             return None
         placement, estimate = answer
-        drafted = drafted or bool(placement.draft)
+        if placement.draft:
+            drafted, called = True, placement.draft_name
         weights = int(estimate.weights_bytes)
         others = int(estimate.total_bytes) - weights
         rooms.append((tokens, max(int(spendable) - int(reserve) - others, 0)))
@@ -905,6 +975,7 @@ def full_speed(configuration: Config | None = None, gguf: mc_gguf.Gguf | None = 
     target = wanted or offered[0]
     room = dict(rooms).get(target, 0)
     return FullSpeed(context=found, required=wanted, target=target, draft=drafted,
+                     draft_name=called,
                      weights_bytes=weights, weights_room=room, rooms=tuple(rooms))
 
 
@@ -927,7 +998,7 @@ def speed_given_up(negotiated: "Negotiation", total_blocks: int = 0) -> str:
         of = f" of {total_blocks}" if total_blocks else ""
         parts.append(f"the experts of {experts}{of} blocks in system RAM")
     if getattr(negotiated, "draft_given_up", False):
-        parts.append("MTP off")
+        parts.append(f"{getattr(placement, 'draft_name', 'MTP')} off")
     return ", ".join(parts)
 
 
@@ -1434,17 +1505,35 @@ def _who_filled_the_card(configuration: Config) -> str:
 
 
 def _builds_draft(configuration: Config, gguf: mc_gguf.Gguf | None) -> bool:
-    """Whether a start of ``configuration`` would build a draft (MTP) context.
+    """Whether a start of ``configuration`` would build a draft context.
 
     The accelerator choice (a question about files and records, never about
-    the card) says MTP, and the model has draft blocks to build it for."""
-    if gguf is None or int(getattr(gguf, "nextn_blocks", 0) or 0) <= 0:
+    the card) says MTP and the model has draft blocks to build it for, or it
+    says there is a draft model."""
+    if gguf is None:
+        return False
+    if _draft_model_of(configuration) is not None:
+        return True
+    if int(getattr(gguf, "nextn_blocks", 0) or 0) <= 0:
         return False
     try:
         return accelerator_choice(configuration).accelerator == mc_llm_accel.ACCEL_MTP
     except Exception:
         logger.debug("Model Chain: could not read the accelerator choice", exc_info=True)
         return False
+
+
+def _draft_model_of(configuration: Config) -> Path | None:
+    """The draft model a start of ``configuration`` would decode with, or None.
+
+    None for a build that cannot run one, too: a preview that counted a draft no
+    start could have would find every running server short of it."""
+    try:
+        found = accelerator_choice(configuration).draft_model
+        return found if found is not None and _draft_flags(configuration, found) else None
+    except Exception:
+        logger.debug("Model Chain: could not read the accelerator choice", exc_info=True)
+        return None
 
 
 def _requested_placement(configuration: Config, gguf: mc_gguf.Gguf | None,
@@ -1522,8 +1611,13 @@ def _requested_placement(configuration: Config, gguf: mc_gguf.Gguf | None,
     if _wants_writers_room(configuration, placement):
         placement = placement.with_unified_extra(mc_llm_model_settings.SIDE_CACHE_TOKENS)
     builds = _builds_draft(configuration, gguf) if draft is None else bool(draft)
-    if builds and gguf is not None and int(getattr(gguf, "nextn_blocks", 0) or 0) > 0:
-        placement = placement.with_draft()
+    if builds and gguf is not None:
+        separate = _draft_model_of(configuration)
+        if separate is not None:
+            if placement.on_gpu:
+                placement = placement.with_draft(True, separate)
+        elif int(getattr(gguf, "nextn_blocks", 0) or 0) > 0:
+            placement = placement.with_draft()
     return placement
 
 
@@ -2707,12 +2801,14 @@ class Speculation:
 
 _SPECULATION = re.compile(
     r"n_draft(?:ed)?\s*[=:]\s*(\d+)[^\n]*?n_accept(?:ed)?\s*[=:]\s*(\d+)"
-    r"|draft\s+acceptance[^\n]*?(\d+)\s*/\s*(\d+)",
+    r"|draft\s+acceptance[^\n]*?(\d+)\s*(?:accepted\s*)?/\s*(\d+)",
     re.IGNORECASE)
-"""Both shapes llama.cpp has printed speculative counters in.
+"""The shapes llama.cpp has printed speculative counters in.
 
-Two alternatives rather than one, and neither is load-bearing: a build that
-prints a third shape reports :attr:`Speculation.known` as False, the panel says
+b13007 and b13608 both write ``draft acceptance = 0.71000 (  213 accepted /   300
+generated)``; the older ones had the two numbers with nothing between them.
+None is load-bearing: a build that prints another shape reports
+:attr:`Speculation.known` as False, the panel says
 the runtime did not report acceptance, and nothing else changes. Parsing a log
 is the only way to get this figure from another process, and a parser that
 *failed loudly* when a log format moved would break generation for a statistic.
@@ -2993,7 +3089,8 @@ OPTIONAL_FLAGS = frozenset({
     NO_KV_OFFLOAD_FLAG, OP_OFFLOAD_FLAG, FULL_ATTENTION_WINDOW_FLAG,
     CHECKPOINT_SPACING_FLAG, LOG_VERBOSITY_FLAG, mc_llm_slot_cache.SLOT_SAVE_FLAG,
     mc_llm_template.TEMPLATE_FILE_FLAG, mc_llm_control_vector.FLAG,
-    mc_llm_accel.SPEC_TYPE_FLAG, mc_llm_accel.SPEC_MAX_FLAG, mc_llm_prompt_ram.FLAG,
+    mc_llm_accel.SPEC_TYPE_FLAG, mc_llm_accel.SPEC_MAX_FLAG, mc_llm_accel.DRAFT_MODEL_FLAG,
+    mc_llm_accel.DRAFT_LAYERS_FLAG, mc_llm_prompt_ram.FLAG,
 })
 """Every flag this extension *chooses* to append, and none that it must.
 
@@ -3294,10 +3391,24 @@ def accelerator_choice(configuration: Config,
     if requested == mc_llm_accel.ACCEL_NONE:
         return ordinary
 
-    multitoken = getattr(_advertised_accelerators(configuration), "mtp", None)
+    advertised = _advertised_accelerators(configuration)
+    multitoken = getattr(advertised, "mtp", None)
     if multitoken is not None and multitoken.embedded:
         return mc_llm_accel.Plan(requested=requested, accelerator=mc_llm_accel.ACCEL_MTP,
                                  memory_priority=priority)
+    if getattr(advertised, "dflash", None) is not None:
+        # Said under Automatic too: this backbone was downloaded with its draft
+        # model, so a start without it is worth a sentence either way.
+        label = _backbone_label(configuration)
+        draft = _draft_file(configuration)
+        if not configuration.uses_cuda_compute:
+            return _replaced(ordinary, notes=(mc_llm_accel.draft_needs_a_card(label),))
+        if draft is None:
+            return _replaced(ordinary, notes=(mc_llm_accel.draft_missing(label),))
+        if _draft_stamp(configuration, draft) in _drafts_refused:
+            return _replaced(ordinary, notes=(mc_llm_accel.draft_refused(label),))
+        return mc_llm_accel.Plan(requested=requested, accelerator=mc_llm_accel.ACCEL_DFLASH,
+                                 memory_priority=priority, draft_model=draft)
     if requested == mc_llm_accel.ACCEL_MTP:
         # Not a refusal. Fast LLM is defined as "MTP when supported, otherwise
         # ordinary decoding" -- so a backbone without the heads decodes as it
@@ -3306,6 +3417,41 @@ def accelerator_choice(configuration: Config,
         return _replaced(ordinary,
                          notes=(mc_llm_accel.no_heads(_backbone_label(configuration)),))
     return ordinary
+
+
+_drafts_refused: set = set()
+"""Draft models a start failed with, by :func:`_draft_stamp`, for this session.
+
+What :data:`_rejected` is for an option: the next start does not try the same
+file on the same build again, and the warm server started without it is the
+server the next request expects."""
+
+
+def _draft_file(configuration: Config) -> Path | None:
+    """The draft model beside a managed backbone's weights, when it is there."""
+    if configuration.model is None:
+        return None
+    import mc_llm_managed_models
+
+    found = Path(configuration.model).parent / mc_llm_managed_models.DRAFT_FILENAME
+    return found if found.is_file() else None
+
+
+def _draft_flags(configuration: Config, draft) -> tuple[str, ...]:
+    """The flags that run ``draft`` on this build, or none when it cannot."""
+    return mc_llm_accel.dflash_flags(
+        getattr(_advertised_accelerators(configuration), "dflash", None), draft,
+        supports=lambda flag: runtime_supports(flag, configuration),
+        accepts=lambda value: runtime_accepts(mc_llm_accel.SPEC_TYPE_FLAG, value,
+                                              configuration))
+
+
+def _draft_stamp(configuration: Config, draft) -> tuple:
+    try:
+        written = Path(draft).stat().st_mtime_ns
+    except OSError:
+        written = 0
+    return (str(draft), written, _runtime_stamp(configuration))
 
 
 def _advertised_accelerators(configuration: Config):
@@ -3375,8 +3521,15 @@ def accelerator_plan(configuration: Config, gguf: mc_gguf.Gguf | None = None, *,
     answer is always yes.
     """
     plan = chosen if chosen is not None else accelerator_choice(configuration, needs_vision)
-    if plan.refused or plan.accelerator != mc_llm_accel.ACCEL_MTP:
+    if plan.refused or plan.accelerator not in mc_llm_accel.DRAFTS:
         return plan
+    if plan.accelerator == mc_llm_accel.ACCEL_DFLASH:
+        flags = _draft_flags(configuration, plan.draft_model)
+        if not flags:
+            return _replaced(plan, accelerator=mc_llm_accel.ACCEL_NONE, draft_model=None,
+                             notes=(*plan.notes, mc_llm_accel.no_draft_option(
+                                 _backbone_label(configuration))))
+        return _replaced(plan, flags=flags)
 
     multitoken = getattr(_advertised_accelerators(configuration), "mtp", None)
     flags = mc_llm_accel.mtp_flags(
@@ -3406,9 +3559,9 @@ def _with_runtime(configuration: Config, runtime: Path | None) -> Config:
     return _replaced(configuration, runtime=runtime)
 
 
-def _decodes_with_mtp(plan: mc_llm_accel.Plan) -> bool:
-    """Whether ``plan`` starts the server with the MTP flags, which build a draft context."""
-    return plan.accelerator == mc_llm_accel.ACCEL_MTP and bool(plan.flags)
+def _decodes_with_a_draft(plan: mc_llm_accel.Plan) -> bool:
+    """Whether ``plan`` starts the server with flags that build a draft context."""
+    return plan.accelerator in mc_llm_accel.DRAFTS and bool(plan.flags)
 
 
 def _plan_for(plan: mc_llm_accel.Plan, negotiated: "Negotiation") -> mc_llm_accel.Plan:
@@ -3421,10 +3574,19 @@ def _plan_for(plan: mc_llm_accel.Plan, negotiated: "Negotiation") -> mc_llm_acce
     makes of them. The negotiation's note says why, so this adds none. What the
     warm server is compared against stays ``plan``'s identity: leaving the draft
     off was a placement decision, and a warm turn must not restart a server over
-    it any more than over an expert split."""
-    if not _decodes_with_mtp(plan) or not getattr(negotiated, "draft_given_up", False):
+    it any more than over an expert split.
+
+    A draft model is the simpler case: the placement has it or it does not (one
+    in system RAM never does), and only a placement that has it loads the file."""
+    if not _decodes_with_a_draft(plan):
         return plan
-    return _replaced(plan, accelerator=mc_llm_accel.ACCEL_NONE, flags=())
+    if plan.accelerator == mc_llm_accel.ACCEL_DFLASH:
+        given_up = not getattr(negotiated.placement, "draft", False)
+    else:
+        given_up = getattr(negotiated, "draft_given_up", False)
+    if not given_up:
+        return plan
+    return _replaced(plan, accelerator=mc_llm_accel.ACCEL_NONE, flags=(), draft_model=None)
 
 
 def _without_accelerator(plan: mc_llm_accel.Plan, because: str) -> mc_llm_accel.Plan:
@@ -3911,6 +4073,7 @@ PLACEMENT_WORDS = {
 
 ACCELERATOR_WORDS = {
     "mtp": "MTP",
+    "dflash": "draft model",
 }
 """How :func:`describe_placement_token` reads the suffix back out."""
 
@@ -5408,6 +5571,10 @@ def _worth_restarting(current: mc_llm_context.Placement, wanted: mc_llm_context.
     spilled_there = _spilled_experts(wanted, total_layers)
     if spilled_there != spilled_here:
         return spilled_there < spilled_here
+    if (wanted.draft and wanted.draft_model is not None and not current.draft
+            and int(wanted.context) >= int(current.context)):
+        # The draft model a fuller card had no room for, at no cost in context.
+        return True
     return wanted.context >= current.context * (1.0 + CONTEXT_UPGRADE_FRACTION)
 
 
@@ -6486,7 +6653,7 @@ class Runtime:
             negotiated = negotiate(configuration, already_ours=counted, vision=vision,
                                    extra_reserve=reserve,
                                    expert_floor=_starting_expert_floor(configuration),
-                                   draft=_decodes_with_mtp(plan))
+                                   draft=_decodes_with_a_draft(plan))
             placement = negotiated.placement
             launched = _plan_for(plan, negotiated)
             signature = _signature_of(configuration, projector, placement, launched)
@@ -6553,6 +6720,7 @@ class Runtime:
             penalty = 0
             expert_floor = _starting_expert_floor(configuration)
             dropped_accelerator = False
+            blamed = None
             going_back = False
             for attempt in range(START_ATTEMPTS):
                 if (penalty or expert_floor) and not going_back:
@@ -6560,7 +6728,7 @@ class Runtime:
                                            already_ours=_unreturned(counted, before_stop, here),
                                            extra_reserve=reserve + penalty,
                                            vision=vision, expert_floor=expert_floor,
-                                           draft=_decodes_with_mtp(plan))
+                                           draft=_decodes_with_a_draft(plan))
                     placement = negotiated.placement
                     launched = _plan_for(plan, negotiated)
                     signature = _signature_of(configuration, projector, placement, launched)
@@ -6594,13 +6762,16 @@ class Runtime:
                                                                         here),
                                                extra_reserve=reserve + penalty,
                                                vision=vision, expert_floor=expert_floor,
-                                               draft=_decodes_with_mtp(plan))
+                                               draft=_decodes_with_a_draft(plan))
                         placement = negotiated.placement
                         launched = _plan_for(plan, negotiated)
                         signature = _signature_of(configuration, projector, placement, launched)
                         continue
                     if failure.bad_argument and launched.flags and not dropped_accelerator:
                         dropped_accelerator = True
+                        if launched.draft_model is not None:
+                            blamed = _draft_stamp(configuration, launched.draft_model)
+                            _drafts_refused.add(blamed)
                         if failure.bad_value:
                             note_rejected_value(failure.bad_argument, failure.bad_value,
                                                 _with_runtime(configuration, plan.runtime))
@@ -6613,7 +6784,7 @@ class Runtime:
                                                extra_reserve=reserve + penalty,
                                                vision=vision,
                                                expert_floor=expert_floor,
-                                               draft=_decodes_with_mtp(plan))
+                                               draft=_decodes_with_a_draft(plan))
                         placement = negotiated.placement
                         launched = _plan_for(plan, negotiated)
                         signature = _signature_of(configuration, projector, placement, launched)
@@ -6622,7 +6793,30 @@ class Runtime:
                         # A vector llama-server would not load: the model is not
                         # to pay for it either. Started again without it, once.
                         continue
+                    if (launched.draft_model is not None and not failure.out_of_memory
+                            and not dropped_accelerator):
+                        # The draft model is an extra and the model must not pay for
+                        # it: whatever stopped this start, the next is without it.
+                        # A start that fails again fails with its own reason.
+                        dropped_accelerator = True
+                        blamed = _draft_stamp(configuration, launched.draft_model)
+                        _drafts_refused.add(blamed)
+                        logger.warning("Model Chain: %s. The draft model has been left off "
+                                       "and the start tried again.", failure)
+                        plan = _without_accelerator(plan, str(failure))
+                        negotiated = negotiate(configuration,
+                                               already_ours=_unreturned(counted, before_stop,
+                                                                        here),
+                                               extra_reserve=reserve + penalty,
+                                               vision=vision, expert_floor=expert_floor,
+                                               draft=False)
+                        placement = negotiated.placement
+                        launched = _plan_for(plan, negotiated)
+                        signature = _signature_of(configuration, projector, placement, launched)
+                        continue
                     if not failure.out_of_memory or attempt == START_ATTEMPTS - 1:
+                        # Without the draft it failed as well, so it was not the draft.
+                        _drafts_refused.discard(blamed)
                         raise RuntimeError(str(failure)) from None
                     if upgrading is not None:
                         # An upgrade that will not start goes back to the
@@ -8209,6 +8403,11 @@ class Runtime:
         projector = self._projector
         working = self._working
         plan = working.plan if working is not None else None
+        if plan is not None and plan.draft_model is not None:
+            # A draft model is for the card: in system RAM it is slower than none.
+            plan = _replaced(plan, accelerator=mc_llm_accel.ACCEL_NONE, flags=(),
+                             draft_model=None)
+            placement = placement.with_draft(False)
         accelerator = self._accelerator
         held = self.report.observed_bytes or (
             self.report.estimate.resident_bytes if self.report.estimate else 0)

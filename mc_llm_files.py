@@ -70,6 +70,12 @@ setup panel. ``tests/test_llm_files.py`` asserts the two have not drifted.
 PROJECTOR_HINTS = ("mmproj", "projector")
 """What a vision projector is usually called. Same source, same reason."""
 
+DRAFT_NAMES = ("draft.gguf",)
+DRAFT_PREFIXES = ("dflash-",)
+"""What a DFlash draft model is called: in a catalogue bundle, and by Meta. It is
+not a model anybody can talk to -- it has no vocabulary of its own -- so it is not
+offered as one."""
+
 SHARD = re.compile(r"^(?P<stem>.+?)-(?P<part>\d{5})-of-(?P<total>\d{5})$")
 """llama.cpp's split-model naming, as ``gguf-split`` writes it."""
 
@@ -272,6 +278,11 @@ def looks_like_projector(path: Path | str) -> bool:
     return any(hint in name for hint in PROJECTOR_HINTS)
 
 
+def looks_like_draft(path: Path | str) -> bool:
+    name = Path(path).name.casefold()
+    return name in DRAFT_NAMES or name.startswith(DRAFT_PREFIXES)
+
+
 def _existing(path: Path, notes: list[str]) -> Path:
     """``path`` if it is there, the file it differs from only in case if that
     is there, and a sentence naming what is wrong otherwise."""
@@ -325,7 +336,8 @@ def _nearest(name: str, folder: Path) -> str | None:
 
 def _model_in(folder: Path, notes: list[str]) -> Resolved:
     """The one model in ``folder``, or a sentence naming the choice to make."""
-    found = [entry for entry in _models_in(folder) if not looks_like_projector(entry)]
+    found = [entry for entry in _models_in(folder)
+             if not looks_like_projector(entry) and not looks_like_draft(entry)]
     shards = _leading_shards(found)
 
     if len(shards) == 1:
@@ -632,7 +644,8 @@ def walk(roots) -> tuple[tuple[Path, ...], bool]:
                     if depth < MAX_LIBRARY_DEPTH and not _kept_for_ourselves(entry):
                         queue.append((entry, depth + 1))
                     continue
-                if entry.suffix.casefold() != MODEL_SUFFIX or looks_like_projector(entry):
+                if (entry.suffix.casefold() != MODEL_SUFFIX or looks_like_projector(entry)
+                        or looks_like_draft(entry)):
                     continue
                 key = os.path.normcase(str(entry))
                 if key in seen:
