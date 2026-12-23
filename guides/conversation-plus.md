@@ -597,7 +597,9 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 - Conversation+ keeps its own list of threads. **New thread** starts one.
 - **Threads…** shows them all: starred threads first, then the newest. Type in
   its box to find one by the words of its title.
-- Tap a title to open that thread. The one you are on says **Open now**.
+- Each shows up to two pictures its newest replies made, never ones you attached.
+- Tap a title or its pictures to open that thread. The one you are on says
+  **Open now**.
 - The **star** keeps a thread at the top. Tap it again to take the star off.
 - **Rename** changes a title right there. **Enter** saves it, and **Escape**
   keeps the old one.

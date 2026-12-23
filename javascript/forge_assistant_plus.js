@@ -7706,6 +7706,7 @@
                 this.plusListed = Array.isArray(found.listed) ? found.listed
                     : (found.threads || []).map((id) => ({thread_id: String(id), title: ""}));
                 this.plusLoaded = character;
+                threadsAhead(this.store(), this.plusListed);
                 this.headKey = "";
                 if (this.view) this.render(this.view);
                 return true;
@@ -9024,8 +9025,9 @@
     //
     // 2026-12-11: "I also need the ability to manage conversation+ threads in the
     // conversation+ view." The character's Conversation+ threads -- the room's bank, and
-    // no other thread -- read afresh at each open and after each change (one request with
-    // a deadline: nothing is held open or asked again on a clock), the starred first and
+    // no other thread -- shown at once as the room last read it, and read afresh at each
+    // open and after each change (one request with a deadline: nothing is held open or
+    // asked again on a clock), the starred first and
     // then the newest, as the head's list has them: a box that finds a thread by the words
     // of its title, and a row a thread -- its star, its title (a tap opens it), when it last
     // changed, Rename in place and Delete, which asks a second press. A change is one of
@@ -9079,6 +9081,77 @@
         return svg;
     }
 
+    // Each row's two pictures (2026-12-23: "I would like each thread on the list to contain
+    // at least 2 sample images in that row ... as soon as I open the thread list, it needs
+    // to immediately have all its content populated"): the small copies of what its newest
+    // replies made, named by the list itself (mc_plus_jobs.samples). Kept by the page for as
+    // long as it is open, apart from the conversation's own 48, and asked for before the
+    // list is: the first THREAD_AHEAD threads' once the room has read its bank, a few at a
+    // time so the conversation's own pictures are not kept waiting; the rest as they come
+    // near. What a job made never changes, so an address is asked for once.
+    const THREAD_AHEAD = 24;
+    const THREAD_AT_ONCE = 3;
+    const THREAD_AHEAD_MS = 600;
+    const threadStills = new Map();      // address -> {made, asked}: its blob URL, its promise
+    const threadQueue = [];
+    let threadFetching = 0;
+    let threadAheadTimer = 0;
+
+    /** A row's picture: its blob URL, asked for once; a failure is asked for again. */
+    function threadStill(store, address) {
+        let held = threadStills.get(address);
+        if (held) return held.asked;
+        held = {made: "", asked: null};
+        threadStills.set(address, held);
+        held.asked = store.fetchPicture(address).then((made) => {
+            held.made = made;
+            return made;
+        }, (error) => {
+            threadStills.delete(address);
+            throw error;
+        });
+        return held.asked;
+    }
+
+    function threadAheadNext(store) {
+        while (threadFetching < THREAD_AT_ONCE && threadQueue.length) {
+            const address = threadQueue.shift();
+            if (threadStills.has(address)) continue;
+            threadFetching += 1;
+            threadStill(store, address).catch(() => null).then(() => {
+                threadFetching -= 1;
+                threadAheadNext(store);
+            });
+        }
+    }
+
+    /** The first threads' pictures, asked for before the list is opened. */
+    function threadsAhead(store, listed) {
+        if (!store) return;
+        threadQueue.length = 0;
+        listed.slice(0, THREAD_AHEAD).forEach((row) => threadPictures(row).forEach((one) => {
+            if (!threadStills.has(one.url)) threadQueue.push(one.url);
+        }));
+        window.clearTimeout(threadAheadTimer);
+        if (threadQueue.length) threadAheadTimer = window.setTimeout(() => threadAheadNext(store), THREAD_AHEAD_MS);
+    }
+
+    /** The pictures the list names for a thread, at most two: `[{kind, url}]`. */
+    function threadPictures(row) {
+        return (Array.isArray(row && row.pictures) ? row.pictures : []).filter((one) => one && one.url).slice(0, 2)
+            .map((one) => ({kind: one.kind === "video" ? "video" : "image", url: String(one.url)}));
+    }
+
+    /** The list as the server answers it, as the sheet draws it. */
+    function threadRows(listed) {
+        return (Array.isArray(listed) ? listed : []).map((one) => ({
+            thread_id: String((one && one.thread_id) || ""), title: String((one && one.title) || ""),
+            updated: Number(one && one.updated) || 0, pinned: !!(one && one.pinned),
+            revision: one && one.revision !== undefined ? one.revision : null,
+            pictures: threadPictures(one),
+        })).filter((one) => one.thread_id);
+    }
+
     /** A revision as a command is sent against it: a number, or an older file's
      *  fingerprint; null when there is none to send. */
     function revisionToken(revision) {
@@ -9087,8 +9160,8 @@
             : {kind: "legacy", fingerprint: String(revision)};
     }
 
-    /** Threads…: the room's threads on the pop-over, read afresh; the one open already
-     *  when it is. */
+    /** Threads…: the room's threads on the pop-over -- as the room last read them, at
+     *  once, and then read afresh; the one open already when it is. */
     function openThreads(room) {
         const sheets = sheetApi();
         if (!sheets) {
@@ -9105,7 +9178,11 @@
         // What the list shows, and what it is in the middle of: the thread whose title is
         // being changed (and the words typed), the one whose Delete waits for its second
         // press, and the ones whose change is on its way.
-        const state = {rows: [], asked: 0, renaming: "", typed: null, armed: "", lapse: 0, busy: new Set()};
+        const state = {rows: [], asked: 0, renaming: "", typed: null, armed: "", lapse: 0, busy: new Set(),
+                       drawn: ""};
+        // Each thread's pictures as drawn, moved into its row when the list is drawn again
+        // rather than made again: a picture made again blinks.
+        const stills = new Map();
         const roomThread = () => String(selection().thread || "");
         let sheet = null;
         sheet = sheets.open({
@@ -9163,6 +9240,45 @@
         };
         find.addEventListener("input", look);
 
+        /** What a drawing of `rows` shows: the same twice is not drawn twice. */
+        const asDrawn = (rows) => JSON.stringify([rows, roomThread()]);
+
+        /** A thread's pictures, side by side, a video's its first frame marked ▶; a tap
+         *  opens the thread, as its title does. Null for a thread that made none. One
+         *  that cannot be shown leaves no gap. */
+        const stillsFor = (row) => {
+            if (!row.pictures.length) return null;
+            const named = row.pictures.map((one) => one.url).join(" ");
+            const held = stills.get(row.thread_id);
+            if (held && held.named === named) return held.node;
+            const store = room.store();
+            const node = docMake("div", "mc-plus-thread-stills");
+            // The title beside them says and opens the same.
+            node.setAttribute("aria-hidden", "true");
+            node.addEventListener("click", () => {
+                const now = state.rows.find((one) => one.thread_id === row.thread_id);
+                if (now) openRow(now);
+            });
+            row.pictures.forEach((one) => {
+                const frame = docMake("span", "mc-plus-thread-still");
+                const still = docMake("img");
+                still.alt = "";
+                still.draggable = false;
+                frame.appendChild(still);
+                if (one.kind === "video") frame.appendChild(docMake("span", "mc-plus-thread-mark", "▶"));
+                node.appendChild(frame);
+                const gone = () => frame.remove();
+                still.addEventListener("error", gone);
+                const kept = threadStills.get(one.url);
+                if (kept && kept.made) still.src = kept.made;
+                else if (store) whenNear(frame, () => threadStill(store, one.url).then((made) => {
+                    still.src = made;
+                }, gone));
+            });
+            stills.set(row.thread_id, {named, node});
+            return node;
+        };
+
         /** The list drawn again from `state.rows`. The keyboard goes to `focus`,
          *  `{thread, act}`, when it is given -- a control of the row just pressed -- else
          *  back to the control it was on, in the same thread's row (a box's caret kept);
@@ -9181,6 +9297,7 @@
             note.hidden = state.rows.length > 0;
             note.textContent = "No Conversation+ threads yet. New thread starts one.";
             state.rows.forEach((row) => list.appendChild(rowFor(row)));
+            state.drawn = asDrawn(state.rows);
             look();
             if (!back) return;
             const item = Array.prototype.find.call(list.children,
@@ -9283,6 +9400,9 @@
                 acts.appendChild(remove);
             }
             item.appendChild(words);
+            // Not beside a title being changed, whose box needs the room.
+            const shown = state.renaming === row.thread_id ? null : stillsFor(row);
+            if (shown) item.appendChild(shown);
             item.appendChild(acts);
             // While its change is on its way, its presses do nothing; said, never
             // `disabled`, which would take the keyboard off the control it was on.
@@ -9303,11 +9423,15 @@
             const stale = () => sheet.closed || asked !== state.asked;
             return api("/threads?character=" + encodeURIComponent(character)).then((found) => {
                 if (stale()) return false;
-                state.rows = (Array.isArray(found && found.listed) ? found.listed : []).map((one) => ({
-                    thread_id: String((one && one.thread_id) || ""), title: String((one && one.title) || ""),
-                    updated: Number(one && one.updated) || 0, pinned: !!(one && one.pinned),
-                    revision: one && one.revision !== undefined ? one.revision : null,
-                })).filter((one) => one.thread_id);
+                const rows = threadRows(found && found.listed);
+                // What the next open shows at once.
+                if (room.plusLoaded === character && Array.isArray(found && found.listed)) {
+                    room.plusListed = found.listed;
+                }
+                // Nothing new is not drawn again: a row made again under a press loses it.
+                // The rows stay the ones drawn, which their controls change.
+                if (rows.length && asDrawn(rows) === state.drawn) return true;
+                state.rows = rows;
                 // A thread gone from the list is no longer being renamed: Escape is the
                 // list's again.
                 if (state.renaming && !state.rows.some((one) => one.thread_id === state.renaming)) {
@@ -9344,6 +9468,10 @@
                 return Promise.resolve(null);
             }
             state.busy.add(row.thread_id);
+            // A reading asked for before this change knows nothing of it -- the one at the
+            // open, when the press came first -- and would draw it back. Each change ends
+            // in a reading of its own.
+            state.asked += 1;
             draw();
             const envelope = store.envelope(action, {conversation: {character, thread_id: row.thread_id},
                                                      expected_revision: expected, payload: payload || {}});
@@ -9473,6 +9601,9 @@
             room.chooseThread(row.thread_id);
         };
 
+        // The room's last reading, at once: nothing to wait for while the list is read.
+        if (room.plusLoaded === character) state.rows = threadRows(room.plusListed);
+        if (state.rows.length) draw();
         read();
         return sheet;
     }

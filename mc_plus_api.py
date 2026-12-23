@@ -122,6 +122,8 @@ import threading
 import time
 from pathlib import Path
 
+from prompt_master.chat.history import FileMemo
+
 logger = logging.getLogger("model_chain")
 
 # Module globals, not imported inside :func:`install` (the Gallery Quadrant's HTTP 422).
@@ -1018,32 +1020,64 @@ def threads(query: dict) -> tuple:
     """A character's Conversation+ threads: their ids, and ``listed`` -- each with its
     title, when it last changed, its star and its ``revision``, the starred first and
     then the newest -- for the room, which lists its own bank and no other. The
-    revision is what the room's Threads sheet renames or deletes a thread against."""
+    revision is what the room's Threads sheet renames or deletes a thread against, and
+    ``pictures`` the two its row shows of what the thread's replies made
+    (:func:`mc_plus_jobs.samples`)."""
     import mc_llm_conversation_service as service
     import mc_plus
 
     character = query.get("character")
     ids = mc_plus.threads_of(character)
     mine = set(ids)
-    listed = [{"thread_id": thread["thread_id"], "title": thread.get("title") or "",
-               "updated": thread.get("updated") or 0, "pinned": bool(thread.get("pinned")),
-               "revision": _revision(character, thread["thread_id"]),
-               "family": thread.get("family") or thread["thread_id"]}
-              for thread in service.threads(character) if thread.get("thread_id") in mine]
+    listed = []
+    for thread in service.threads(character):
+        if thread.get("thread_id") not in mine:
+            continue
+        revision, replies = _about(character, thread["thread_id"])
+        listed.append({"thread_id": thread["thread_id"], "title": thread.get("title") or "",
+                       "updated": thread.get("updated") or 0, "pinned": bool(thread.get("pinned")),
+                       "revision": revision, "family": thread.get("family") or thread["thread_id"],
+                       "pictures": _samples(replies)})
     return 200, {"ok": True, "threads": ids, "listed": listed}
 
 
-def _revision(character, thread):
-    """What a thread compares as now -- its revision, or an older file's fingerprint --
-    or None when it cannot be read: the sheet then sends it no rename or delete, and
-    says why."""
+_abouts = FileMemo()
+"""What :func:`_about` read of each thread, until its file changes."""
+
+
+def _about(character, thread) -> tuple:
+    """``(revision, replies)`` of a thread: what it compares as now -- its revision, or an
+    older file's fingerprint -- and the job ids of each reply that has any, as it is shown,
+    the newest first. ``(None, [])`` when it cannot be read: the sheet then sends it no
+    rename or delete, and says why."""
     import mc_llm_conversation_service as service
     import mc_llm_conversation_store as store_module
+    import mc_plus
+
+    def read():
+        conversation, raw = store_module.read(service.chats(), key)
+        if conversation.damaged:
+            raise store_module.MetadataDamaged()
+        kept = mc_plus.reply_jobs(conversation)
+        replies = [kept.get(mc_plus.digest(message.text)) for message in conversation.messages
+                   if message.role == "assistant"] if kept else []
+        return store_module.token_of(conversation, raw), [ids for ids in reversed(replies) if ids]
 
     try:
-        return store_module.token(service.chats(), _key(character, thread))
+        key = _key(character, thread)
+        return _abouts.get(store_module.canonical(service.chats(), key), read)
     except Exception:
-        return None
+        return None, []
+
+
+def _samples(replies) -> list:
+    import mc_plus_jobs
+
+    try:
+        return mc_plus_jobs.samples(replies)
+    except Exception:
+        logger.debug("Model Chain: a thread's pictures could not be read for its row", exc_info=True)
+        return []
 
 
 def gallery(query: dict) -> tuple:
