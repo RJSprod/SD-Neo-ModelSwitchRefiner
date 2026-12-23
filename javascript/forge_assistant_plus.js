@@ -1038,6 +1038,7 @@
         ["pose", "Work out each person's pose again and keep it in the picture's notes"],
         ["depth", "Work out the picture's depth again and keep its map in the notes"],
         ["spatial", "Pose, depth and each person in 3D, kept in the picture's notes"],
+        ["rotate", "Turn the person or give them a new pose in 3D, for the answer or its prompt"],
     ];
     const SPATIAL_FRESH_MS = 60000;
     const spatialState = {on: false, at: 0, loading: null, listeners: new Set()};

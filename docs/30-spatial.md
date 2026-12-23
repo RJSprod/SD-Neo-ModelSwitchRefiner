@@ -456,6 +456,10 @@ a picture is carried in full. The library keeps every version in the sidecar.
 
 ## 7. The tools Qwen operates
 
+> **Superseded 2026-12-23 by §16.** The model is asked once for its looks, and the operations
+> below are gone from `@deepvision`: `@deepvision.rotate` alone poses a person, in one answer.
+> `@deepvision.pose`, `.depth` and `.spatial` stand, as does what every look carries, shorter.
+
 **Every spatial tool is a `@deepvision` tool.** Nothing here is reachable any other way,
 and like `@deepvision` itself, only in Conversation+.
 
@@ -737,3 +741,56 @@ picture-notes library only), the pose model (RTMPose-m, body only), when pose ru
 compact depth maps by default as a setting, the whole map in the note with a larger
 allowance, the raw array on the SSD, a plain `@deepvision` building the full notes, and one
 *Enhanced deep vision* switch for all of Conversation+, off by default.
+
+## 16. One pass, and a new pose by name (2026-12-23)
+
+**Why.** "Going back and forth between the LLM is slow ... maybe we could bundle the other ones
+into a single context and then allow the model to choose where it wants to zoom." Measured with
+the user's model at their 3090's speeds, a message asking for every detail took 3 looks, 5
+calls and about 21 s, of which 12.4 s was reading and 5.5 s was writing between looks. The
+tools themselves were a small part. Two thirds of the report was the depth map's outlines.
+
+**The order now** (`mc_llm_deep_vision.rounds`):
+
+1. The report, worked out here: each person's pose in one line with the depth of each part, the
+   depth in a line, and each picture's colours. The joints and the map's outlines stay in the
+   note (§4, §6.6), and are on the wire only for `.pose`, `.depth` and `.spatial`.
+2. With `.rotate`, the new pose (below).
+3. One question: every look, up to the device's budget, or none. `scan` is offered only to
+   `.check`, `.layout` and `.scan`: it alone costs what all the other looks do.
+4. The looks, made together and shown in one turn; one that cannot be made says so.
+5. `.layout`'s macro and layout questions, as before.
+6. The reply. What each look showed is asked once it is shown (`saw_question`), beside the
+   picture notes, and kept under that reply.
+
+Each question goes on from the last answer; nothing sent is written over, so llama-server
+reads only what is new (docs/07 §79.4). One log line gives each step's seconds.
+
+**`@deepvision.rotate`.** "I like @deepvision.rotate to tell the LLM that i want it to use a
+tool to rotate the image we are talking about", and "i don't want the LLM to call it always, or
+call it by mistake". No other message is told that a new pose can be made.
+
+- The fifteen operations of §7 are gone from the wire. By steps, the user's own example took 7
+  calls and ended three-quarter with a bent elbow, while the reply said profile and straight.
+- The model says the whole pose in one answer (`mc_spatial_tools.pose_schema`): facing, lean,
+  head, each arm, each leg, stance and camera, each a name from a fixed list or `keep`. They
+  are where a part **ends up**, never a step, so a bent arm comes out straight.
+- **Every choice is listed in the question.** Held to the schema alone, the model guessed a
+  word and was given the nearest: "show her from behind" came back half turned.
+- **A turn by degrees is a direction in words and a number** (`TURNS`), offered only when the
+  message speaks of degrees, and it stands over a facing given beside it. Given a signed
+  number, the model turned "90 degrees to her own left" the wrong way, or not at all.
+- `mc_spatial_geometry.repose` makes it: bone lengths kept, the head held to 80 degrees from
+  the shoulders, and someone wholly in the frame kept in it.
+- What comes back is measured from the skeleton made, in words the reply is told to keep to.
+- The version is made active and noted, so later prompts and layouts have it. A layout keeps
+  the other people. `@deepvision.pose` makes the picture's own pose current again.
+- It starts from a person in a picture. Posing with no picture, and in a message without
+  `@deepvision.rotate`, are not built.
+
+**Checked on the real model** (Qwen4 35B-A3B, seconds at the 3090's speeds): the user's example, "body
+turned 90 degrees to her own left and her right arm raised straight up", took 2 calls, 2,225
+tokens read and 242 written, about 5 s with 2 s of pose and depth, where the operations took 7
+calls and about 15 s. The skeleton came out as asked and the reply was the prompt, in the same
+terms. "Every detail" of five skiers was 4 zooms asked for in one answer, 2 calls, about 5 s
+before the reply where the rounds took about 15.

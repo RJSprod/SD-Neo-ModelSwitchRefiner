@@ -8,6 +8,7 @@ work like how they do now." -- "I want the switch to be for all thread in conver
 
 from __future__ import annotations
 
+import json
 import sys
 from types import SimpleNamespace
 
@@ -23,6 +24,7 @@ import mc_llm_conversation_store as store_module
 import mc_llm_deep_vision as deep
 import mc_llm_paths
 import mc_llm_picture_notes as notes
+import mc_llm_sessions as sessions
 import mc_llm_tokens
 import mc_llm_vision
 import mc_spatial_runtime
@@ -73,8 +75,7 @@ class TestOn:
         assert "[Deep vision: spatial]" in words_of(reply)
         assert "Pose p1 (current) of @image.1" in words_of(reply)
         assert worker.calls == ["depth", "pose"]
-        assert "spatial" in plans(model)[0].fields["response_format"]["json_schema"][
-            "schema"]["properties"]["next"]["enum"]
+        assert "rotate" not in words_of(plans(model)[0]), "a new pose is asked for by you alone"
         found = notes.listing("Ada")[0]["findings"]
         assert [(f["tool"], f["spatial"]["id"]) for f in found] == [("pose", "p1"),
                                                                      ("depth", "m1")]
@@ -97,11 +98,92 @@ class TestOn:
         send(conversation, "@deepvision.pose how is she standing?", "s-4",
              attachment=png())
 
-        assert plans(model)[0].fields["response_format"]["json_schema"]["schema"][
-            "properties"]["next"]["enum"] == ["spatial", "answer"]
+        assert plans(model) == [], "answered from the pose, with nothing asked first"
         reply = model.replies()[-1]
         assert "using the pose and depth worked out above" in words_of(reply)
         assert worker.calls == ["pose"]
+
+
+class TestANewPose:
+    """2026-12-23: "I like @deepvision.rotate to tell the LLM that i want it to use a tool
+    to rotate the image we are talking about"."""
+
+    POSE = {"picture": 1, "person": 1, "stance": "keep", "facing": "image-right, profile",
+            "lean": "keep", "head": "ahead", "right_arm": "raised straight up",
+            "left_arm": "keep", "right_leg": "keep", "left_leg": "keep", "camera": "keep"}
+
+    def posed(self, model):
+        return [request for request in model.asked if ((request.fields or {}).get(
+            "response_format") or {}).get("json_schema", {}).get("name") == "deep_vision_pose"]
+
+    def test_it_is_worked_out_once_and_reaches_the_reply_and_later_prompts(
+            self, chats, monkeypatch, worker):
+        tools.set_enabled(True)
+        conversation = chats.new("Ada")
+        chats.save(plus(conversation))
+        model = Model(monkeypatch, reply="A woman in profile, her right arm straight up.")
+        answered = model.answer
+
+        def answer(request, cancel):
+            if self.posed(SimpleNamespace(asked=[request])):
+                model.reply, kept = json.dumps(self.POSE), model.reply
+                try:
+                    return answered(request, cancel)
+                finally:
+                    model.reply = kept
+            return answered(request, cancel)
+
+        monkeypatch.setattr(sessions, "conversation", answer)
+        send(conversation, "@deepvision.rotate her to the side, right arm up", "r-1",
+             attachment=png())
+
+        assert len(self.posed(model)) == 1 and plans(model) == [], "one question, no look"
+        said = words_of(model.replies()[-1])
+        assert "Body: facing image-right (their left), profile." in said
+        assert "right arm: raised straight up" in said
+        assert "The new pose above is the one to use." in said
+        found = notes.listing("Ada")[0]["findings"]
+        assert [(f["tool"], f["spatial"]["view"]) for f in found] == [
+            ("pose", False), ("depth", False), ("pose", True)]
+
+        send(conversation, "make her smile", "r-2")
+        assert "The new pose asked for" in words_of(model.replies()[-1])
+
+    @pytest.mark.parametrize("words, offered", [
+        ("turn her 45 degrees to her left", True), ("turn her 45° to her left", True),
+        ("turn her to the side", False)])
+    def test_degrees_are_offered_to_a_message_that_speaks_of_them(
+            self, chats, monkeypatch, worker, words, offered):
+        tools.set_enabled(True)
+        conversation = chats.new("Ada")
+        chats.save(plus(conversation))
+        model = Model(monkeypatch)
+        send(conversation, "@deepvision.rotate " + words, "r-5", attachment=png())
+
+        [asked] = self.posed(model)
+        fields = asked.fields["response_format"]["json_schema"]["schema"]["properties"]
+        assert ("degrees" in fields) is offered
+        assert ("toward their own left" in words_of(asked)) is offered
+
+    def test_beside_another_tool_both_are_done(self, chats, monkeypatch, worker):
+        tools.set_enabled(True)
+        conversation = chats.new("Ada")
+        chats.save(plus(conversation))
+        model = Model(monkeypatch)
+        send(conversation, "@deepvision.rotate @deepvision.zoom her hand", "r-4",
+             attachment=png())
+
+        assert len(self.posed(model)) == 1 and len(plans(model)) == 1
+
+    def test_no_other_message_is_offered_it(self, chats, monkeypatch, worker):
+        tools.set_enabled(True)
+        conversation = chats.new("Ada")
+        chats.save(plus(conversation))
+        model = Model(monkeypatch)
+        send(conversation, "@deepvision rotate her to the side", "r-3", attachment=png())
+
+        assert self.posed(model) == []
+        assert not any("new pose" in words_of(request) for request in model.asked)
 
 
 class TestTheReplyGoesOnFromTheLastQuestion:
@@ -122,7 +204,7 @@ class TestTheReplyGoesOnFromTheLastQuestion:
         reply = model.replies()[-1].messages
         assert reply[:len(asked)] == asked
         assert reply[len(asked)]["role"] == "assistant"
-        assert '"next": "answer"' in reply[len(asked)]["content"]
+        assert reply[len(asked)]["content"] == '{"looks": []}'
         assert reply[len(asked) + 1] == {"role": "user", "content": deep.answer_words("", "")}
 
     def test_off_the_reply_is_written_as_before(self, chats, monkeypatch, worker):
@@ -133,13 +215,14 @@ class TestTheReplyGoesOnFromTheLastQuestion:
         model = Model(monkeypatch, reply="She is waving.")
         send(conversation, "@deepvision what is she doing?", "g-2", attachment=png())
 
-        assert not any(message["role"] == "assistant" and '"next"' in str(message["content"])
+        assert not any(message["role"] == "assistant" and '"looks"' in str(message["content"])
                        for message in model.replies()[-1].messages)
 
 
 class TestOff:
+    @pytest.mark.parametrize("tool", ["pose", "rotate"])
     def test_a_dedicated_tool_typed_anyway_is_a_plain_look_and_says_so(
-            self, chats, monkeypatch, worker):
+            self, chats, monkeypatch, worker, tool):
         monkeypatch.setattr(deep, "budget", lambda place=None: 1)
         said = []
         real = ops._advance
@@ -152,12 +235,11 @@ class TestOff:
         conversation = chats.new("Ada")
         chats.save(plus(conversation))
         model = Model(monkeypatch)
-        send(conversation, "@deepvision.pose how is she standing?", "s-5",
+        send(conversation, f"@deepvision.{tool} how is she standing?", "s-5",
              attachment=png())
 
         assert worker.calls == [], "no worker while off"
-        assert "spatial" not in plans(model)[0].fields["response_format"]["json_schema"][
-            "schema"]["properties"]["next"]["enum"]
+        assert "Deep vision: spatial" not in words_of(plans(model)[0])
         assert any(words.startswith("Enhanced deep vision is off — ") for words in said)
         assert not mc_spatial_store.root().exists(), "nothing kept"
 
@@ -182,8 +264,8 @@ class TestOff:
         conversation = chats.new("Ada")
         chats.save(plus(conversation))
         model = Model(monkeypatch, reply="It has a gold band.", plans=[
-            {"saw": "", "next": "zoom", "picture": 1, "box": [400, 0, 1000, 500]},
-            {"saw": "a gold band with stars", "next": "answer"}])
+            {"looks": [{"tool": "zoom", "picture": 1, "box": [400, 0, 1000, 500]}]}],
+            saw=["a gold band with stars"])
         send(conversation, "@deepvision what is on the hat?", "o-1", attachment=png())
         send(conversation, "and its colour?", "o-2")
         send(conversation, "@deepvision.check anything wrong?", "o-3")

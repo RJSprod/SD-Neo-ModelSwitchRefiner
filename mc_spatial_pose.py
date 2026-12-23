@@ -560,10 +560,27 @@ def depth_by_part(found: dict, depth_at) -> str:
     return line + f" Nearest: {group(max(values))}; farthest: {group(min(values))}."
 
 
+def said(found: dict) -> tuple:
+    """The pose line and the head line of a person: a posed skeleton's own words
+    (``mc_spatial_geometry.as_person``), else worked out from the points."""
+    own = found.get("said") or {}
+    return (own.get("pose") or describe(joints_2d(found), torso=_torso(found)),
+            own.get("head") or head(found)["words"])
+
+
+def brief(found: dict, number: int, depth_at=None) -> str:
+    """One person in a line, for the report the model reads before it looks: the note
+    keeps the joints and the depth by part (:func:`person_block`), which no look and no
+    reply was seen to use, and which were most of what it read."""
+    box = ",".join(_number(value) for value in found["box"])
+    torso = _torso_depth(found, depth_at) if depth_at is not None else None
+    depth = f", depth {_depth_word(torso[0])}" if torso else ""
+    return f"Person {number}, box [{box}]{depth}: " + " ".join(said(found))
+
+
 def person_block(found: dict, number: int, depth_at=None) -> str:
     box = ",".join(_number(value) for value in found["box"])
-    lines = [f"Person {number}, box [{box}]:",
-             describe(joints_2d(found), torso=_torso(found)), head(found)["words"]]
+    lines = [f"Person {number}, box [{box}]:", *said(found)]
     if any(seen(found, name) for name in NOTE_JOINTS):
         lines.append(joints_line(found))
     by_part = depth_by_part(found, depth_at)
@@ -707,6 +724,6 @@ def part_boxes(found: dict, aspect: float = 1.0) -> dict:
 
 
 __all__ = ["COCO", "FACE", "INDEX", "LIMBS", "MAX_IN_NOTE", "NOTE_JOINTS", "PART_LIMBS", "SEEN",
-           "depth_by_part", "describe", "detail", "head", "head_words", "in_note", "joints_2d",
+           "brief", "depth_by_part", "describe", "detail", "head", "head_words", "in_note", "joints_2d",
            "joints_line", "note_text", "ordered", "part_boxes", "person", "person_block",
-           "point", "seen", "short_line"]
+           "point", "said", "seen", "short_line"]

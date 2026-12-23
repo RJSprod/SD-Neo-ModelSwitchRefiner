@@ -4016,10 +4016,11 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
 
 
 def _deep_vision(operation: Operation, plan: dict) -> None:
-    """``@deepvision``: before the reply, the model looks closer at a picture in rounds
+    """``@deepvision``: before the reply, the model looks closer at a picture
     (:mod:`mc_llm_deep_vision`), and the reply is written on the wire with its looks.
     The looks are never saved -- the reply's slot is not -- and what was found is kept
-    with the reply (:func:`_keep_findings`). Never fails the reply."""
+    with the reply (:func:`_keep_findings`), what they showed once it is shown
+    (:func:`_write_look_findings`). Never fails the reply."""
     request = getattr(operation, "request", None)
     if request is None or getattr(request, "context", 0):
         return
@@ -4047,15 +4048,17 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
             logger.info("Model Chain: deep vision — there is no picture to look at")
             return
         # Enhanced deep vision (docs/30-spatial.md): a session while its switch is on;
-        # off, everything below is as it was, and .pose, .depth or .spatial typed
-        # anyway is a plain @deepvision whose status says the switch is off.
-        spatial = _spatial_session(operation, history, choices)
+        # off, .pose, .depth, .spatial or .rotate typed anyway is a plain @deepvision
+        # whose status says the switch is off.
+        spatial = _spatial_session(operation, history, choices,
+                                   str(getattr(message, "text", "") or ""))
         off = ""
-        if spatial is None and wanted["tool"] in deep.SPATIAL_RECIPES:
+        needs = (*deep.SPATIAL_RECIPES, deep.ROTATE)
+        if spatial is None and (wanted["tool"] in needs or wanted.get("rotate")):
             import mc_spatial_tools
 
             off = mc_spatial_tools.OFF_STATUS
-            wanted = {"tool": ""}
+            wanted = {"tool": "" if wanted["tool"] in needs else wanted["tool"]}
         wire = [dict(item) for item in request.messages]
         tail = []
         if wire and wire[-1].get("role") == "assistant":
@@ -4076,7 +4079,8 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
             _advance(operation, WAITING, status=f"{off} — {words}" if off else words)
 
         named_macro = _layout_macro(operation, plan) if wanted["tool"] == deep.LAYOUT else ""
-        more = {} if spatial is None else {"spatial": spatial}
+        more = {} if spatial is None else {"spatial": spatial,
+                                           "rotate": bool(wanted.get("rotate"))}
         if spatial is not None:
             # The model loaded while pose and depth are read, not after (2026-12-18).
             threading.Thread(target=sessions.preload, args=(True, bool(request.needs_video)),
@@ -4090,8 +4094,7 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
                                        rules=_layout_rules(operation)
                                        if wanted["tool"] == deep.LAYOUT else None, **more)
         operation.deep_vision = record
-        if (record.looks or wanted["tool"] == deep.LAYOUT or record.spatial
-                or record.operations):
+        if record.looks or wanted["tool"] == deep.LAYOUT or record.spatial:
             operation.request = dataclasses.replace(request, messages=messages + tail,
                                                     needs_vision=True, saved=False)
         status(deep.STATUS[deep.ANSWER])
@@ -4100,7 +4103,7 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
                        "without it", exc_info=True)
 
 
-def _spatial_session(operation: Operation, history, choices):
+def _spatial_session(operation: Operation, history, choices, text: str = ""):
     """Enhanced deep vision's session for this message's pictures
     (:class:`mc_spatial_tools.Session`), or ``None`` while its switch is off. Never
     raises."""
@@ -4110,7 +4113,7 @@ def _spatial_session(operation: Operation, history, choices):
         if not mc_spatial_tools.enabled():
             return None
         return mc_spatial_tools.Session(choices, operation.key.character,
-                                        replies=_thread_replies(history))
+                                        replies=_thread_replies(history), message=text)
     except Exception:
         logger.warning("Model Chain: Enhanced deep vision could not start for this message",
                        exc_info=True)
@@ -4398,6 +4401,14 @@ NOTING_NUMBERED = "Noting {said} for later…"
 def _note_request(operation: Operation, whole: str, count: int, schema: bool = True):
     """The note question after the reply, on the reply's own wire (as the video's)."""
     import mc_llm_picture_notes as notes
+
+    return _after_reply(operation, whole, notes.note_question(count), notes.NOTE_TOKENS,
+                        notes.note_schema(count) if schema else {})
+
+
+def _after_reply(operation: Operation, whole: str, question: str, tokens: int, fields: dict):
+    """A question about what the reply saw, after it and on its own wire, so that
+    llama-server reads only the question."""
     import mc_llm_sessions as sessions
     from prompt_master.core.models import draw_seed
 
@@ -4406,14 +4417,61 @@ def _note_request(operation: Operation, whole: str, count: int, schema: bool = T
     if wire and wire[-1].get("role") == "assistant":
         wire.pop()
     wire.append({"role": "assistant", "content": str(whole or "")})
-    wire.append({"role": "user", "content": notes.note_question(count)})
+    wire.append({"role": "user", "content": question})
     thinking = dict(getattr(request, "thinking", None) or {})
     return sessions.ChatRequest(
         messages=wire, needs_vision=request.needs_vision, needs_video=request.needs_video,
-        max_tokens=_reply_budget(notes.NOTE_TOKENS, thinking, _context_size()),
+        max_tokens=_reply_budget(tokens, thinking, _context_size()),
         seed=draw_seed(), temperature=NOTE_TEMPERATURE, top_p=DESCRIBE_TOP_P,
         conversation=request.conversation, prefilled=True, thinking=thinking,
-        fields=notes.note_schema(count) if schema else {}, purpose="notes")
+        fields=fields, purpose="notes")
+
+
+def _looks_to_note(operation: Operation) -> list:
+    """The looks of this reply that showed a picture whose note can grow, each
+    ``(record, word, tool)`` with its place among all that were shown."""
+    record = getattr(operation, "deep_vision", None)
+    return [(at, *shown) for at, shown in enumerate(getattr(record, "shown", None) or ())
+            if not str(shown[0]).startswith("plus:")]
+
+
+def _write_look_findings(operation: Operation, whole: str, say=None) -> bool:
+    """Ask the character, once its reply is shown, what each closer look showed it, and
+    keep each in its picture's note under that reply: whether any was kept. Never fails
+    the reply, and Stop ends it."""
+    import mc_llm_deep_vision as deep
+    import mc_llm_picture_notes as notes
+    import mc_plus
+
+    wanted = _looks_to_note(operation)
+    if not wanted:
+        return False
+    count = len(operation.deep_vision.shown)
+    (say or _saying(operation))(_noting(operation.key, list(dict.fromkeys(
+        picture for _at, picture, _word, _tool in wanted))))
+    started = time.monotonic()
+    deadline = started + NOTE_LIMIT_SECONDS
+    question = deep.saw_question(count)
+    answer, failure, why = _ask_check(operation, _after_reply(
+        operation, whole, question, deep.SAW_TOKENS, deep.saw_format(count)), deadline)
+    if failure == "failed" and time.monotonic() < deadline:
+        answer, failure, why = _ask_check(operation, _after_reply(
+            operation, whole, question, deep.SAW_TOKENS, {}), deadline)
+    if failure:
+        if failure != "stopped":
+            logger.warning("Model Chain: deep vision — what the looks showed could not be "
+                           "written down (%s)",
+                           "it took too long" if failure == "slow" else _short(why))
+        return False
+    said = deep.read_saw(answer, count)
+    kept = 0
+    for at, picture, word, tool in wanted:
+        if said[at] and notes.add_finding(picture, operation.key.character, said[at], word=word,
+                                          tool=tool, reply=mc_plus.digest(whole)) is not None:
+            kept += 1
+    logger.info("Model Chain: deep vision — %d of %d look(s) written down in %.1f s", kept,
+                len(wanted), time.monotonic() - started)
+    return kept > 0
 
 
 def _keep_findings(operation: Operation, whole: str, plan: dict | None = None) -> bool:
@@ -4686,11 +4744,12 @@ def ready_line(key: Key) -> str:
 
 def _follows(operation: Operation, plan: dict) -> bool:
     """Whether anything is to be written down after this reply: a video it watched with
-    nothing written of it, or pictures it saw with no note. Never raises."""
+    nothing written of it, pictures it saw with no note, or closer looks. Never
+    raises."""
     try:
         if _video_to_describe(operation, plan) is not None:
             return True
-        return bool(_pictures_to_note(operation, plan))
+        return bool(_pictures_to_note(operation, plan) or _looks_to_note(operation))
     except Exception:
         logger.debug("Model Chain: could not tell whether anything follows a reply",
                      exc_info=True)
@@ -4705,7 +4764,8 @@ def _getting_ready(operation: Operation, plan: dict):
     ready = _Ready(operation.key)
     with _ready_guard:
         _ready[_ready_id(operation.key)] = ready
-    ready.say(NOTING_TEXT if _pictures_to_note(operation, plan) else DESCRIBING_TEXT)
+    ready.say(NOTING_TEXT if _pictures_to_note(operation, plan) or _looks_to_note(operation)
+              else DESCRIBING_TEXT)
     return ready
 
 
@@ -4721,6 +4781,9 @@ def _follow_up(operation: Operation, plan: dict, whole: str, found: bool,
             ready.changed = True
         if _write_picture_notes(operation, plan, whole, say=ready.say):
             written.append("notes")
+            ready.changed = True
+        if _write_look_findings(operation, whole, say=ready.say):
+            written.append("looks")
             ready.changed = True
         _update_cache_after(operation, plan, whole)
         if found or ready.changed:
