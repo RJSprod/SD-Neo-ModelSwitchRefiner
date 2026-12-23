@@ -1028,19 +1028,21 @@ or, when there is none:
 
 - The pictures it may look at: the pictures the message carries, then every `@image.N` or `@video.N` it names, else the thread's 6 newest, each with its note.
 - The tools: `zoom` enlarges a box of one picture; `scan` cuts the whole picture into parts and shows each in full detail; `compare` shows two pictures, or the same box of each, side by side; `colors` measures the colours of a picture or a box and names them; `frame` takes one frame of a video at a time in it. A box is four whole numbers from 0 to 1000.
-- How it chooses: before each look, the model answers in a fixed JSON form what it saw in the last look and what to do next, and may answer instead. It looks at the picture as you attached it, never the copy it was shown.
+- How it chooses: once, in a fixed JSON form, it names every look it wants, or none. They are made together, from the picture as you attached it. Only you or a recipe can ask for a scan.
 - Naming a tool: `@deepvision.zoom`, `@deepvision.scan`, `@deepvision.compare`, `@deepvision.colors` (or `@deepvision.colours`) and `@deepvision.frame` offer that tool alone.
-- Recipes: `@deepvision.check` starts with a scan and looks for what went wrong in a made picture: hands and fingers, faces and eyes, words and letters, edges. `@deepvision.layout` starts with a scan, then writes a BBox layout, asked on its own in a fixed JSON form: where each thing is, how big, and what is behind it. The layout is never in the reply: it is kept in the picture's note as a finding that starts "Layout:", and the reply describes the picture in plain words, as your character. The layout is always written into the note. The thread's **BBox** decides whether a picture is made from it. With **BBox** on: when your message names a macro that takes a layout (Krea 2's, MOSS-Image's new image), the layout keeps from each picture what your message asks for -- the arrangement of one, the character of another -- and that macro runs it as written; when it names none, the model is first asked, in a fixed JSON form, whether your message asks for a picture to be made, and with which of your macros that take a layout. It may choose none: then nothing is made. The reply says so in a few words. Its card says:
+- Recipes: `@deepvision.check` looks for what went wrong in a made picture: hands and fingers, faces and eyes, words and letters, edges. `@deepvision.layout` writes a BBox layout, asked on its own in a fixed JSON form: where each thing is, how big, and what is behind it. The layout is never in the reply: it is kept in the picture's note as a finding that starts "Layout:", and the reply describes the picture in plain words, as your character. The layout is always written into the note. The thread's **BBox** decides whether a picture is made from it. With **BBox** on: when your message names a macro that takes a layout (Krea 2's, MOSS-Image's new image), the layout keeps from each picture what your message asks for -- the arrangement of one, the character of another -- and that macro runs it as written; when it names none, the model is first asked, in a fixed JSON form, whether your message asks for a picture to be made, and with which of your macros that take a layout. It may choose none: then nothing is made. The reply says so in a few words. Its card says:
 
 > The reply did not call it, so it ran from the layout deep vision wrote.
 
 With **BBox** off, nothing is made from the layout: a macro your message names runs from your words, as without `@deepvision`.
 - How many looks: 4 a message on an NVIDIA card, 2 on the Intel GPU, 1 on the processor. Four minutes at most; then the reply is written with what it has.
-- What you see: nothing of what it looked at. The status line says what it is doing:
+- What you see: nothing of what it looked at. The status line says:
 
 > Deep vision: choosing where to look…
 
 > Deep vision: zooming in…
+
+> Deep vision: working out the new pose…
 
 > Deep vision: choosing a macro…
 
@@ -1048,19 +1050,20 @@ With **BBox** off, nothing is made from the layout: a macro your message names r
 
 > Deep vision: answering…
 
-- What is kept: what it said it saw in each look is added to that picture's note as a finding, and every later prompt has it in the message that asked: "Looking closer at `@image.3`, you found: …". A picture a macro made keeps no finding.
+- What is kept: once the reply is shown, it writes what each look showed into that picture's note as a finding, and every later prompt has it in the message that asked: "Looking closer at `@image.3`, you found: …". A picture a macro made keeps no finding.
 - A model that reads no pictures, or a message with no picture to look at, is answered without a closer look.
 - `deepvision` is no macro's name.
 
 ### Enhanced deep vision: pose and depth
 
-One switch in **⚙** Settings, **Enhanced deep vision**, for every Conversation+ thread. It is off until you turn it on, and off, `@deepvision` is exactly as above.
+One switch in **⚙** Settings, **Enhanced deep vision**, for every Conversation+ thread, off until you turn it on. Off, `@deepvision` is exactly as above.
 
-- **Set up** is one press. It downloads OpenVINO, NumPy and three models -- a person detector, RTMPose-m for the body, and Depth Anything V2 Small -- about 330 MB, once. Every file is checked, and a model is run on this machine before anything is replaced. Then the switch turns on. Settings can be closed while it installs; the switch pressed before then is the same press, and pressed again while it installs it stays off. A failure says why, and Set up is offered again; pressed again, it fetches only what it lacked. Installed, **Install again** and **Remove** (pressed twice) are there too; removing turns it off and keeps what was found.
+- **Set up** is one press. It downloads OpenVINO, NumPy and three models -- a person detector, RTMPose-m for the body, and Depth Anything V2 Small -- about 330 MB, once. Every file is checked, and a model is run on this machine before anything is replaced. Then the switch turns on. Settings can be closed while it installs; the switch pressed before then is the same press. A failure says why; pressed again, it fetches only what it lacked. Installed, **Install again** and **Remove** (pressed twice) are there too; removing turns it off and keeps what was found.
 - Where it runs: the Intel GPU, or the processor while the language model is on the Intel GPU or a model will not run there. The NVIDIA cards are never used.
 - On, every `@deepvision` and `@deepvision.layout` first works out each person's pose and the picture's depth, and keeps both in the picture's note as findings. The pose is head direction, body, arms and legs, people numbered left to right, left and right each person's own. The depth is a map of regions covering the whole frame, 0 to 1, 1 nearest. Coordinates are 0 to 1000 across and down.
-- `@deepvision.pose`, `@deepvision.depth` and `@deepvision.spatial` work them out again and bring the note up to date; `spatial` adds each person in 3D. While it is off they are plain `@deepvision`, and the status line says *Enhanced deep vision is off*.
-- Inside its rounds the model may also ask for exact depths, turn a person, change a limb, move the camera, and use the result in its layout. `@deepvision.layout`'s people boxes are the people found.
+- `@deepvision.pose`, `@deepvision.depth` and `@deepvision.spatial` work them out again and bring the note up to date; `spatial` adds each person in 3D.
+- `@deepvision.rotate` gives a person of the picture a new pose in 3D: facing, lean, head, each arm and leg, or the camera. Nothing else does. Its answer or prompt keeps to the result, and so do later prompts and `@deepvision.layout`, until `@deepvision.pose` brings back the picture's own. The picture must have a person in it.
+- While it is off these are plain `@deepvision`, and the status line says *Enhanced deep vision is off*. `@deepvision.layout`'s people boxes are the people found.
 - **Depth map detail**: Compact (the default, about 400 tokens), Standard (about 1,100) or Detailed (about 3,400) -- how much of the map a note keeps.
 - A newer pose or map replaces the older one in the note of that thread; the older says it was superseded.
 - **Spatial**, on a row of **Picture notes…**, shows the pose drawn over the picture, the depth (nearer is lighter), the map as an SVG with **Export SVG**, the raw numbers, and the 3D skeleton: drag it or use the arrow keys to turn it, Home to face it. **Refresh from the active pose** lifts it again. Every pose, depth, map and version is listed; tick two of one kind to **Compare** them, and **Make active** the one you want. The note gets it with the next reply in a thread that shows the picture. **Try again at other settings** makes ×1, ×5 or ×10 more poses or ×1 or ×2 depths, each at a setting not yet tried, shown as they come; **Cancel** stops after the one being made. None is made active by itself.

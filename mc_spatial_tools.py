@@ -1,11 +1,11 @@
 """Enhanced deep vision: the spatial tools ``@deepvision`` operates (docs/30-spatial.md).
 
 The switch, the depth map's default detail, and one message's spatial work: pose and
-depth made (or read from the sidecar) for its pictures before its first look, the
-operations of §7 the model may choose inside its rounds, and the findings that reach
-the pictures' notes. The geometry is :mod:`mc_spatial_geometry`'s, the depth map
-:mod:`mc_spatial_depth`'s, the pose words :mod:`mc_spatial_pose`'s and the models
-:mod:`mc_spatial_runtime`'s; nothing here computes what they do.
+depth made (or read from the sidecar) for its pictures before its looks, the new pose
+``@deepvision.rotate`` asks for (§16), and the findings that reach the pictures' notes.
+The geometry is :mod:`mc_spatial_geometry`'s, the depth map :mod:`mc_spatial_depth`'s, the
+pose words :mod:`mc_spatial_pose`'s and the models :mod:`mc_spatial_runtime`'s; nothing
+here computes what they do.
 
 Off is off (§9.1): nothing in this module runs while the switch is off, and the
 callers leave their requests exactly as they were.
@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 
 logger = logging.getLogger("model_chain")
 
@@ -29,19 +30,10 @@ RECIPES = (POSE, DEPTH, SPATIAL)
 FINDING_TOOLS = (POSE, DEPTH)
 """The tools of the findings that carry spatial data: these are left out of prompts
 while the switch is off, and a newer one supersedes an older one of its picture."""
-OPS = ("pose", "pose_detail", "depth", "depth_detail", "depth_at", "depth_check",
-       "depth_map_set", "depth_svg", "lift", "turn", "limb", "preset", "camera", "view",
-       "use")
-MAX_OPS = 16
-"""Spatial operations a message may take, apart from its picture looks (§7)."""
 OFF_STATUS = "Enhanced deep vision is off"
 PREPARING = "Deep vision: reading pose and depth…"
-OPERATING = "Deep vision: working out the geometry…"
-
-LIMBS = ("r_arm", "l_arm", "r_leg", "l_leg", "head")
-ACTIONS = ("raise", "lower", "bend", "straighten", "forward", "back", "out", "in")
-PRESETS = ("standing", "sitting", "walking", "arms_crossed", "hands_on_hips", "t_pose",
-           "kneeling")
+POSING = "Deep vision: working out the new pose…"
+POSE_TOKENS = 512
 
 
 class SpatialError(ValueError):
@@ -102,56 +94,43 @@ def set_quality(quality: str) -> str:
     return quality
 
 
-# ---------------------------------------------------------- the schema --
+# -------------------------------------------------------- the new pose --
 
-def args_schema() -> dict:
-    """What a ``spatial`` look's ``args`` may hold, for every op at once (llama-server
-    makes a grammar of it with the rest of the plan)."""
-    number = {"type": "number"}
-    point = {"type": "array", "items": number, "minItems": 2, "maxItems": 2}
-    box = {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1000},
-           "minItems": 4, "maxItems": 4}
-    return {"type": "object", "additionalProperties": False, "properties": {
-        "picture": {"type": "integer", "minimum": 1},
-        "id": {"type": "string"}, "person": {"type": "integer", "minimum": 1},
-        "retry": {"type": "boolean"},
-        "quality": {"type": "string", "enum": ["compact", "standard", "detailed"]},
-        "budget": {"type": "integer", "minimum": 100},
-        "map": {"type": "string"}, "region": {"type": "string"}, "box": box,
-        "depth": {"type": "string"},
-        "points": {"type": "array", "items": point, "maxItems": 64},
-        "line": {"type": "array", "items": point, "minItems": 2, "maxItems": 2},
-        "samples": {"type": "integer", "minimum": 2, "maximum": 64},
-        "changes": {"type": "array", "items": {"type": "string"}, "maxItems": 64},
-        "pose": {"type": "string"},
-        "of": {"type": "string", "enum": ["body", "head", "torso"]},
-        "degrees": number, "axis": {"type": "string", "enum": ["x", "y", "z"]},
-        "limb": {"type": "string", "enum": list(LIMBS)},
-        "action": {"type": "string", "enum": list(ACTIONS)},
-        "name": {"type": "string", "enum": list(PRESETS)},
-        "orbit": point, "distance": number,
-        "height": {"type": ["string", "number"]}, "target": {"type": "string"},
-        "roll": number, "fov": number, "focal_mm": number,
-        "projection": {"type": "string", "enum": ["perspective", "fisheye"]},
-        "fisheye_k": {"type": "array", "items": number, "maxItems": 4},
-        "relative": {"type": "boolean"}}}
+DEGREES = re.compile(r"°|\bdeg(?:ree)?s?\b", re.IGNORECASE)
 
 
-TOOL_WORDS = (
-    "spatial -- pose, depth and 3D geometry, worked out for you (no picture is shown): "
-    "give op and args. Every op takes picture (its number above, default 1). Ops: "
-    "pose (retry: true for a fresh try); pose_detail (id, person: all 17 points); "
-    "depth (quality compact, standard or detailed, or budget in tokens); depth_detail "
-    "(map, and region or box: that part finer); depth_at (points, or line with samples, "
-    "or box: exact values); depth_check (map: its error); depth_map_set (map, changes: "
-    "whole region lines, or \"remove m1.4\"); depth_svg (map); lift (pose, depth, person: "
-    "a 3D skeleton); turn (of body, head or torso, degrees, axis: turns the subject, the "
-    "camera stays; positive turns toward their own left); limb (limb, action, degrees); "
-    "preset (name); camera (orbit [yaw, pitch], distance, height, target, roll, fov or "
-    "focal_mm, projection, fisheye_k: moves the camera, the subject stays); view (id); "
-    "use (id: makes a version the one the next layout and prompt use). Turn, limb, "
-    "preset and camera work on id (a skeleton or version; default the last one), "
-    "relative unless relative is false.")
+def pose_schema(pictures: int, again: bool = False, degrees: bool = False) -> dict:
+    """A whole new pose, asked for once and held to a schema: the final position of the
+    body, the head and each limb, ``keep`` for what stays (``mc_spatial_geometry.repose``).
+    ``again``: a picture among them has a pose worked out before, which may be gone on
+    from. ``degrees``: the message speaks of degrees (:data:`DEGREES`), so the body may
+    turn by a number of them; offered always, a model filled it in beside a facing."""
+    import mc_spatial_geometry as geometry
+
+    def one_of(known):
+        return {"type": "string", "enum": ["keep", *known]}
+
+    fields = {"picture": {"type": "integer", "minimum": 1, "maximum": max(pictures, 1)},
+              "person": {"type": "integer", "minimum": 1}}
+    if again:
+        fields["start"] = {"type": "string", "enum": ["picture", "last"]}
+    if degrees:
+        fields["turn"] = {"type": "string", "enum": ["no", *geometry.TURNS]}
+        fields["degrees"] = {"type": "integer", "minimum": 0, "maximum": 180}
+    fields.update({
+        "stance": one_of(geometry.PRESETS), "facing": one_of(geometry.FACINGS),
+        "lean": one_of(geometry.LEANS), "head": one_of(geometry.HEADS),
+        "right_arm": one_of(geometry.ARM_POSES), "left_arm": one_of(geometry.ARM_POSES),
+        "right_leg": one_of(geometry.LEG_POSES), "left_leg": one_of(geometry.LEG_POSES),
+        "camera": one_of(geometry.CAMERAS)})
+    return {"type": "object", "additionalProperties": False, "required": list(fields),
+            "properties": fields}
+
+
+def pose_format(pictures: int, again: bool = False, degrees: bool = False) -> dict:
+    return {"response_format": {"type": "json_schema", "json_schema": {
+        "name": "deep_vision_pose", "schema": pose_schema(pictures, again, degrees)}},
+        "max_tokens": POSE_TOKENS}
 
 
 # ------------------------------------------------------- one message's work --
@@ -162,21 +141,19 @@ class Session:
     ``choices``: :class:`mc_llm_deep_vision.Candidate` each. ``character``: whose notes
     the findings grow. ``quality``: the depth map's detail when nothing asks for one.
     ``replies``: the digests of the thread's replies, where a finding already carried
-    is not written again.
+    is not written again. ``message``: what you wrote, read for whether it speaks of
+    degrees alone.
     """
 
     def __init__(self, choices, character: str = "", quality: str = "",
-                 runtime=None, replies=()):
+                 runtime=None, replies=(), message: str = ""):
+        self.degrees = bool(DEGREES.search(str(message or "")))
         self.choices = [choice for choice in choices if not getattr(choice, "video", False)]
         self.character = str(character or "")
         self.quality = quality or default_quality()
         self.replies = set(replies or ())
-        self.left = MAX_OPS
         self.findings: list = []
         """``(record, word, tool, text, mark)`` each, for :func:`mc_llm_deep_vision.keep`."""
-        self.last: dict = {}
-        """The skeleton or version each picture's geometry last made, by record."""
-        self.used = 0
         self._runtime = runtime
         self._broken = ""
         """The worker's failure, once it failed to start or answer: said again for
@@ -366,7 +343,9 @@ class Session:
 
     def prepare(self, recipe: str = "", stopped=None) -> str:
         """Pose and depth for every picture (§7: with every look), fresh for a dedicated
-        call; the text that goes on the wire before the first round. Never raises: a
+        call; the text that goes on the wire before the model is asked anything: in full
+        for a dedicated call, else short (2026-12-23: the map's outlines were two thirds
+        of what each question had the model read, and chose no look). Never raises: a
         picture that cannot be read says so. ``stopped()``: true once the message's
         time is up, when the pictures not yet read are left."""
         if not self.choices:
@@ -384,7 +363,8 @@ class Session:
                 continue
             try:
                 said = self._prepare_one(choice, wants_pose, wants_depth, fresh_pose,
-                                         fresh_depth, recipe == SPATIAL)
+                                         fresh_depth, recipe == SPATIAL,
+                                         whole=recipe in RECIPES)
             except Exception as error:
                 logger.info("Model Chain: deep vision — pose and depth could not be read "
                             "for a picture (%s)", type(error).__name__)
@@ -394,7 +374,12 @@ class Session:
         return "\n\n".join(lines)
 
     def _prepare_one(self, choice, wants_pose, wants_depth, fresh_pose, fresh_depth,
-                     lift) -> str:
+                     lift, whole: bool = True) -> str:
+        """One picture's pose and depth. The findings always hold all of it; ``whole``:
+        whether the wire does too, or a line for each person and one for the depth."""
+        import mc_spatial_depth as depth
+        import mc_spatial_pose as pose
+
         parts = []
         depth_id, array, made = "", None, None
         if wants_depth:
@@ -413,159 +398,34 @@ class Session:
 
                     current = store.active(choice.record, "depth")
                     array = store.load_depth(choice.record, current) if current else None
-                parts.append(self.pose_finding(choice, pose_id, people, array,
-                                               force=fresh_pose))
+                text = self.pose_finding(choice, pose_id, people, array, force=fresh_pose)
+                if not whole:
+                    sampler = depth.sampler(array) if array is not None else None
+                    kept, left = pose.in_note(people)
+                    text = "\n".join(
+                        [text.split("\n", 1)[0]]
+                        + [pose.brief(found, number, sampler) for number, found in kept]
+                        + ([f"{len(left)} more, smaller."] if left else []))
+                parts.append(text)
             else:
                 parts.append(f"No person was found in {choice.word or 'the picture'}.")
         if made is not None:
-            parts.append(self.depth_finding(choice, depth_id, made, force=fresh_depth))
+            text = self.depth_finding(choice, depth_id, made, force=fresh_depth)
+            parts.append(text if whole else text.split(" Map ", 1)[0])
         if lift and pose_id and array is not None:
             parts.append(self._lift(choice, pose_id, depth_id, people, array, 1))
         return "\n".join(parts)
 
-    # -- the operations ------------------------------------------------------ #
-
-    def run(self, op: str, args: dict | None = None) -> str:
-        """One operation (§7), answered in words for the wire. A refusal is answered too,
-        in a sentence: the model is told why, and may try again."""
-        args = dict(args or {})
-        if self.left <= 0:
-            return f"[Deep vision: spatial] No spatial operations are left ({MAX_OPS} a message)."
-        self.left -= 1
-        self.used += 1
-        handler = getattr(self, f"_op_{op}", None) if op in OPS else None
-        if handler is None:
-            return f"[Deep vision: spatial] There is no operation called {op!r}."
-        try:
-            said = handler(args)
-        except Exception as error:
-            logger.info("Model Chain: deep vision — spatial %s could not be done (%s)", op,
-                        type(error).__name__)
-            said = f"That could not be done: {_sentence(error)}"
-        return f"[Deep vision: spatial {op}] {said}"
-
-    def _op_pose(self, args):
-        choice = self.picture(args)
-        identifier, people = self.pose(choice, fresh=bool(args.get("retry")))
-        if not identifier:
-            return f"No person was found in {choice.word or 'the picture'}."
-        array = self._array(choice)
-        return self.pose_finding(choice, identifier, people, array,
-                                 force=bool(args.get("retry")))
-
-    def _op_pose_detail(self, args):
-        import mc_spatial_pose as pose
-        import mc_spatial_store as store
-
-        choice = self.picture(args)
-        identifier = str(args.get("id") or store.active(choice.record, "pose"))
-        found = store.item(choice.record, identifier)
-        if found is None or found["kind"] != store.POSE:
-            raise SpatialError(f"There is no pose {identifier or ''} for that picture.")
-        people = pose.ordered(found["data"].get("people") or [])
-        number = int(args.get("person") or 1)
-        if not 1 <= number <= len(people):
-            raise SpatialError(f"Pose {identifier} has {len(people)} people.")
-        return pose.detail(people[number - 1], number)
-
-    def _array(self, choice):
-        import mc_spatial_store as store
-
-        current = store.active(choice.record, "depth")
-        return store.load_depth(choice.record, current) if current else None
-
-    def _op_depth(self, args):
-        choice = self.picture(args)
-        depth_id, array = self.depth(choice)
-        people = self._people_of(choice.record)
-        made = self.map(choice, depth_id, array, people, quality=str(args.get("quality") or ""),
-                        budget=int(args.get("budget") or 0))
-        text = self.depth_finding(choice, depth_id, made)
-        joints = _joint_depths(people, array)
-        return text + (("\n" + joints) if joints else "")
-
-    def _map_of(self, choice, args) -> tuple:
-        import mc_spatial_store as store
-
-        identifier = str(args.get("map") or store.active(choice.record, "map"))
-        found = store.load_map(choice.record, identifier) if identifier else None
-        if found is None:
-            raise SpatialError(f"There is no map {identifier or ''} for that picture; ask "
-                               "for depth first.")
-        depth_id = str(found.get("source") or "")
-        array = store.load_depth(choice.record, depth_id) if depth_id else None
-        if array is None:
-            raise SpatialError(f"The depth {depth_id} that map was made from is not kept.")
-        return identifier, found, array
-
-    def _op_depth_detail(self, args):
-        import mc_spatial_depth as depth
-
-        choice = self.picture(args)
-        _identifier, found, array = self._map_of(choice, args)
-        made = depth.detail(array, found, region=str(args.get("region") or ""),
-                            box=args.get("box"), quality=str(args.get("quality") or ""))
-        return depth.detail_text(made)
-
-    def _op_depth_at(self, args):
-        import mc_spatial_depth as depth
-        import mc_spatial_store as store
-
-        choice = self.picture(args)
-        identifier = str(args.get("depth") or store.active(choice.record, "depth"))
-        array = store.load_depth(choice.record, identifier) if identifier else None
-        if array is None:
-            raise SpatialError("There is no depth for that picture yet; ask for depth first.")
-        found = depth.depth_at(array, points=args.get("points"), line=args.get("line"),
-                               samples=int(args.get("samples") or 9), box=args.get("box"))
-        return f"Depth {identifier}, from the raw values (1 nearest): " + json.dumps(found)
-
-    def _op_depth_check(self, args):
-        import mc_spatial_depth as depth
-
-        choice = self.picture(args)
-        identifier, found, array = self._map_of(choice, args)
-        error = depth.measure(found, array)
-        regions = error.get("regions") or {}
-        worst = sorted(regions.items(), key=lambda pair: -(pair[1] or 0))[:12]
-        listed = ", ".join(f"{name} {value:.3f}" for name, value in worst if value is not None)
-        if error.get("rmse") is None:
-            return f"Map {identifier} could not be measured: its depth has no valid values."
-        top = error.get("worst")
-        named = f"{top[0]} ({top[1]:.3f})" if top else "none"
-        return (f"Map {identifier} against its raw depth: RMSE {error['rmse']:.3f}, worst "
-                f"region {named}. By region, worst first: {listed or 'nothing measured'}.")
-
-    def _op_depth_map_set(self, args):
-        import mc_spatial_depth as depth
-        import mc_spatial_store as store
-
-        choice = self.picture(args)
-        identifier, found, array = self._map_of(choice, args)
-        changes = args.get("changes") or []
-        new_id = store.next_id(choice.record, store.MAP, parent=identifier)
-        made = depth.apply_changes(found, changes, new_id)
-        made["error"] = depth.measure(made, array)
-        kept = store.add(choice.record, store.MAP, {"quality": made.get("quality"),
-                                                    "regions": len(made["regions"])},
-                         provenance={"changes": list(changes)[:64]},
-                         made_from={"depth": str(found.get("source") or "")},
-                         parent=identifier, active=True)
-        made["id"] = kept
-        store.save_map(choice.record, kept, made)
-        return depth.compact(made, choice.word, str(found.get("source") or ""))
-
-    def _op_depth_svg(self, args):
-        import mc_spatial_depth as depth
-        import mc_spatial_store as store
-
-        choice = self.picture(args)
-        identifier, found, _array = self._map_of(choice, args)
-        store.write_file(choice.record, f"{identifier}.svg", depth.svg(found))
-        return (f"The full SVG of map {identifier} was written to the picture's spatial data, "
-                "where the library's Spatial view shows it and can export it.")
+    # -- @deepvision.rotate -------------------------------------------------- #
 
     def _lift(self, choice, pose_id, depth_id, people, array, person: int) -> str:
+        import mc_spatial_geometry as geometry
+
+        identifier, skeleton = self._lifted(choice, pose_id, depth_id, people, array, person)
+        return geometry.skeleton_words(identifier, skeleton)
+
+    def _lifted(self, choice, pose_id, depth_id, people, array, person: int,
+                keep: bool = True) -> tuple:
         import mc_spatial_depth as depth
         import mc_spatial_geometry as geometry
         import mc_spatial_pose as pose
@@ -573,167 +433,156 @@ class Session:
 
         ordered = pose.ordered(people)
         if not 1 <= person <= len(ordered):
-            raise SpatialError(f"Pose {pose_id} has {len(ordered)} people.")
+            raise SpatialError(f"There {'is' if len(ordered) == 1 else 'are'} {len(ordered)} "
+                               f"{'person' if len(ordered) == 1 else 'people'} in that picture.")
         found = store.item(choice.record, pose_id) or {}
         aspect = float((found.get("data") or {}).get("aspect") or 1.0)
         skeleton = geometry.lift(ordered[person - 1],
                                  depth_at=depth.sampler(array) if array is not None else None,
                                  aspect=aspect)
         skeleton["person"] = person
-        identifier = store.add(choice.record, store.SKELETON, skeleton,
-                               provenance={"method": "geometric"},
-                               made_from={"pose": pose_id, "depth": depth_id})
-        self.last[choice.record] = identifier
-        return geometry.skeleton_words(identifier, skeleton)
+        if not keep:
+            return "", skeleton
+        return store.add(choice.record, store.SKELETON, skeleton,
+                         provenance={"method": "geometric"},
+                         made_from={"pose": pose_id, "depth": depth_id}), skeleton
 
-    def _op_lift(self, args):
+    def _in_use(self, choice):
+        """The version of the picture's pose in use, or ``None``."""
         import mc_spatial_store as store
 
-        choice = self.picture(args)
-        pose_id = str(args.get("pose") or "")
-        if pose_id:
-            found = store.item(choice.record, pose_id)
-            if found is None or found["kind"] != store.POSE:
-                raise SpatialError(f"There is no pose {pose_id} for that picture.")
-            people = list(found["data"].get("people") or [])
-        else:
+        view = store.active_item(choice.record, "view")
+        return view if view is not None and view.get("state") != store.OUTDATED else None
+
+    def poses_before(self) -> bool:
+        return any(self._in_use(choice) is not None for choice in self.choices)
+
+    def pose_question(self) -> str:
+        """What the model is asked for ``@deepvision.rotate``: the whole new pose at
+        once, each part where it ends up. Lists how each person stands now."""
+        import mc_spatial_geometry as geometry
+        import mc_spatial_pose as pose
+
+        lines = ["[Deep vision] The message asks for a new pose. Work out from it the whole "
+                 "pose the person ends up in, and give it once: it is made in 3D from the "
+                 "picture and answered in words for you to use. How they stand now:"]
+        again = anyone = False
+        for number, choice in enumerate(self.choices, 1):
             pose_id, people = self.pose(choice)
-        if not pose_id:
-            raise SpatialError("There is nobody in that picture to lift.")
-        depth_id = str(args.get("depth") or "")
-        array = store.load_depth(choice.record, depth_id) if depth_id else None
-        if array is None:
+            word = choice.word or f"picture {number}"
+            if not pose_id:
+                lines.append(f"- Picture {number} ({word}): no person was found.")
+                continue
+            anyone = True
             depth_id, array = self.depth(choice)
-        return self._lift(choice, pose_id, depth_id, people, array,
-                          int(args.get("person") or 1))
+            for person, _found in pose.in_note(people)[0]:
+                _id, now = self._lifted(choice, pose_id, depth_id, people, array, person,
+                                        keep=False)
+                lines.append(f"- Picture {number} ({word}), person {person}: body "
+                             f"{geometry.facing(now)}.")
+            view = self._in_use(choice)
+            if view is not None:
+                again = True
+                lines.append(f"  A pose worked out before, for person "
+                             f"{int(view['data'].get('person') or 1)}: body "
+                             f"{geometry.facing(view['data'])}; "
+                             f"{geometry.description(view['data'])}")
+        if not anyone:
+            raise SpatialError("No person was found in the picture.")
+        def choices_of(known):
+            return "; ".join(["keep", *known])
 
-    def _skeleton(self, choice, args) -> tuple:
-        """The skeleton or version an edit works on: ``id``, else the last this message
-        made for the picture, else the newest kept, else a lift of the active pose."""
-        import mc_spatial_store as store
+        # Every choice is listed: held to the schema alone, the model was given the nearest
+        # to a word it guessed ("from behind" came back half turned, 2026-12-23).
+        lines.append(
+            "Say keep for every part the message does not speak of: it stays as it is in the "
+            "picture. For the others choose where the part ends up, never a step toward it:\n"
+            f"- facing, where the body faces: {choices_of(geometry.FACINGS)}. image-left and "
+            "image-right are the picture's own sides; someone facing the camera has their own "
+            "left on image-right. A side view is a profile: image-left shows their left side, "
+            "image-right their right side. Seen from behind is back to the camera.\n"
+            f"- head, where they look: {choices_of(geometry.HEADS)}. ahead is where the body "
+            "faces; use it when the body turns, unless the message says where they look.\n"
+            f"- right_arm and left_arm, their own: {choices_of(geometry.ARM_POSES)}.\n"
+            f"- right_leg and left_leg, their own: {choices_of(geometry.LEG_POSES)}.\n"
+            f"- lean: {choices_of(geometry.LEANS)}.\n"
+            f"- stance, only when the message names one, for it replaces both arms and both "
+            f"legs: {choices_of(geometry.PRESETS)}.\n"
+            f"- camera, where it looks from: {choices_of(geometry.CAMERAS)}. One tilted "
+            "down looks from high.")
+        if self.degrees:
+            lines.append(f"- turn and degrees, only for a body the message turns by a number "
+                         "of degrees, from how they stand now: no; "
+                         f"{'; '.join(geometry.TURNS)}. Their own left and right are not the "
+                         "picture's. With a turn, facing is keep and head is ahead. A body "
+                         "turned with no number is facing, and turn is no.")
+        if again:
+            lines.append("start: last goes on from the pose worked out before, picture begins "
+                         "again from the picture.")
+        lines.append('Answer with the JSON alone. For "make her look up": ' + json.dumps(
+            dict({name: "keep" for name in pose_schema(1, again, self.degrees)["properties"]},
+                 picture=1, person=1, head="up",
+                 **({"turn": "no", "degrees": 0} if self.degrees else {}),
+                 **({"start": "last"} if again else {}))))
+        return "\n".join(lines)
 
-        identifier = str(args.get("id") or self.last.get(choice.record) or "")
-        if not identifier:
-            kept = [entry for entry in store.items(choice.record)
-                    if entry["kind"] in (store.SKELETON, store.VIEW)
-                    and entry.get("state") != store.OUTDATED]
-            identifier = kept[-1]["id"] if kept else ""
-        if not identifier:
-            self._op_lift({"picture": args.get("picture") or 1})
-            identifier = self.last.get(choice.record, "")
-        found = store.item(choice.record, identifier)
-        if found is None or found["kind"] not in (store.SKELETON, store.VIEW):
-            raise SpatialError(f"There is no skeleton or version {identifier} for that "
-                               "picture.")
-        return identifier, found
+    def repose(self, answer) -> tuple:
+        """Make the pose the model asked for and put it in use: ``(words, made)``, the
+        words for the wire and whether there is one. Never raises."""
+        try:
+            return self._repose(answer), True
+        except Exception as error:
+            logger.info("Model Chain: deep vision — the new pose could not be made (%s)",
+                        type(error).__name__)
+            return (f"[Deep vision: new pose] It could not be worked out: {_sentence(error)} "
+                    "Say so in your answer."), False
 
-    def _version(self, choice, parent: str, found: dict, made: dict, notes, changed: str,
-                 operation: dict) -> str:
-        import mc_spatial_geometry as geometry
-        import mc_spatial_store as store
-
-        made_from = dict(found.get("made_from") or {})
-        identifier = store.add(choice.record, store.VIEW, made,
-                               provenance={"operations": [operation]},
-                               made_from=made_from, parent=parent)
-        self.last[choice.record] = identifier
-        return geometry.answer(identifier, parent, changed, made, notes)
-
-    def _op_turn(self, args):
-        import mc_spatial_geometry as geometry
-
-        choice = self.picture(args)
-        parent, found = self._skeleton(choice, args)
-        of = str(args.get("of") or "body")
-        degrees = float(args.get("degrees") or 0.0)
-        made, notes = geometry.turn(found["data"], of=of, degrees=degrees,
-                                    axis=str(args.get("axis") or "y"),
-                                    relative=args.get("relative", True) is not False)
-        return self._version(choice, parent, found, made, notes,
-                             f"turned the {of} {degrees:g}°", {"op": "turn", **args})
-
-    def _op_limb(self, args):
-        import mc_spatial_geometry as geometry
-
-        choice = self.picture(args)
-        parent, found = self._skeleton(choice, args)
-        which = str(args.get("limb") or "")
-        action = str(args.get("action") or "")
-        if which not in LIMBS or action not in ACTIONS:
-            raise SpatialError("limb is r_arm, l_arm, r_leg, l_leg or head; action is "
-                               + ", ".join(ACTIONS) + ".")
-        degrees = float(args.get("degrees") if args.get("degrees") is not None else 45.0)
-        made, notes = geometry.limb(found["data"], which, action, degrees)
-        return self._version(choice, parent, found, made, notes,
-                             f"{action} the {which.replace('_', ' ')} {degrees:g}°",
-                             {"op": "limb", **args})
-
-    def _op_preset(self, args):
-        import mc_spatial_geometry as geometry
-
-        choice = self.picture(args)
-        parent, found = self._skeleton(choice, args)
-        name = str(args.get("name") or "")
-        made, notes = geometry.preset(found["data"], name)
-        return self._version(choice, parent, found, made, notes,
-                             f"the {name.replace('_', ' ')} preset", {"op": "preset", **args})
-
-    def _op_camera(self, args):
-        import mc_spatial_geometry as geometry
-
-        choice = self.picture(args)
-        parent, found = self._skeleton(choice, args)
-        changes = {key: args[key] for key in ("orbit", "distance", "height", "target", "roll",
-                                              "fov", "focal_mm", "projection", "fisheye_k",
-                                              "relative") if key in args}
-        if not changes:
-            raise SpatialError("Say what the camera does: orbit, distance, height, target, "
-                               "roll, fov or focal_mm, projection or fisheye_k.")
-        made, notes = geometry.camera(found["data"], changes)
-        moved = ", ".join(key for key in changes if key != "relative")
-        return self._version(choice, parent, found, made, notes, f"moved the camera ({moved})",
-                             {"op": "camera", **args})
-
-    def _op_view(self, args):
-        import mc_spatial_geometry as geometry
-        import mc_spatial_store as store
-
-        choice = self.picture(args)
-        identifier = str(args.get("id") or "")
-        found = store.item(choice.record, identifier)
-        if found is None or found["kind"] not in (store.SKELETON, store.VIEW):
-            raise SpatialError(f"There is no skeleton or version {identifier} for that "
-                               "picture.")
-        state = " It is outdated: the pose it was made from is no longer the active one." \
-            if found.get("state") == store.OUTDATED else ""
-        return geometry.answer(identifier, found.get("parent") or identifier,
-                               "as it was kept", found["data"]) + state
-
-    def _op_use(self, args):
+    def _repose(self, answer) -> str:
         import mc_spatial_geometry as geometry
         import mc_spatial_pose as pose
         import mc_spatial_store as store
 
-        choice = self.picture(args)
-        identifier = str(args.get("id") or self.last.get(choice.record) or "")
-        found = store.item(choice.record, identifier)
-        if found is None or found["kind"] != store.VIEW:
-            raise SpatialError(f"There is no version {identifier} for that picture to use.")
-        store.make_active(choice.record, identifier)
-        person = geometry.as_person(found["data"])
-        text = pose.note_text(identifier, choice.word, [person], view=identifier)
+        change = read_pose(answer)
+        if change is None:
+            raise SpatialError("The new pose could not be read.")
+        choice = self.picture(change)
+        pose_id, people = self.pose(choice)
+        if not pose_id:
+            raise SpatialError(f"No person was found in {choice.word or 'the picture'}.")
+        person = _whole(change.get("person")) or 1
+        view = self._in_use(choice) if change.get("start") == "last" else None
+        if view is not None:
+            parent, skeleton = view["id"], view["data"]
+            made_from = dict(view.get("made_from") or {})
+        else:
+            depth_id, array = self.depth(choice)
+            parent, skeleton = self._lifted(choice, pose_id, depth_id, people, array, person)
+            made_from = {"pose": pose_id, "depth": depth_id}
+        made, said, notes = geometry.repose(skeleton, change)
+        identifier = store.add(choice.record, store.VIEW, made,
+                               provenance={"operations": [dict(change, op="pose")]},
+                               made_from=made_from, parent=parent, active=True)
+        who = f"person {made.get('person') or person} of {choice.word or 'the picture'}"
+        words = " ".join(said) + ("" if not notes else " " + "; ".join(notes).capitalize() + ".")
+        text = (pose.note_text(identifier, choice.word, [geometry.as_person(made)],
+                               view=identifier)
+                + f"\nThe new pose asked for, of {who}: {words}")
         self.findings.append((choice.record, choice.word, POSE, text,
                               {"id": identifier, "short": f"Pose view {identifier} of "
                                f"{choice.word or 'the picture'}, estimated.", "view": True}))
-        return (f"Version {identifier} is now the one the next layout and prompt of "
-                f"{choice.word or 'the picture'} use.\n{text}")
+        whole = [line for line in said if line.startswith(("Body:", "Head:", "Camera:"))]
+        whole.append("Pose: " + geometry.description(made))
+        if notes:
+            whole.append("; ".join(notes).capitalize() + ".")
+        return (f"[Deep vision: new pose] Made for {who}, estimated in 3D from the picture:\n"
+                + "\n".join(whole))
 
     # -- for .layout -------------------------------------------------------- #
 
     def people_boxes(self, choice) -> list:
         """The boxes of the people a ``.layout`` of ``choice`` puts in as its characters,
-        left to right: the active view's projected person when one is in use, else the
-        active pose's people (§9)."""
+        left to right: the active pose's people, the one a version in use is of as that
+        version has them (§9)."""
         return [entry["box"] for entry in self._laid_out(choice.record)]
 
     def people_parts(self, choice) -> list:
@@ -747,15 +596,24 @@ class Session:
         import mc_spatial_pose as pose
         import mc_spatial_store as store
 
+        current = store.active_item(record, "pose")
+        aspect = float(((current or {}).get("data") or {}).get("aspect") or 1.0)
+        people = [{"box": list(found["box"]), "parts": pose.part_boxes(found, aspect)}
+                  for found in pose.ordered(self._people_of(record))]
         view = store.active_item(record, "view")
         if view is not None and view.get("state") != store.OUTDATED:
             found = geometry.as_person(view["data"])
             aspect = float(view["data"].get("aspect") or 1.0)
-            return [{"box": list(found["box"]), "parts": pose.part_boxes(found, aspect)}]
-        current = store.active_item(record, "pose")
-        aspect = float(((current or {}).get("data") or {}).get("aspect") or 1.0)
-        return [{"box": list(found["box"]), "parts": pose.part_boxes(found, aspect)}
-                for found in pose.ordered(self._people_of(record))]
+            posed = {"box": list(found["box"]), "parts": pose.part_boxes(found, aspect)}
+            # The person posed takes their own place among the people of the picture, who
+            # stay in it (2026-12-23): a layout had that one person alone.
+            number = int(view["data"].get("person") or 1)
+            if number <= len(people):
+                people[number - 1] = posed
+            else:
+                people = [posed]
+            people.sort(key=lambda entry: (entry["box"][0] + entry["box"][2]) / 2)
+        return people
 
 
 # ------------------------------------------------------------ the inspector --
@@ -1038,27 +896,30 @@ def _aspect(found: dict) -> float:
         return 1.0
 
 
-def _joint_depths(people: list, array) -> str:
-    """Depth at each person's joints (``depth``'s answer, §7)."""
-    import mc_spatial_depth as depth
-    import mc_spatial_pose as pose
+def _whole(value) -> int:
+    try:
+        return max(int(value), 0)
+    except (TypeError, ValueError):
+        return 0
 
-    if array is None or not people:
-        return ""
-    read = depth.sampler(array)
-    lines = []
-    for number, found in pose.in_note(people)[0]:
-        values = []
-        for name in pose.NOTE_JOINTS:
-            x, y, score = pose.point(found, name)
-            if score < pose.SEEN:
-                continue
-            value = read(x, y)
-            if math.isfinite(value):
-                values.append(f"{name} {value:.2f}")
-        if values:
-            lines.append(f"Person {number}'s joints' depth: " + ", ".join(values) + ".")
-    return "\n".join(lines)
+
+def read_pose(answer) -> dict | None:
+    """The new pose a model answered (:func:`pose_schema`), or ``None``. Read as a server
+    that ignored the schema may answer: the first object that holds a part of a pose."""
+    text = str(answer or "")
+    for at, letter in enumerate(text):
+        if letter != "{":
+            continue
+        try:
+            found, _ = json.JSONDecoder().raw_decode(text, at)
+        except ValueError:
+            continue
+        if isinstance(found, dict) and set(found) & {"facing", "stance", "turn", "lean", "head",
+                                                     "right_arm", "left_arm", "right_leg",
+                                                     "left_leg", "camera"}:
+            known = pose_schema(1, True, True)["properties"]
+            return {name: value for name, value in found.items() if name in known}
+    return None
 
 
 def _sentence(error) -> str:
@@ -1148,7 +1009,8 @@ def fit_layout(layout: dict, people: list) -> dict:
     return made
 
 
-__all__ = ["DEPTH", "DEPTH_RETRIES", "FINDING_TOOLS", "MAX_OPS", "OFF_STATUS", "OPS", "POSE",
-           "POSE_RETRIES", "RECIPES", "RETRIES", "SPATIAL", "Session", "SpatialError",
-           "TOOL_WORDS", "args_schema", "choose", "default_quality", "enabled", "fit_layout",
-           "inspect", "lift_active", "next_attempt", "retry", "set_enabled", "set_quality"]
+__all__ = ["DEPTH", "DEPTH_RETRIES", "FINDING_TOOLS", "OFF_STATUS", "POSE", "POSE_RETRIES",
+           "POSE_TOKENS", "POSING", "RECIPES", "RETRIES", "SPATIAL", "Session",
+           "SpatialError", "choose", "default_quality", "enabled", "fit_layout", "inspect",
+           "lift_active", "next_attempt", "pose_format", "pose_schema", "read_pose", "retry",
+           "set_enabled", "set_quality"]

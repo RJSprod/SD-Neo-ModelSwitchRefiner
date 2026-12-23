@@ -399,9 +399,8 @@ its macros make, left to right.
 
 - Write `@deepvision` anywhere in your message. Before it answers, the model looks
   closer at the picture.
-- It chooses how to look, and may look several times. It can enlarge a part,
-  look over every part, compare two pictures, measure colours, or take a frame of
-  a video.
+- It chooses all its looks at once. It can enlarge a part, measure colours,
+  compare two pictures, or take a frame of a video.
 - Name one to choose it: `@deepvision.zoom`, `@deepvision.scan`,
   `@deepvision.compare`, `@deepvision.colors` or `@deepvision.frame`.
 - `@deepvision.check` looks for what went wrong in a made picture: hands, faces,
@@ -413,21 +412,23 @@ its macros make, left to right.
   `@deepvision.layout @krea.scene the layout of image 1 with the knight of image 2`.
 - With **BBox** off, nothing is made from the layout.
 - It looks at the picture you attached, the `@image.3` you name, or else the newest.
-- You don't see what it looked at. What it found is added to that picture's note.
+- You don't see what it looked at. After the reply, what it found joins that
+  picture's note.
 - An NVIDIA card allows 4 looks a message, the Intel GPU 2, the processor 1.
 - The status line says what it is doing, such as *Deep vision: zooming in…*.
 
 ## Pose and depth: Enhanced deep vision
 
 - Turn it on in **⚙** Settings, under **Enhanced deep vision**. It is off until you do.
-- **Set up** installs what it needs in one press, about 330 MB once. Then it turns itself on.
-- On, every `@deepvision` also works out each person's pose and the picture's depth. Both go into the picture's note.
+- **Set up** installs what it needs, about 330 MB once. Then it turns itself on.
+- On, `@deepvision` also works out each person's pose and the picture's depth. Both go into the picture's note.
 - Your later prompts, normal or BBox, use them. `@deepvision.layout` boxes the people it found.
-- `@deepvision.pose`, `@deepvision.depth` and `@deepvision.spatial` bring a picture's note up to date. `spatial` adds each person in 3D.
+- `@deepvision.rotate` turns a person or gives them a new pose: `@deepvision.rotate her to the side, right arm up`. Only this does.
+- `@deepvision.pose`, `@deepvision.depth` and `@deepvision.spatial` update a picture's note. `pose` also ends a new pose.
 - **Depth map detail** in Settings is how much of the depth map a note keeps.
 - **Spatial** on a row of **Picture notes…** shows the pose, the depth and the 3D skeleton. Drag the skeleton to turn it.
-- There you can try again at other settings, then **Make active** the one you like.
-- Off, `@deepvision` works as before. The notes keep what was found, but no prompt carries it.
+- There you can try other settings, then **Make active** one.
+- Off, the notes keep what was found, but no prompt carries it.
 
 ## Counting a prompt: @token
 

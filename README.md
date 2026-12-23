@@ -4052,11 +4052,12 @@ macro's name, and the room's @ list offers it.
 
 **@deepvision** (2026-12-15: "what if there is image of a guy wearing a red hat. The first
 pass doesnt see it's design well, so i say "@deepvision tell me about that red hat"").
-Anywhere in a message in a Conversation+ thread -- elsewhere it is a word -- it has the model look closer before it answers, in
-rounds: asked in a fixed JSON form what it saw and what to look at next, it chooses a
-**zoom** of a box (0--1000), a **scan** of the whole picture in parts, **compare** two
-pictures, **colors** measured in a box, or a **frame** of a video, each made here from the
-picture as you attached it and shown to it in full detail -- 4 looks a message on an NVIDIA
+Anywhere in a message in a Conversation+ thread -- elsewhere it is a word -- it has the model look closer before it answers. It is asked once, in a fixed
+JSON form, for every look it wants, or none (2026-12-23: "going back and forth between the LLM
+is slow"): a **zoom** of a box (0--1000), **compare** two pictures, **colors** measured in a
+box, a **frame** of a video, or, when you or a recipe ask for it, a **scan** of the whole
+picture in parts. They are made here from the picture as you attached it and shown to it
+together in full detail, and it answers -- 4 looks a message on an NVIDIA
 card, 2 on the Intel GPU, 1 on the processor, four minutes at most. `@deepvision.zoom` and
 the rest offer one tool; `@deepvision.check` looks for what went wrong in a made picture and
 `@deepvision.layout` writes a BBox layout, asked on its own in a fixed JSON form, and keeps it
@@ -4071,8 +4072,8 @@ is first asked, in a fixed JSON form, whether your message asks for a picture to
 with which of your macros that take a layout (*Deep vision: choosing a macro…*; "When I use
 layout, I'm often intending to make an image right away"), and may choose none. With BBox off
 nothing is made from it. You never see the looks, and the
-reply's slot is not saved with them; what it saw is kept in the picture's note, and a later
-prompt has it with your message while that picture is in play (*Notes only while their
+reply's slot is not saved with them; once the reply is shown the model writes what each look showed into the picture's note, and
+a later prompt has it with your message while that picture is in play (*Notes only while their
 picture is in play*, above), or when the model looks its notes up. The status line says *Deep vision: zooming
 in…* and the like.
 
@@ -4100,9 +4101,14 @@ person's box, and the boxes of their head, body, arms and legs measured from the
 (the head round the face, the body from the shoulders to the hips, each arm and leg along
 its joints and on past the wrist for the hand and the ankle for the foot), the model writing
 only what is in them and boxing itself a part the pose could not see.
-`@deepvision.pose`, `.depth` and `.spatial` (the last adds each person in 3D) bring a
-picture's note up to date, and inside its rounds the model may turn a person, change a limb
-or the camera, and ask for exact depths. **Depth map detail** (Compact by default, Standard
+`@deepvision.pose`, `.depth` and `.spatial` (the last adds each person in 3D) bring a picture's note up to date and are answered from it with nothing asked first.
+`@deepvision.rotate`, and only that ("i don't want the LLM to call it always, or call it by
+mistake"), gives a person of the picture a new pose in 3D: the model says the whole pose once
+-- which way they face, how they lean, the head, each arm and leg, the camera -- the skeleton
+is worked out here, and the answer or the prompt it writes is held to what came out. Later
+prompts and layouts in that thread have it until `@deepvision.pose` brings back the
+picture's own; `@deepvision.rotate @deepvision.layout` does one, then the other. It needs a
+picture with a person in it. **Depth map detail** (Compact by default, Standard
 or Detailed) is how much of the map goes in a note. Everything spatial is kept beside the
 notes (`<LLM data root>/spatial/`), the raw depth too; a newer pose or map supersedes the
 older one in that thread's note. **Spatial** on a row of **Picture notes** shows it: the

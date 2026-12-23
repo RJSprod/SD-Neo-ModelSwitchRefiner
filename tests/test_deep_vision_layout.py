@@ -77,12 +77,12 @@ class TestTheAsk:
 
         def ask(messages, fields):
             asked.append((messages, fields))
-            return (queue.pop(0) if queue else '{"saw": "", "next": "answer"}'), ""
+            return (queue.pop(0) if queue else '{"looks": []}'), ""
         return ask, asked
 
     def test_the_layout_is_asked_on_its_own_and_kept_as_a_finding(self, tmp_path):
         wire = [{"role": "user", "content": "@deepvision.layout"}]
-        ask, asked = self.answers({"saw": "", "next": "answer"}, LAYOUT)
+        ask, asked = self.answers({"looks": []}, LAYOUT)
         messages, record = deep.rounds(wire, [candidate(tmp_path)], deep.LAYOUT, ask, left=2)
         assert record.recipe == deep.LAYOUT and record.layout["items"] == LAYOUT["items"]
         assert asked[-1][1]["response_format"]["json_schema"]["name"] == "deep_vision_layout"
@@ -96,7 +96,7 @@ class TestTheAsk:
 
     def test_the_rounds_hand_the_answer_the_macro(self, tmp_path):
         wire = [{"role": "user", "content": "@deepvision.layout @krea.scene"}]
-        ask, asked = self.answers({"saw": "", "next": "answer"}, LAYOUT)
+        ask, asked = self.answers({"looks": []}, LAYOUT)
         messages, record = deep.rounds(wire, [candidate(tmp_path)], deep.LAYOUT, ask,
                                        left=2, macro="krea.scene")
         assert "the subject of another" in json.dumps(asked[-1][0])
@@ -106,16 +106,17 @@ class TestTheAsk:
 
     def test_after_a_look_the_layout_is_still_asked(self, tmp_path):
         wire = [{"role": "user", "content": "@deepvision.layout"}]
-        ask, asked = self.answers({"saw": "", "next": "scan", "picture": 1},
-                                  {"saw": "a knight", "next": "answer"}, LAYOUT)
+        ask, asked = self.answers({"looks": [{"tool": "scan", "picture": 1}]}, LAYOUT)
         messages, record = deep.rounds(wire, [candidate(tmp_path)], deep.LAYOUT, ask, left=2)
         assert record.looks == 1 and record.layout is not None
-        assert [finding[2] for finding in record.findings] == ["scan", deep.LAYOUT]
+        assert len(asked) == 2, "the looks, then the layout"
+        assert [finding[2] for finding in record.findings] == [deep.LAYOUT]
+        assert [shown[2] for shown in record.shown] == ["scan"]
         assert "write no JSON" in messages[-1]["content"]
 
     def test_no_layout_read_still_asks_for_words(self, tmp_path):
         wire = [{"role": "user", "content": "@deepvision.layout"}]
-        ask, _asked = self.answers({"saw": "", "next": "answer"}, "not json")
+        ask, _asked = self.answers({"looks": []}, "not json")
         messages, record = deep.rounds(wire, [candidate(tmp_path)], deep.LAYOUT, ask, left=2)
         assert record.layout is None and record.findings == []
         assert "Write no JSON" in json.dumps(messages[-1])
@@ -212,18 +213,18 @@ class TestWhatIsKept:
 
         def ask(messages, fields):
             asked.append(fields)
-            return queue.pop(0) if queue else ('{"saw": "", "next": "answer"}', "")
+            return queue.pop(0) if queue else ('{"looks": []}', "")
         return ask, asked
 
     def test_a_failed_ask_keeps_no_layout(self, tmp_path):
         wire = [{"role": "user", "content": "@deepvision.layout"}]
-        ask, _ = self.answers(('{"saw": "", "next": "answer"}', ""), (json.dumps(LAYOUT), "slow"))
+        ask, _ = self.answers(('{"looks": []}', ""), (json.dumps(LAYOUT), "slow"))
         _m, record = deep.rounds(wire, [candidate(tmp_path)], deep.LAYOUT, ask, left=2)
         assert record.layout is None and record.findings == []
 
     def test_a_refused_schema_is_asked_again_with_the_length_alone(self, tmp_path):
         wire = [{"role": "user", "content": "@deepvision.layout"}]
-        ask, asked = self.answers(('{"saw": "", "next": "answer"}', ""), ("", "failed"),
+        ask, asked = self.answers(('{"looks": []}', ""), ("", "failed"),
                                   (json.dumps(LAYOUT), ""))
         _m, record = deep.rounds(wire, [candidate(tmp_path)], deep.LAYOUT, ask, left=2)
         assert asked[-1] == {"max_tokens": deep.LAYOUT_TOKENS}
@@ -256,7 +257,7 @@ class TestAMacroChosenForTheLayout:
 
         def ask(messages, fields):
             asked.append((messages, fields))
-            answer = queue.pop(0) if queue else '{"saw": "", "next": "answer"}'
+            answer = queue.pop(0) if queue else '{"looks": []}'
             return (answer, "") if isinstance(answer, str) else answer
         return ask, asked
 
@@ -264,7 +265,7 @@ class TestAMacroChosenForTheLayout:
         return [{"role": "user", "content": text}]
 
     def test_the_model_chooses_one_and_the_layout_is_written_for_it(self, tmp_path):
-        ask, asked = self.answers({"saw": "", "next": "answer"}, {"make": "krea.scene"}, LAYOUT)
+        ask, asked = self.answers({"looks": []}, {"make": "krea.scene"}, LAYOUT)
         messages, record = deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask,
                                        left=2, macros=self.MACROS)
         choice = asked[1]
@@ -279,7 +280,7 @@ class TestAMacroChosenForTheLayout:
 
     def test_the_layout_follows_the_rule_of_the_macro_it_is_for_alone(self, tmp_path):
         for made, said in (("moss.photo", True), ("krea.scene", False)):
-            ask, asked = self.answers({"saw": "", "next": "answer"}, {"make": made}, LAYOUT)
+            ask, asked = self.answers({"looks": []}, {"make": made}, LAYOUT)
             deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask, left=2,
                         macros=self.MACROS, rules={"moss.photo": "Never say how she looks."})
             words = json.dumps(asked[2][0])
@@ -287,7 +288,7 @@ class TestAMacroChosenForTheLayout:
             assert "Never say how she looks." not in json.dumps(asked[1][0])
 
     def test_a_named_macros_rule_is_given_too(self, tmp_path):
-        ask, asked = self.answers({"saw": "", "next": "answer"}, LAYOUT)
+        ask, asked = self.answers({"looks": []}, LAYOUT)
         deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask, left=2,
                     macro="ada", rules={"ada": "Never say how she looks."})
         assert "Never say how she looks." in json.dumps(asked[1][0])
@@ -324,7 +325,7 @@ class TestAMacroChosenForTheLayout:
         assert seen["rules"] == handed
 
     def test_none_chosen_keeps_the_layout_in_the_note_alone(self, tmp_path):
-        ask, asked = self.answers({"saw": "", "next": "answer"}, {"make": ""}, LAYOUT)
+        ask, asked = self.answers({"looks": []}, {"make": ""}, LAYOUT)
         messages, record = deep.rounds(self.wire("@deepvision.layout what is where?"),
                                        [candidate(tmp_path)], deep.LAYOUT, ask, left=2,
                                        macros=self.MACROS)
@@ -333,7 +334,7 @@ class TestAMacroChosenForTheLayout:
         assert "@" not in messages[-1]["content"]
 
     def test_a_refused_schema_is_asked_again_with_the_length_alone(self, tmp_path):
-        ask, asked = self.answers({"saw": "", "next": "answer"}, ("", "failed"),
+        ask, asked = self.answers({"looks": []}, ("", "failed"),
                                   '{"make": "@moss.photo"}', LAYOUT)
         _m, record = deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask, left=2,
                                  macros=self.MACROS)
@@ -342,7 +343,7 @@ class TestAMacroChosenForTheLayout:
 
     def test_a_failed_choice_makes_nothing(self, tmp_path):
         # An answer that came too late is not taken, whatever it says.
-        ask, _asked = self.answers({"saw": "", "next": "answer"},
+        ask, _asked = self.answers({"looks": []},
                                    ('{"make": "krea.scene"}', "slow"), LAYOUT)
         _m, record = deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask, left=2,
                                  macros=self.MACROS)
@@ -350,7 +351,7 @@ class TestAMacroChosenForTheLayout:
 
     def test_no_question_with_a_macro_named_or_none_offered(self, tmp_path):
         for given in ({"macro": "krea.scene", "macros": self.MACROS}, {"macros": ()}):
-            ask, asked = self.answers({"saw": "", "next": "answer"}, LAYOUT)
+            ask, asked = self.answers({"looks": []}, LAYOUT)
             deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask, left=2, **given)
             names = [fields.get("response_format", {}).get("json_schema", {}).get("name")
                      for _messages, fields in asked]

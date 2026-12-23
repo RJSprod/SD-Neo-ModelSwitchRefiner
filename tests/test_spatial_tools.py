@@ -1,5 +1,5 @@
 """Enhanced deep vision inside ``@deepvision``: the switch, one message's spatial work, the
-notes it grows and the rounds it runs in (docs/30-spatial.md §4, §6.6, §7, §9, §9.1).
+notes it grows and the looks it comes before (docs/30-spatial.md §4, §6.6, §7, §9, §9.1, §16).
 
 "I should be able to say @deepvision and the LLM uses all these tools to build the
 enhanced image notes context. The LLM uses that context to create prompts, either normal
@@ -129,7 +129,7 @@ class TestPrepare:
 
         assert runtime.calls == ["depth", "pose"]
         assert "Pose p1 (current) of @image.1" in said and "Person 1, box" in said
-        assert "Depth d1 (current) of @image.1" in said and "Map m1, compact" in said
+        assert "Depth d1 (current) of @image.1" in said
         assert "0-1000 across and down" in said and "1 nearest" in said
         assert store.active(RECORD, "pose") == "p1" and store.active(RECORD, "depth") == "d1"
         assert store.active(RECORD, "map") == "m1"
@@ -137,15 +137,27 @@ class TestPrepare:
         again = Runtime()
         repeated = session(tmp_path, again).prepare()
         assert again.calls == [], "read from the sidecar"
-        assert "Pose p1 (current)" in repeated and "Map m1" in repeated
+        assert repeated == said
+
+    def test_the_wire_has_it_short_and_the_note_all_of_it(self, sidecar, tmp_path):
+        """2026-12-23: the map's outlines were two thirds of what the model read before
+        each look."""
+        made = session(tmp_path)
+        said = made.prepare()
+        whole = {found[2]: found[3] for found in made.findings}
+
+        assert "Joints:" not in said and "path=" not in said and "Map m1" not in said
+        assert ", depth ." in said and "Head: " in said and "nearest" in said
+        assert "Joints:" in whole["pose"] and "path=" in whole["depth"]
+        assert "Joints:" in session(tmp_path).prepare(tools.POSE), "asked for by name"
+        assert "path=" in session(tmp_path).prepare(tools.DEPTH)
 
     def test_the_depth_by_part_goes_in_the_note_and_never_in_the_sidecar(self, sidecar,
                                                                          tmp_path):
         """2026-12-18: "it should go into the notes, not the sidecar"."""
         found = session(tmp_path)
-        said = found.prepare()
+        found.prepare()
 
-        assert "Depth by part: head " in said
         [pose_note] = [text for _record, _word, tool, text, _mark in found.findings
                        if tool == tools.POSE]
         assert "Depth by part: head " in pose_note
@@ -239,77 +251,102 @@ class TestPrepare:
         assert made.choices == [] and made.prepare() == ""
 
 
-# ------------------------------------------------------------------ operations --
+# ------------------------------------------------------------ @deepvision.rotate --
 
-class TestOperations:
+KEEP = {"picture": 1, "person": 1, "stance": "keep", "facing": "keep",
+        "lean": "keep", "head": "keep", "right_arm": "keep", "left_arm": "keep",
+        "right_leg": "keep", "left_leg": "keep", "camera": "keep"}
+
+
+def pose_of(**changes):
+    return json.dumps(dict(KEEP, **changes))
+
+
+class TestTheNewPose:
     @pytest.fixture
     def made(self, sidecar, tmp_path):
         found = session(tmp_path)
         found.prepare()
         return found
 
-    def test_every_answer_is_marked_and_a_refusal_is_a_sentence(self, made):
-        assert made.run("nothing").startswith("[Deep vision: spatial] There is no operation")
-        said = made.run("pose_detail", {"picture": 3})
-        assert said.startswith("[Deep vision: spatial pose_detail] That could not be done:")
-        assert "There is no picture 3 here" in said
+    def test_the_schema_holds_the_positions_and_every_part_is_answered(self):
+        import mc_spatial_geometry as geometry
 
-    def test_pose_detail_gives_every_point(self, made):
-        said = made.run("pose_detail", {"person": 1})
-        assert "points with scores" in said and "r_ear" in said
+        schema = tools.pose_schema(2)
+        assert set(schema["required"]) == set(schema["properties"]) == set(KEEP)
+        assert schema["properties"]["facing"]["enum"] == ["keep", *geometry.FACINGS]
+        assert schema["properties"]["left_arm"]["enum"] == ["keep", *geometry.ARM_POSES]
+        assert schema["properties"]["picture"]["maximum"] == 2
+        assert "start" in tools.pose_schema(1, again=True)["required"]
+        assert {"turn", "degrees"} <= set(tools.pose_schema(1, degrees=True)["required"])
 
-    def test_depth_at_reads_the_raw_values(self, made):
-        said = made.run("depth_at", {"points": [[500, 900]]})
-        assert said.startswith("[Deep vision: spatial depth_at] Depth d1, from the raw values")
+    def test_the_question_says_how_each_stands_now(self, made):
+        asked = made.pose_question()
+        assert "- Picture 1 (@image.1), person 1: body facing the camera." in asked
+        assert "start:" not in asked and "worked out before" not in asked
+        for field in tools.pose_schema(1)["properties"].values():
+            for choice in field.get("enum", ()):
+                assert choice in asked, "the model sees every choice it is held to"
+        assert store.items(RECORD, store.SKELETON) == [], "asking keeps nothing"
 
-    def test_depth_check_measures_the_map(self, made):
-        said = made.run("depth_check", {})
-        assert "Map m1 against its raw depth: RMSE" in said and "worst region" in said
-
-    def test_depth_map_set_keeps_a_version(self, made):
-        last = store.load_map(RECORD, "m1")["regions"][-1]["id"]
-        said = made.run("depth_map_set", {"changes": [f"remove {last}"]})
-
-        assert "m1.e1" in said and store.active(RECORD, "map") == "m1.e1"
-        assert store.item(RECORD, "m1.e1")["parent"] == "m1"
-
-    def test_depth_svg_is_written_beside_the_map(self, made):
-        said = made.run("depth_svg", {})
-        assert "written to the picture's spatial data" in said
-        assert store.file_of(RECORD, "m1.svg") is not None
-
-    def test_turn_limb_preset_and_camera_make_versions_of_the_lift(self, made):
-        assert "Skeleton s1" in made.run("lift", {})
-        assert "Version v1 (from s1)" in made.run("turn", {"of": "body", "degrees": 45})
-        assert "Version v2 (from v1)" in made.run("limb", {"limb": "r_arm",
-                                                            "action": "raise",
-                                                            "degrees": 90})
-        assert "Version v3 (from v2)" in made.run("preset", {"name": "t_pose"})
-        assert "Version v4 (from v3)" in made.run("camera", {"orbit": [30, 0]})
-        assert "Version v1" in made.run("view", {"id": "v1"})
-
-    def test_a_turn_without_a_lift_lifts_first(self, made):
-        said = made.run("turn", {"degrees": 20})
-        assert "Version v1 (from s1)" in said
-
-    def test_use_makes_a_version_the_next_layouts_and_notes_it(self, made):
-        made.run("turn", {"degrees": 30})
-        said = made.run("use", {"id": "v1"})
-
-        assert "Version v1 is now the one the next layout and prompt" in said
+    def test_it_is_made_once_said_and_put_in_use(self, made):
+        said, done = made.repose(pose_of(facing="image-right, profile",
+                                         right_arm="raised straight up"))
+        assert done is True
+        assert said.startswith("[Deep vision: new pose] Made for person 1 of @image.1")
+        assert "Body: facing image-right (their left), profile." in said
+        assert "right arm: raised straight up" in said and "left hand on hip" in said, "all of it"
         assert store.active(RECORD, "view") == "v1"
+        assert store.item(RECORD, "v1")["parent"] == "s1"
         marked = made.findings[-1]
         assert marked[2] == "pose" and marked[4]["view"] is True
-        assert "(view v1)" in marked[3]
-        assert len(made.people_boxes(made.choices[0])) == 1
+        assert "(view v1)" in marked[3] and "The new pose asked for" in marked[3]
 
-    def test_without_a_view_the_layout_s_people_are_the_pose_s(self, made):
+    def test_the_next_goes_on_from_the_last_when_asked_to(self, made):
+        made.repose(pose_of(right_arm="raised straight up"))
+        asked = made.pose_question()
+        assert "A pose worked out before, for person 1" in asked and "start: last" in asked
+        assert made.poses_before() is True
+
+        said, _done = made.repose(pose_of(start="last", left_arm="hand on hip"))
+        assert "right arm: raised straight up" in said and "left arm: hand on hip" in said
+        assert store.item(RECORD, "v2")["parent"] == "v1"
+        said, _done = made.repose(pose_of(start="picture", left_arm="hand on hip"))
+        assert "raised straight up" not in said
+
+    @pytest.mark.parametrize("answer, why", [
+        ("no idea", "The new pose could not be read."),
+        (pose_of(), "Nothing was changed"),
+        (pose_of(picture=3, head="up"), "There is no picture 3 here"),
+        (pose_of(person=4, head="up"), "There is 1 person in that picture."),
+        (pose_of(left_arm="somewhere"), "left arm is keep or one of:")])
+    def test_one_that_cannot_be_made_is_said_in_a_sentence(self, made, answer, why):
+        said, done = made.repose(answer)
+        assert done is False and why in said and "Say so in your answer." in said
+        assert store.active(RECORD, "view") == ""
+
+    def test_nobody_in_the_picture_is_a_refusal_before_any_question(self, sidecar, tmp_path):
+        made = session(tmp_path, Runtime(people=0))
+        with pytest.raises(tools.SpatialError, match="No person was found"):
+            made.pose_question()
+
+    def test_a_layout_has_the_person_posed_among_the_others(self, sidecar, tmp_path):
+        """2026-12-23: a layout after a new pose had that one person alone."""
+        made = session(tmp_path, Runtime(people=2))
+        made.prepare()
+        before = made.people_boxes(made.choices[0])
+        assert len(before) == 2
+        made.repose(pose_of(person=2, right_arm="raised straight up"))
+        after = made.people_boxes(made.choices[0])
+
+        assert after[0] == before[0], "the other person, as the picture has them"
+        assert after[1] != before[1], "the one posed, as posed"
+
+    def test_the_pictures_own_pose_again_ends_it(self, made, tmp_path):
+        made.repose(pose_of(right_arm="raised straight up"))
+        session(tmp_path).prepare(tools.POSE)
         assert made.people_boxes(made.choices[0]) == [standing()["box"]]
-
-    def test_sixteen_operations_a_message(self, made):
-        for _ in range(tools.MAX_OPS):
-            made.run("pose_detail", {})
-        assert "No spatial operations are left (16 a message)" in made.run("pose_detail", {})
+        assert made.poses_before() is False
 
 
 # -------------------------------------------------------------------- .layout --
@@ -532,7 +569,7 @@ class TestRounds:
 
         def ask(messages, fields):
             asked.append((messages, fields))
-            return (queue.pop(0) if queue else '{"saw": "", "next": "answer"}'), ""
+            return (queue.pop(0) if queue else '{"looks": []}'), ""
         return ask, asked
 
     def schema(self, fields):
@@ -551,75 +588,90 @@ class TestRounds:
         assert record.spatial is True and record.looks == 0
         assert [found[2] for found in record.findings] == ["pose", "depth"]
 
-    def test_the_rounds_offer_the_operations_beside_the_looks(self, sidecar, tmp_path):
+    def test_the_report_goes_once_with_the_colours(self, sidecar, tmp_path):
         made = session(tmp_path)
+        from test_llm_deep_vision import picture_file
+
+        path = picture_file(tmp_path, name="seen.png")
+        made.choices[0].file = lambda: path
         ask, asked = self.asker()
-        deep.rounds(self.wire(), made.choices, "", ask, left=2, spatial=made)
-        schema = self.schema(asked[0][1])
-
-        assert schema["properties"]["next"]["enum"][-2:] == ["spatial", "answer"]
-        assert schema["properties"]["op"]["enum"] == list(tools.OPS)
-        assert schema["properties"]["args"]["additionalProperties"] is False
-        assert "spatial -- pose, depth and 3D geometry" in json.dumps(asked[0][0])
-        assert "16 spatial operations left" in json.dumps(asked[0][0])
-
-    def test_an_operation_spends_no_look(self, sidecar, tmp_path):
-        made = session(tmp_path)
-        ask, asked = self.asker(
-            {"saw": "", "next": "spatial", "op": "turn",
-             "args": {"picture": 1, "of": "body", "degrees": 45}},
-            {"saw": "", "next": "zoom", "picture": 1, "box": [0, 0, 500, 500]},
-            {"saw": "a raised hand", "next": "answer"})
-        messages, record = deep.rounds(self.wire(), made.choices, "", ask, left=1,
-                                       spatial=made)
-
-        assert record.operations == 1 and record.looks == 0, "the zoom needs a picture"
-        assert any("[Deep vision: spatial turn] Version v1" in str(m.get("content"))
-                   for m in messages)
-        assert "Now answer the message above" in json.dumps(messages[-1])
-        assert "15 spatial operations left" in json.dumps(asked[1][0])
-
-    def test_a_look_and_an_operation_together(self, sidecar, tmp_path, monkeypatch):
-        made = session(tmp_path)
-        monkeypatch.setattr(deep, "run_tool", lambda plan, choices: deep.Look(
-            tool="zoom", pictures=[], words="a zoom"))
-        ask, _asked = self.asker(
-            {"saw": "", "next": "zoom", "picture": 1, "box": [0, 0, 500, 500]},
-            {"saw": "a hand", "next": "spatial", "op": "pose_detail", "args": {}},
-            {"saw": "", "next": "answer"})
-        _messages, record = deep.rounds(self.wire(), made.choices, "", ask, left=1,
+        messages, _record = deep.rounds(self.wire(), made.choices, "", ask, left=2,
                                         spatial=made)
+        said = json.dumps(messages)
+        assert len(asked) == 1 and said.count("[Deep vision: spatial]") == 1
+        assert "The colours of @image.1, most first:" in said
 
-        assert record.looks == 1 and record.operations == 1
-        assert [found[3] for found in record.findings][-1] == "a hand"
+    def test_with_no_look_the_reply_still_has_the_report(self, sidecar, tmp_path):
+        made = session(tmp_path)
+        ask, _asked = self.asker()
+        messages, record = deep.rounds(self.wire(), made.choices, "", ask, left=2,
+                                       spatial=made)
+        assert record.looks == 0
+        assert [message["role"] for message in messages[-2:]] == ["assistant", "user"]
+        assert messages[-1]["content"] == deep.answer_words("")
 
-    def test_the_dedicated_tools_spend_no_look(self, sidecar, tmp_path):
+    @pytest.mark.parametrize("tool", ["pose", "depth", "spatial"])
+    def test_the_dedicated_tools_are_answered_with_nothing_asked(self, sidecar, tmp_path, tool):
         made = session(tmp_path)
         ask, asked = self.asker()
-        messages, record = deep.rounds(self.wire("@deepvision.pose how is she standing?"),
-                                       made.choices, "pose", ask, left=4, spatial=made)
-
-        assert self.schema(asked[0][1])["properties"]["next"]["enum"] == ["spatial", "answer"]
-        assert "no looks and 16 spatial operations left" in json.dumps(asked[0][0])
+        messages, record = deep.rounds(self.wire(f"@deepvision.{tool} how is she standing?"),
+                                       made.choices, tool, ask, left=4, spatial=made)
+        assert asked == [] and record.looks == 0
         assert "using the pose and depth worked out above" in json.dumps(messages[-1])
-        assert [found[2] for found in record.findings] == ["pose"]
 
-    def test_a_recipe_still_starts_with_its_scan(self, sidecar, tmp_path):
+    def test_rotate_is_one_question_then_the_reply(self, sidecar, tmp_path):
         made = session(tmp_path)
-        ask, asked = self.asker()
-        deep.rounds(self.wire(), made.choices, "check", ask, left=2, spatial=made)
+        ask, asked = self.asker(dict(KEEP, facing="back to the camera"))
+        messages, record = deep.rounds(self.wire("@deepvision.rotate from behind"),
+                                       made.choices, deep.ROTATE, ask, left=4, spatial=made)
 
-        assert self.schema(asked[0][1])["properties"]["next"]["enum"] == ["scan", "answer"]
+        assert len(asked) == 1 and record.posed is True and record.looks == 0
+        name = asked[0][1]["response_format"]["json_schema"]["name"]
+        assert name == "deep_vision_pose"
+        assert messages[:len(asked[0][0])] == asked[0][0], "nothing is read again"
+        assert "Body: back to the camera." in messages[-1]["content"]
+        assert "The new pose above is the one to use." in messages[-1]["content"]
+        assert messages[-1]["content"].endswith("with this pose in it."), "the message, done"
+
+    def test_rotate_beside_a_layout_comes_first_and_the_layout_has_it(self, sidecar, tmp_path):
+        made = session(tmp_path)
+        layout = {"caption": "a woman", "items": [
+            {"label": "character", "caption": "a woman", "box": [100, 100, 200, 200]}]}
+        ask, asked = self.asker(dict(KEEP, right_arm="raised straight up"), {"looks": []}, layout)
+        messages, record = deep.rounds(self.wire("@deepvision.rotate @deepvision.layout"),
+                                       made.choices, deep.LAYOUT, ask, left=1, spatial=made,
+                                       rotate=True)
+        names = [fields["response_format"]["json_schema"]["name"] for _m, fields in asked]
+        assert names == ["deep_vision_pose", "deep_vision", "deep_vision_layout"]
+        assert record.layout["items"][0]["box"] == made.people_boxes(made.choices[0])[0]
+        assert record.layout["items"][0]["box"] != standing()["box"]
+        assert "The new pose above" in messages[-1]["content"]
+
+    @pytest.mark.parametrize("answer", [("", "slow"), ("nonsense", "")])
+    def test_a_new_pose_that_fails_is_said_and_never_claimed(self, sidecar, tmp_path, answer):
+        made = session(tmp_path)
+        messages, record = deep.rounds(self.wire("@deepvision.rotate"), made.choices,
+                                       deep.ROTATE, lambda m, f: answer, left=1, spatial=made)
+        assert record.posed is False
+        assert "Say so in your answer." in json.dumps(messages[-1])
+        assert "The new pose above" not in json.dumps(messages[-1])
+
+    def test_rotate_with_nobody_there_asks_nothing(self, sidecar, tmp_path):
+        made = session(tmp_path, Runtime(people=0))
+        ask, asked = self.asker()
+        messages, _record = deep.rounds(self.wire("@deepvision.rotate"), made.choices,
+                                        deep.ROTATE, ask, left=1, spatial=made)
+        assert asked == [] and "No person was found" in json.dumps(messages[-1])
 
     def test_without_a_session_the_dedicated_tools_are_a_plain_look(self, tmp_path):
         from test_llm_deep_vision import candidate
 
-        ask, asked = self.asker()
-        deep.rounds(self.wire(), [candidate(tmp_path)], "pose", ask, left=2)
-        schema = self.schema(asked[0][1])
-
-        assert "spatial" not in schema["properties"]["next"]["enum"]
-        assert "op" not in schema["properties"] and "spatial" not in json.dumps(asked[0][0])
+        for tool in ("pose", "rotate"):
+            ask, asked = self.asker()
+            deep.rounds(self.wire(), [candidate(tmp_path)], tool, ask, left=2)
+            assert [fields["response_format"]["json_schema"]["name"] for _m, fields in asked] \
+                == ["deep_vision"]
+            assert "spatial" not in json.dumps(asked[0][0])
 
     def test_layout_puts_the_detected_people_in(self, sidecar, tmp_path):
         made = session(tmp_path)
@@ -632,7 +684,7 @@ class TestRounds:
             asked.append((messages, fields))
             name = fields.get("response_format", {}).get("json_schema", {}).get("name")
             return (json.dumps(layout) if name == "deep_vision_layout"
-                    else '{"saw": "", "next": "answer"}'), ""
+                    else '{"looks": []}'), ""
 
         _messages, record = deep.rounds(self.wire("@deepvision.layout"), made.choices,
                                         deep.LAYOUT, ask, left=1, spatial=made)
@@ -650,7 +702,7 @@ class TestRounds:
 
 
 class TestAsking:
-    @pytest.mark.parametrize("tool", ["pose", "depth", "spatial"])
+    @pytest.mark.parametrize("tool", ["pose", "depth", "spatial", "rotate"])
     def test_the_dedicated_tools_are_read(self, tool):
         assert deep.asked(f"@deepvision.{tool} and her arms?") == {"tool": tool}
         assert deep.without(f"@deepvision.{tool} and her arms?") == "and her arms?"

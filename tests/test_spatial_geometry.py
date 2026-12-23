@@ -175,3 +175,144 @@ def test_the_lift_words_name_the_frame(skeleton):
     words = geometry.skeleton_words("s1", skeleton)
     assert "+X toward their own left" in words and "torso = 1.0" in words
     assert POINTS
+
+
+# ------------------------------------------------- a new pose, said at once (§16) --
+
+def straight(joints, chain):
+    a, b, c = (joints[name] for name in chain)
+    return geometry._angle_between(geometry._sub(b, a), geometry._sub(c, b)) < 5
+
+
+def test_an_arm_raised_straight_up_is_straight_and_up(skeleton):
+    """2026-12-23: raised by degrees, it kept its bent elbow and took three tries."""
+    made, said, notes = geometry.repose(skeleton, {"right_arm": "raised straight up"})
+    joints = made["joints"]
+    assert straight(joints, geometry.LIMBS["r_arm"])
+    assert joints["r_wri"][1] > joints["r_sho"][1] + 1.0 and joints["r_wri"][1] > \
+        joints["nose"][1]
+    assert joints["l_wri"] == skeleton["joints"]["l_wri"], "the other arm as it was"
+    assert "Right arm: raised straight up." in said and notes == []
+
+
+@pytest.mark.parametrize("name", list(geometry.FACINGS))
+def test_the_body_ends_facing_where_it_was_asked_to(skeleton, name):
+    made, said, _notes = geometry.repose(skeleton, {"facing": name, "head": "ahead"})
+    words = geometry.facing(made)
+    expected = {"the camera": "facing the camera", "back to the camera": "back to the camera"}.get(name)
+    if expected:
+        assert words == expected
+    else:
+        side, how = name.split(", ")
+        assert words.startswith(f"facing {side} (")
+        assert ("profile" in words) == (how == "profile")
+        assert ("back half turned" in words) == (how == "back half turned")
+    assert said[0] == f"Body: {words}."
+    # The head goes with it: never a face at the camera on a body turned away.
+    assert ("facing the camera" in geometry.head_words(made)) == (name == "the camera")
+
+
+@pytest.mark.parametrize("name", list(geometry.FACINGS))
+def test_it_ends_there_however_they_stood(skeleton, name):
+    first, _said, _notes = geometry.repose(skeleton, {"turn": "toward their own left", "degrees": 73})
+    made, _said, _notes = geometry.repose(first, {"facing": name})
+    straight_there, _said, _notes = geometry.repose(skeleton, {"facing": name})
+    assert geometry.facing(made) == geometry.facing(straight_there)
+
+
+def test_a_profile_shows_the_side_the_question_says_it_does(skeleton):
+    for name, near, far in (("image-left, profile", "l_sho", "r_sho"),
+                            ("image-right, profile", "r_sho", "l_sho")):
+        made, _said, _notes = geometry.repose(skeleton, {"facing": name})
+        yaw = made["camera"]["yaw"]
+        toward = {side: geometry._rotate(made["joints"][side], [0.0, 1.0, 0.0], -yaw)[2]
+                  for side in (near, far)}
+        assert toward[near] > toward[far] + 0.2
+
+
+@pytest.mark.parametrize("stands, way, by, ends", [
+    ("the camera", "toward their own left", 45, "facing image-right (their left), three-quarter"),
+    ("the camera", "toward their own right", 45, "facing image-left (their right), three-quarter"),
+    ("the camera", "toward image-left", 45, "facing image-left (their right), three-quarter"),
+    ("image-left, three-quarter", "toward their own left", 90,
+     "facing image-right (their left), three-quarter"),
+    ("back to the camera", "toward their own left", 90, "facing image-left (their right), profile"),
+    ("back to the camera", "toward image-right", 90, "facing image-right (their left), profile"),
+    ("the camera", "toward their own left", 180, "back to the camera")])
+def test_a_turn_by_degrees_goes_the_way_its_words_say(skeleton, stands, way, by, ends):
+    """2026-12-23, on the real model: "turned 90 degrees to her own left" was given a sign,
+    or a facing beside it, and she ended turned the other way."""
+    stood, _said, _notes = geometry.repose(skeleton, {"facing": stands})
+    made, _said, _notes = geometry.repose(stood, {"turn": way, "degrees": by,
+                                                  "facing": "image-left, profile"})
+    assert geometry.facing(made) == ends, "the degrees stand over a facing beside them"
+
+
+def test_a_head_cannot_turn_past_the_shoulders(skeleton):
+    made, _said, notes = geometry.repose(skeleton, {"facing": "back to the camera", "head": "camera"})
+    assert notes == ["the head stopped at 80°"]
+    assert "facing the camera" not in geometry.head_words(made)
+
+
+@pytest.mark.parametrize("which, poses", [("left_arm", geometry.ARM_POSES),
+                                          ("right_arm", geometry.ARM_POSES),
+                                          ("left_leg", geometry.LEG_POSES),
+                                          ("right_leg", geometry.LEG_POSES)])
+def test_every_position_keeps_the_bones_and_is_said_in_its_own_words(skeleton, which, poses):
+    chain = geometry.LIMBS[which[0] + "_" + which.split("_")[1]]
+    for name in poses:
+        made, said, _notes = geometry.repose(skeleton, {which: name,
+                                                        "facing": "image-left, three-quarter"})
+        for bone in zip(chain, chain[1:]):
+            assert math.dist(made["joints"][bone[0]], made["joints"][bone[1]]) == \
+                pytest.approx(geometry._length(bone), abs=0.01)
+        words = which.replace("_", " ")
+        assert f"{words.capitalize()}: {name}." in said
+        assert f"{words}: {name}" in geometry.description(made)
+        assert f"{words}: {name}" in geometry.pose.person_block(geometry.as_person(made), 1)
+
+
+def test_left_and_right_are_mirrors(skeleton):
+    for name in geometry.ARM_POSES:
+        made, _said, _notes = geometry.repose(skeleton, {
+            "stance": "standing", "facing": "the camera", "left_arm": name, "right_arm": name})
+        yaw = geometry._body_yaw(made["joints"])
+        reach = {side: geometry._rotate(geometry._sub(made["joints"][f"{side}_wri"],
+                                                      made["joints"][f"{side}_sho"]),
+                                        [0.0, 1.0, 0.0], -yaw) for side in ("l", "r")}
+        assert reach["l"][0] == pytest.approx(-reach["r"][0], abs=0.01)
+        assert reach["l"][1:] == pytest.approx(reach["r"][1:], abs=0.01)
+
+
+def test_a_hand_raised_past_the_edge_brings_the_whole_person_back_in(skeleton):
+    top = min(y for _x, y, _b in geometry.projected(skeleton).values())
+    skeleton["frame"] = dict(skeleton["frame"], ov=skeleton["frame"]["ov"] - top + 5)
+    assert all(0 <= y <= 1000 for _x, y, _b in geometry.projected(skeleton).values())
+    made, _said, _notes = geometry.repose(skeleton, {"right_arm": "raised straight up"})
+    assert all(0 <= x <= 1000 and 0 <= y <= 1000
+               for x, y, _behind in geometry.projected(made).values())
+    # One the picture crops stays cropped: a portrait is not made a whole figure.
+    skeleton["frame"] = dict(skeleton["frame"], ov=skeleton["frame"]["ov"] + 600)
+    made, _said, _notes = geometry.repose(skeleton, {"right_arm": "raised straight up"})
+    assert made["frame"] == skeleton["frame"]
+
+
+def test_a_camera_from_above_still_sees_a_front(skeleton):
+    made, said, _notes = geometry.repose(skeleton, {"facing": "the camera", "camera": "overhead"})
+    assert geometry.facing(made) == "facing the camera" and "Camera: overhead." in said
+
+
+def test_a_stance_with_a_limb_of_its_own(skeleton):
+    made, said, _notes = geometry.repose(skeleton, {"stance": "arms_crossed",
+                                                    "left_arm": "raised, elbow bent"})
+    assert "Stance: arms crossed." in said
+    words = geometry.description(made)
+    assert "right arm: crossed over the chest" in words
+    assert "left arm: raised, elbow bent" in words and words.count("left arm") == 1
+
+
+def test_nothing_to_change_and_a_word_unknown_are_refused(skeleton):
+    with pytest.raises(geometry.GeometryError, match="Nothing was changed"):
+        geometry.repose(skeleton, {"facing": "keep", "turn": "no", "degrees": 90})
+    with pytest.raises(geometry.GeometryError, match="facing is keep or one of"):
+        geometry.repose(skeleton, {"facing": "sideways"})

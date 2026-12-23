@@ -8836,6 +8836,10 @@ Routes `{PREFIX}/picture-notes` (`mc_llm_media_api`), the page's `mcMedia.notesL
 
 ### 79.4 @deepvision
 
+> **Since 2026-12-23 the model is asked once** for every look, not once a look, and what the
+> looks showed is written down after the reply: docs/30 §16. What follows is how it was built;
+> the tools, the budget, the notes and the rule that nothing sent is written over stand.
+
 `mc_llm_deep_vision`: `asked` (`@deepvision` and `.zoom`, `.scan`, `.compare`, `.colors`
 (`.colours`), `.frame`, `.check`, `.layout`; an unknown tool is no ask), `candidates` (the
 message's pictures, its named ones, else the thread's 6 newest, each with its note and a file),

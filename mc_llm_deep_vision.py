@@ -8,26 +8,33 @@ sees, "1. hidden 2. I dont need the grid labels, i will never speak to the model
 lables, i will only name the objects or areas of image im interested in".
 
 A message that says ``@deepvision`` -- anywhere, or ``@deepvision.zoom`` and the rest to
-choose the tool -- has the model look before it answers, in rounds:
+choose the tool -- has the model look before it answers. Since 2026-12-23 ("going back and
+forth between the LLM is slow ... bundle the other ones into a single context and then
+allow the model to choose where it wants to zoom") it is asked once, not once a look:
 
-1. It is asked, with the message, the pictures it may look at (the message's own, the
-   ``@image.N`` it names, else the thread's newest few, each with its note) and the
-   tools, what to look at next -- an answer held to a JSON schema llama-server makes a
-   grammar of (:func:`plan_format`): the tool, the picture, a box in 0--1000 for a zoom,
-   and what it saw in the last look.
-2. The tool runs here, on the picture as it was attached (``mc_llm_attachments``'s
-   original), never the copy the model was shown: a **zoom** crops the box and shows it
-   at the most detail the model is given a picture at, a **scan** cuts the whole picture
-   into tiles each shown at that detail, **compare** shows two pictures (or the same box
-   of each) side by side, **colors** measures the colours a box holds, and **frame**
-   takes one frame of a video clip at a time. The looks go to the model as the next
-   turn, and it is asked again -- up to the rounds its device allows (:func:`budget`).
-3. The reply is written after the looks, on the same wire. ``.check`` looks for what
-   went wrong in a made picture (hands, faces, words, edges), and ``.layout`` ends with
-   a BBox layout (:mod:`mc_plus_layout`'s form) asked on its own, held to a schema
-   and kept in the picture's note; the reply describes the picture in words.
+1. **What can be worked out is**, here, before the model is asked anything: with Enhanced
+   deep vision on, each person's pose, the depth and the colours, one short report.
+2. **It is asked once** for every look it wants -- none, or up to those its device allows
+   (:func:`budget`) -- an answer held to a JSON schema llama-server makes a grammar of
+   (:func:`looks_format`): each its tool, the picture and a box in 0--1000.
+3. **The looks are made here**, on the pictures as they were attached
+   (``mc_llm_attachments``'s original), never the copies the model was shown, and go to it
+   together, as one turn: a **zoom** crops the box and shows it at the most detail the
+   model is given a picture at, a **scan** cuts the whole picture into tiles each shown at
+   that detail, **compare** shows two pictures (or the same box of each) side by side,
+   **colors** measures the colours a box holds, and **frame** takes one frame of a video.
+4. **The reply is written after them**, on the same wire. ``.check`` looks for what went
+   wrong in a made picture (hands, faces, words, edges), and ``.layout`` ends with a BBox
+   layout (:mod:`mc_plus_layout`'s form) asked on its own, held to a schema and kept in the
+   picture's note; the reply describes the picture in words.
+5. **What each look showed is written down once the reply is shown**
+   (:func:`saw_question`), for the picture's note, so no reply waits for it.
 
-What it looked at is never shown on the page: no crop is kept, and nothing of the rounds
+``.rotate``, and only ``.rotate``, has a person posed anew in 3D ("I don't want the LLM to
+call it always, or call it by mistake"): the model says the whole pose once and the answer
+is written from it (:meth:`mc_spatial_tools.Session.repose`).
+
+What it looked at is never shown on the page: no crop is kept, and nothing of it
 is saved but what the model said it saw, which grows each picture's note
 (:func:`mc_llm_picture_notes.add_finding`). Nothing here logs a picture's name, a path
 or a word the model wrote.
@@ -40,6 +47,7 @@ import json
 import logging
 import math
 import re
+import time
 from dataclasses import dataclass, field
 
 logger = logging.getLogger("model_chain")
@@ -50,18 +58,20 @@ CHECK, LAYOUT = "check", "layout"
 TOOLS = (ZOOM, SCAN, COMPARE, COLORS, FRAME)
 """The looks the model may choose among."""
 RECIPES = (CHECK, LAYOUT)
-"""Ways of looking named for what they are for: each starts with a scan."""
+"""Ways of looking named for what they are for: they may take a scan too."""
 ANSWER = "answer"
 
-SPATIAL = "spatial"
-"""The look that shows no picture: Enhanced deep vision's operations (docs/30 §7)."""
+ROTATE = "rotate"
+"""``.rotate``: a person of the picture posed anew in 3D, for the answer or the prompt it
+writes (docs/30 §16). Only a message that says it does; it may be said beside another
+tool, and is then done first."""
 SPATIAL_RECIPES = ("pose", "depth", "spatial")
 """``.pose``, ``.depth`` and ``.spatial``: they bring the pictures' spatial notes up to
 date and spend no picture look. Read as a plain ``@deepvision`` while Enhanced deep
 vision is off."""
 
 ASK = re.compile(r"(?<![\w@./-])@deepvision(?:\.(zoom|scan|compare|colors|colours|frame|"
-                 r"check|layout|pose|depth|spatial))?(?![\w-])(?!\.\w)", re.IGNORECASE)
+                 r"check|layout|pose|depth|spatial|rotate))?(?![\w-])(?!\.\w)", re.IGNORECASE)
 
 SCALE = 1000
 MAX_CANDIDATES = 6
@@ -76,6 +86,7 @@ STATUS = {ZOOM: "Deep vision: zooming in…", SCAN: "Deep vision: looking over t
           COMPARE: "Deep vision: comparing…", COLORS: "Deep vision: measuring colours…",
           FRAME: "Deep vision: taking a frame…", ANSWER: "Deep vision: answering…"}
 PLANNING = "Deep vision: choosing where to look…"
+LOOKING = "Deep vision: looking closer…"
 PLAN_TOKENS = 1024
 
 
@@ -83,12 +94,19 @@ PLAN_TOKENS = 1024
 
 def asked(text) -> dict | None:
     """``{"tool": ""}`` for a message that says ``@deepvision``, its tool when it names
-    one (``colours`` read as ``colors``), else ``None``."""
-    found = ASK.search(str(text or ""))
+    one (``colours`` read as ``colors``), else ``None``. The first tool named, and
+    ``"rotate": True`` too for one that says :data:`ROTATE` beside another."""
+    found = [(match.group(1) or "").lower() for match in ASK.finditer(str(text or ""))]
     if not found:
         return None
-    tool = (found.group(1) or "").lower()
-    return {"tool": COLORS if tool == "colours" else tool}
+    others = [tool for tool in found if tool and tool != ROTATE]
+    if ROTATE in found and not others:
+        return {"tool": ROTATE}
+    tool = found[0] if found[0] != ROTATE else others[0]
+    wanted = {"tool": COLORS if tool == "colours" else tool}
+    if ROTATE in found:
+        wanted["rotate"] = True
+    return wanted
 
 
 def without(text) -> str:
@@ -378,61 +396,61 @@ def frame(candidate: Candidate, seconds) -> Look:
                 f"{candidate.word} at {mc_llm_video._clock(shown)} in the video.")
 
 
-# ------------------------------------------------------------- the rounds --
+# -------------------------------------------------------------- the looks --
 
-def plan_schema(tools, pictures: int) -> dict:
-    """The answer each round is held to: what was seen in the last look, and the next.
-    With :data:`SPATIAL` among ``tools``, its ``op`` and ``args`` too (docs/30 §7)."""
-    schema = {"type": "object", "additionalProperties": False, "required": ["saw", "next"],
-              "properties": {
-                  "saw": {"type": "string"},
-                  "next": {"type": "string", "enum": list(tools) + [ANSWER]},
-                  "picture": {"type": "integer", "minimum": 1, "maximum": max(pictures, 1)},
-                  "other": {"type": "integer", "minimum": 1, "maximum": max(pictures, 1)},
-                  "box": {"type": "array", "items": {"type": "integer", "minimum": 0,
-                                                     "maximum": SCALE},
-                          "minItems": 4, "maxItems": 4},
-                  "time": {"type": "number", "minimum": 0}}}
-    if SPATIAL in tools:
-        import mc_spatial_tools
-
-        schema["properties"]["op"] = {"type": "string", "enum": list(mc_spatial_tools.OPS)}
-        schema["properties"]["args"] = mc_spatial_tools.args_schema()
-    return schema
+def looks_schema(tools, pictures: int, most: int, least: int = 0) -> dict:
+    """Every look at once: up to ``most`` of ``tools``, and at least ``least``."""
+    whole = {"type": "integer", "minimum": 1, "maximum": max(pictures, 1)}
+    fields = {"tool": {"type": "string", "enum": list(tools)}, "picture": whole,
+              "box": {"type": "array", "items": {"type": "integer", "minimum": 0,
+                                                 "maximum": SCALE},
+                      "minItems": 4, "maxItems": 4}}
+    if COMPARE in tools:
+        fields["other"] = dict(whole)
+    if FRAME in tools:
+        fields["time"] = {"type": "number", "minimum": 0}
+    return {"type": "object", "additionalProperties": False, "required": ["looks"],
+            "properties": {"looks": {
+                "type": "array", "minItems": least, "maxItems": most,
+                "items": {"type": "object", "additionalProperties": False,
+                          "required": ["tool", "picture", "box"], "properties": fields}}}}
 
 
-def plan_format(tools, pictures: int) -> dict:
+def looks_format(tools, pictures: int, most: int, least: int = 0) -> dict:
     return {"response_format": {"type": "json_schema", "json_schema": {
-        "name": "deep_vision", "schema": plan_schema(tools, pictures)}}}
+        "name": "deep_vision", "schema": looks_schema(tools, pictures, most, least)}}}
+
+
+def _nothing_closer(look: dict) -> bool:
+    """A zoom of the whole picture, or nearly: the model asked for one beside its real one
+    (2026-12-23), a second or more of reading for what it was already shown."""
+    box = look["box"] or [0, 0, SCALE, SCALE]
+    return look["tool"] == ZOOM and (box[2] - box[0]) * (box[3] - box[1]) >= 0.8 * SCALE ** 2
 
 
 TOOL_WORDS = {
-    ZOOM: "zoom -- a box of one picture, enlarged: give picture and box",
-    SCAN: "scan -- one picture cut into parts, each shown in full detail: give picture",
-    COMPARE: "compare -- two pictures side by side, or the same box of each: give picture, "
-             "other and, if you like, box",
-    COLORS: "colors -- the colours measured in a picture or a box of it: give picture and, "
-            "if you like, box",
-    FRAME: "frame -- one frame of a video at a time in the video: give picture and time in "
-           "seconds"}
+    ZOOM: "zoom -- the box of the picture, enlarged",
+    SCAN: "scan -- the whole picture cut into parts, each shown in full detail",
+    COMPARE: "compare -- the same box of two pictures, side by side: give other, the second",
+    COLORS: "colors -- the colours measured in the box",
+    FRAME: "frame -- one frame of a video: give time, in seconds of the video"}
 
 
-def plan_question(choices: list, tools, left: int, recipe: str = "", first: bool = True,
-                  operations: int = 0) -> str:
-    """What the model is asked before each look. ``operations``: the spatial operations
-    left, where :data:`SPATIAL` is among ``tools``."""
+def looks_question(choices: list, tools, most: int, recipe: str = "",
+                   least: int = 0) -> str:
+    """What the model is asked before it looks: every look it wants, in one answer."""
     lines = ["[Deep vision] Before you answer, you may look closer at these pictures. You "
-             "were shown each at a small size, and the tools show you any part of the "
-             "picture as it really is."]
+             "were shown each at a small size, and a look shows you a part of the picture as "
+             "it really is."]
     for number, candidate in enumerate(choices, 1):
         kind = "a video" if candidate.video else "a picture"
         note = f" Your note: {candidate.note}" if candidate.note else ""
         lines.append(f"{number}. {candidate.word or kind} ({kind}).{note}")
-    lines.append("Tools:")
-    lines.extend(f"- {_tool_words(tool)}" for tool in tools)
-    lines.append(f"- {ANSWER} -- you have seen enough.")
-    lines.append("A box is four whole numbers from 0 to 1000: left and right across the "
-                 "picture, top and bottom down it.")
+    lines.append("Looks:")
+    lines.extend(f"- {TOOL_WORDS[tool]}" for tool in tools)
+    lines.append("A box is four whole numbers from 0 to 1000: [left, top, right, bottom], "
+                 "across and down the picture. Fit it closely to the one thing you want to "
+                 "see: a box of most of the picture shows little more than you saw.")
     if recipe == CHECK:
         lines.append("Look for what went wrong in it as a made picture: hands and fingers, "
                      "faces and eyes, words and letters, edges where things meet, anything "
@@ -440,79 +458,60 @@ def plan_question(choices: list, tools, left: int, recipe: str = "", first: bool
     elif recipe == LAYOUT:
         lines.append("Look for where each thing is, how big, and what is behind it: you "
                      "will write its layout.")
-    spatial = SPATIAL in tools
-    if not spatial:
-        lines.append(f"You have {left} look{'s' if left != 1 else ''} left. "
-                     + ("Choose the first." if first else
-                        "In saw, write what you saw in the last look, in your own words; then "
-                        "choose the next, or answer."))
-        lines.append('Answer with JSON alone: {"saw": "...", "next": "...", "picture": 1, '
-                     '"box": [0, 0, 1000, 1000]}')
-        return "\n".join(lines)
-    looks = (f"{left} look{'s' if left != 1 else ''}" if left > 0 else "no looks")
-    lines.append(f"You have {looks} and {operations} spatial operation"
-                 f"{'s' if operations != 1 else ''} left. "
-                 + ("Choose the first, or answer." if first else
-                    "In saw, write what you saw in the last look, in your own words (nothing "
-                    "after a spatial operation); then choose the next, or answer."))
-    lines.append('Answer with JSON alone: {"saw": "...", "next": "...", "picture": 1, '
-                 '"box": [0, 0, 1000, 1000]}, or for a spatial operation {"saw": "", '
-                 '"next": "spatial", "op": "turn", "args": {"picture": 1, "of": "body", '
-                 '"degrees": 45}}')
+    count = "one look" if most == 1 else f"up to {most} looks"
+    lines.append(f"Ask for {count}, all of them now: they are made together and shown to you "
+                 "once, before you answer. "
+                 + ("Choose what the message needs seen." if least else
+                    "Ask for one only where the answer needs a detail you could not see; if "
+                    "you have seen enough, ask for none."))
+    lines.append('Answer with JSON alone: {"looks": [{"tool": "' + tools[0]
+                 + '", "picture": 1, "box": [400, 100, 600, 300]}]}'
+                 + ("" if least else ', or {"looks": []}'))
     return "\n".join(lines)
 
 
-def _tool_words(tool: str) -> str:
-    if tool == SPATIAL:
-        import mc_spatial_tools
-
-        return mc_spatial_tools.TOOL_WORDS
-    return TOOL_WORDS[tool]
-
-
-def read_plan(text, choices: list, tools) -> dict:
-    """A round's answer: ``{saw, next, picture, other, box, time}``, ``next`` ``answer``
-    for one that cannot be read. Read as a server that ignored the schema may answer."""
-    plan = {"saw": "", "next": ANSWER, "picture": 1, "other": 0, "box": None, "time": 0.0}
+def read_looks(text, choices: list, tools, most: int) -> list:
+    """The looks a model asked for, each ``{tool, picture, other, box, time}``: those of
+    ``tools`` alone, none twice, at most ``most``. Read as a server that ignored the
+    schema may answer; ``[]`` for one that cannot be read."""
     text = str(text or "")
-    data = None
+    listed = None
     for opening in re.finditer(r"\{", text):
         try:
             found, _ = json.JSONDecoder().raw_decode(text, opening.start())
         except ValueError:
             continue
-        if isinstance(found, dict) and ("next" in found or "saw" in found):
-            data = found
+        if isinstance(found, dict) and isinstance(found.get("looks"), list):
+            listed = found["looks"]
             break
-    if data is None:
-        return plan
-    plan["saw"] = str(data.get("saw") or "").strip()[:SAW_CHARS]
-    wanted = str(data.get("next") or "").strip().lower()
-    if wanted == "colours":
-        wanted = COLORS
-    plan["next"] = wanted if wanted in tools else ANSWER
-    if plan["next"] == SPATIAL:
-        plan["op"] = str(data.get("op") or "").strip().lower()
-        plan["args"] = dict(data.get("args")) if isinstance(data.get("args"), dict) else {}
-    count = max(len(choices), 1)
-    for name in ("picture", "other"):
+    looks: list = []
+    for entry in listed or ():
+        if not isinstance(entry, dict):
+            continue
+        tool = str(entry.get("tool") or "").strip().lower()
+        tool = COLORS if tool == "colours" else tool
+        if tool not in tools:
+            continue
+        look = {"tool": tool, "box": box_of(entry.get("box"))}
+        for name in ("picture", "other"):
+            try:
+                look[name] = min(max(int(entry.get(name) or 0), 0), max(len(choices), 1))
+            except (TypeError, ValueError):
+                look[name] = 0
+        look["picture"] = look["picture"] or 1
         try:
-            plan[name] = min(max(int(data.get(name) or 0), 0), count)
+            look["time"] = max(float(entry.get("time") or 0.0), 0.0)
         except (TypeError, ValueError):
-            plan[name] = 0
-    plan["picture"] = plan["picture"] or 1
-    plan["box"] = box_of(data.get("box"))
-    try:
-        plan["time"] = max(float(data.get("time") or 0.0), 0.0)
-    except (TypeError, ValueError):
-        plan["time"] = 0.0
-    return plan
+            look["time"] = 0.0
+        if look not in looks:
+            looks.append(look)
+    return looks[:most]
 
 
 def run_tool(plan: dict, choices: list, scan_tiles: int = 4) -> Look:
     """The look ``plan`` asks for. Raises for one that cannot be made."""
     chosen = choices[plan["picture"] - 1]
-    tool = plan["next"]
+    tool = plan["tool"]
     if tool == ZOOM:
         return zoom(chosen, plan["box"] or [0, 0, SCALE, SCALE])
     if tool == SCAN:
@@ -532,44 +531,68 @@ def run_tool(plan: dict, choices: list, scan_tiles: int = 4) -> Look:
 
 
 def tools_for(forced: str, choices: list) -> tuple:
-    """The tools a round offers: the one a message named (a recipe's first look is a
-    scan), else every tool its pictures allow."""
+    """The looks the model may ask for: the one a message named, else every one its
+    pictures allow. A scan is every part of a picture at once, as many pictures as all the
+    looks a message has: only a message that names it, or a recipe, may take one."""
     if forced in TOOLS:
         return (forced,)
-    allowed = [tool for tool in TOOLS
-               if (tool != FRAME or any(c.video for c in choices))
-               and (tool != COMPARE or len(choices) > 1)]
-    return tuple(allowed)
+    return tuple(tool for tool in TOOLS
+                 if (tool != SCAN or forced in RECIPES)
+                 and (tool != FRAME or any(c.video for c in choices))
+                 and (tool != COMPARE or len(choices) > 1))
 
 
-def _offered(tools, left: int, spatial) -> tuple:
-    """A round's tools where a spatial session is open: the picture looks while looks
-    are left, and :data:`SPATIAL` while operations are."""
-    offered = tuple(tools) if left > 0 else ()
-    if spatial is not None and spatial.left > 0 and any(
-            not choice.video for choice in spatial.choices):
-        offered += (SPATIAL,)
-    return offered
-
-
-def spatial_turn(said: str) -> dict:
-    """The turn a spatial operation's answer is given to the model in: words alone."""
-    return {"role": "user", "content": said}
-
-
-def look_turn(look: Look, last: bool, recipe: str = "") -> dict:
-    """The turn a look is shown to the model in."""
+def looks_turn(looks: list) -> dict:
+    """The one turn every look is shown to the model in: each its words, then what it
+    shows."""
     import base64
 
-    parts = [{"type": "image_url",
-              "image_url": {"url": "data:image/jpeg;base64,"
-                            + base64.b64encode(picture).decode("ascii")}}
-             for picture in look.pictures]
-    words = f"[Deep vision: {look.tool}] {look.words}"
-    if last:
-        words += " That was your last look."
-    parts.append({"type": "text", "text": words})
+    parts = []
+    for number, look in enumerate(looks, 1):
+        which = f" {number} of {len(looks)}" if len(looks) > 1 else ""
+        parts.append({"type": "text", "text": f"[Deep vision: {look.tool}{which}] {look.words}"})
+        parts.extend({"type": "image_url", "image_url": {
+            "url": "data:image/jpeg;base64," + base64.b64encode(picture).decode("ascii")}}
+            for picture in look.pictures)
     return {"role": "user", "content": parts}
+
+
+SAW_TOKENS = 2048
+
+
+def saw_question(count: int) -> str:
+    """What the model is asked once its reply is shown: what each look showed it, for the
+    picture's note (2026-12-23). Asked between looks until then, it was half of what a
+    message with three looks had it write before its reply."""
+    which = "the look" if count == 1 else f"each of the {count} looks"
+    return (f"Write down what {which} you took closer at the picture showed you, in your own "
+            "words, as a note for later: what is there, its shape, colours and details, and "
+            "any words written in it. Only what that look showed; a few sentences each. "
+            'Answer with JSON alone: {"saw": ["…"]}, one for each look, in the order they '
+            "came.")
+
+
+def saw_format(count: int) -> dict:
+    return {"response_format": {"type": "json_schema", "json_schema": {
+        "name": "deep_vision_saw", "schema": {
+            "type": "object", "additionalProperties": False, "required": ["saw"],
+            "properties": {"saw": {"type": "array", "minItems": count, "maxItems": count,
+                                   "items": {"type": "string"}}}}}}}
+
+
+def read_saw(text, count: int) -> list:
+    """What each look showed, ``count`` of them, ``""`` for one not written."""
+    text = str(text or "")
+    for opening in re.finditer(r"\{", text):
+        try:
+            found, _ = json.JSONDecoder().raw_decode(text, opening.start())
+        except ValueError:
+            continue
+        if isinstance(found, dict) and isinstance(found.get("saw"), list):
+            said = [str(item).strip()[:SAW_CHARS] if isinstance(item, str) else ""
+                    for item in found["saw"]]
+            return (said + [""] * count)[:count]
+    return [""] * count
 
 
 LAYOUT_TOKENS = 4096
@@ -727,12 +750,20 @@ def layout_finding(layout: dict) -> str:
     return LAYOUT_LEAD + layout_words(layout, notes.finding_limit(LAYOUT) - len(LAYOUT_LEAD))
 
 
-def answer_words(recipe: str, macro: str = "", layout: bool = False) -> str:
-    if recipe in SPATIAL_RECIPES:
-        return ("[Deep vision] Now answer the message above in your own words, using the "
-                "pose and depth worked out above. They are kept in the pictures' notes: do "
-                "not write them out again, and write no JSON.")
-    return _answer_words(recipe, macro, layout)
+def answer_words(recipe: str, macro: str = "", layout: bool = False,
+                 posed: bool = False) -> str:
+    """What the model is asked to do once it has looked. ``posed``: a new pose was made
+    (:data:`ROTATE`), which what it writes must keep to."""
+    if not posed:
+        return _answer_words(recipe, macro, layout)
+    kept = ("[Deep vision] The new pose above is the one to use. Wherever you describe this "
+            "person or write a prompt of them, give all of it in the same terms: which way the "
+            "body and the head face, and where each arm and leg is, left and right as they are "
+            "given there. Change none of it, and add nothing that goes against it. ")
+    if recipe or macro or layout:
+        return kept + _answer_words(recipe, macro, layout)
+    return kept + ("Now do what the message above asks, in full: where it asks for a prompt, "
+                   "your reply is that prompt, with this pose in it.")
 
 
 def _answer_words(recipe: str, macro: str = "", layout: bool = False) -> str:
@@ -741,6 +772,10 @@ def _answer_words(recipe: str, macro: str = "", layout: bool = False) -> str:
     ``macro``: the macro that layout is the prompt of -- it is run with it, the reply
     does not call it (2026-12-15: "With @deepvision, i want the LLM character to describe
     in natural language, but the result of the tool should go into the image notes")."""
+    if recipe in SPATIAL_RECIPES:
+        return ("[Deep vision] Now answer the message above in your own words, using the "
+                "pose and depth worked out above. They are kept in the pictures' notes: do "
+                "not write them out again, and write no JSON.")
     if recipe == LAYOUT:
         said = ("Now answer the message in your own words, plainly: what you saw and how the "
                 "picture is laid out -- where things are and what is behind them. ")
@@ -766,8 +801,11 @@ class Record:
     """``(record, word, tool, text)`` each, and ``(record, word, tool, text, mark)`` for
     a spatial one (:func:`mc_llm_picture_notes.add_finding`'s ``spatial``)."""
     looks: int = 0
-    operations: int = 0
-    """Spatial operations run (docs/30 §7)."""
+    shown: list = field(default_factory=list)
+    """``(record, word, tool)`` of each look that showed a picture, in order: what the
+    model is asked to write down once the reply is shown (:func:`saw_question`)."""
+    posed: bool = False
+    """Whether ``.rotate`` made a new pose (docs/30 §16)."""
     spatial: bool = False
     """Whether Enhanced deep vision's pose and depth went on the wire."""
     recipe: str = ""
@@ -815,10 +853,12 @@ def _with_question(content, question: str):
 
 
 def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int = 1,
-           stopped=lambda: False, macro: str = "", macros=(), spatial=None, rules=None) -> tuple:
-    """Run the looks: ``ask(messages, fields) -> (answer, failure)`` asks the model,
-    ``status(words)`` says what it is doing. Answers ``(messages, record)``: the wire
-    the reply is written on, the looks in it, and what was found. Never raises.
+           stopped=lambda: False, macro: str = "", macros=(), spatial=None, rules=None,
+           rotate: bool = False) -> tuple:
+    """Look, once: ``ask(messages, fields) -> (answer, failure)`` asks the model,
+    ``status(words)`` says what it is doing, ``left`` is how many looks it may ask for.
+    Answers ``(messages, record)``: the wire the reply is written on, the looks in it, and
+    what was found. Never raises.
 
     ``macro``: the macro your message named that a ``.layout`` is made into. ``macros``
     (``(name, label)``): where it named none, those the model may choose one of, when
@@ -826,184 +866,228 @@ def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int =
     the layouts of some of them do otherwise, by name (:func:`mc_plus_layout.rule_for`).
 
     ``spatial``: Enhanced deep vision's :class:`mc_spatial_tools.Session` while its
-    switch is on, else ``None`` -- and with ``None`` nothing here differs from before it
-    (docs/30 §9.1). With one, the pictures' pose and depth go on the wire before the
-    first round, the rounds offer its operations beside the looks (they spend none of
-    ``left``), and ``.pose``, ``.depth`` and ``.spatial`` take no picture look."""
+    switch is on, else ``None``. With one, the pictures' pose, depth and colours go on the
+    wire first, and ``.pose``, ``.depth`` and ``.spatial`` are answered from them with
+    nothing asked. ``rotate``: a new pose is asked for and made before any look; ``forced``
+    :data:`ROTATE` is that and no look."""
+    started = time.monotonic()
     spatial_recipe = forced if spatial is not None and forced in SPATIAL_RECIPES else ""
-    if forced in SPATIAL_RECIPES and not spatial_recipe:
+    if forced == ROTATE:
+        rotate = True
+    looking = not spatial_recipe and not (forced == ROTATE and spatial is not None)
+    if forced in SPATIAL_RECIPES or forced == ROTATE:
         forced = ""
-    if spatial_recipe:
-        forced, left = "", 0
+    rotate = rotate and spatial is not None
     recipe = forced if forced in RECIPES else ""
     record = Record(recipe=recipe)
-    messages = [dict(message) for message in wire]
-    last = len(messages) - 1
-    while last >= 0 and messages[last].get("role") != "user":
+    untouched = [dict(message) for message in wire]
+    last = len(untouched) - 1
+    while last >= 0 and untouched[last].get("role") != "user":
         last -= 1
     if last < 0 or not choices:
-        return messages, record
+        return untouched, record
+    talk = _Talk(untouched[:last + 1], ask, status)
     if spatial is not None and not stopped():
         said = _prepare(spatial, spatial_recipe, status, stopped)
         if said:
-            messages[last] = dict(messages[last], content=_with_question(
-                messages[last].get("content"), said))
+            if not spatial_recipe:
+                said += _colours_of(choices)
+            talk.say(said)
             record.spatial = True
-    asked_turn = dict(messages[last])
-    tools = tools_for(SCAN if recipe else forced, choices)
-    if spatial is not None:
-        # A recipe's first look is still its scan; after it, and with every other
-        # look, the spatial operations are offered too.
-        tools = tools if recipe and left > 0 else _offered(tools, left, spatial)
-    previous = None
-    first = True
-    ended = None
-    """``(messages, answer)``: the last question asked and the model's answer to it, when
-    that answer ended the looks -- with Enhanced deep vision on, the reply goes on from
-    there (2026-12-18)."""
-    while (left > 0 if spatial is None else bool(tools)) and not stopped():
-        if spatial is None:
-            question = plan_question(choices, tools, left, recipe, first=first)
+        talk.took("report")
+    if rotate and not stopped():
+        _pose(spatial, talk, record)
+        talk.took("new pose")
+    if looking and not stopped():
+        tools = tools_for(forced, choices)
+        # A tool you named is used; a layout may be written of what was seen at once.
+        least = 1 if forced and forced != LAYOUT else 0
+        if tools == (SCAN,) and len(choices) == 1:
+            wanted = [{"tool": SCAN, "picture": 1, "other": 0, "box": None, "time": 0.0}]
         else:
-            question = plan_question(choices, tools, left, recipe, first=first,
-                                     operations=spatial.left)
-        if first:
-            turn = dict(asked_turn, content=_with_question(asked_turn.get("content"), question))
-            trial = messages[:last] + [turn]
-        else:
-            trial = messages[:-1] + [dict(messages[-1], content=_with_question(
-                messages[-1].get("content"), question))]
-        if status:
-            status(PLANNING)
-        answer, failure = ask(trial, plan_format(tools, len(choices)))
-        if failure == "failed":
-            answer, failure = ask(trial, {})
-        if failure:
-            break
-        plan = read_plan(answer, choices, tools)
-        if previous is not None and plan["saw"]:
-            record.findings.append(previous + (plan["saw"],))
-        if plan["next"] == ANSWER:
-            previous = None
-            ended = (trial, answer)
-            break
-        if plan["next"] == SPATIAL:
-            import mc_spatial_tools
-
-            if status:
-                status(mc_spatial_tools.OPERATING)
-            said = spatial.run(plan.get("op") or "", plan.get("args") or {})
-            record.operations += 1
-            messages = list(trial)
-            messages.append({"role": "assistant", "content": json.dumps(
-                {"next": SPATIAL, "op": plan.get("op") or "", "args": plan.get("args") or {}})})
-            messages.append(spatial_turn(said))
-            previous = None
-            tools = _offered(tools_for(forced if forced in TOOLS else "", choices), left,
-                             spatial)
-            first = False
-            continue
-        try:
-            if status:
-                status(STATUS.get(plan["next"], PLANNING))
-            look = run_tool(plan, choices)
-        except Exception as error:
-            logger.info("Model Chain: deep vision — a look could not be made (%s)",
-                        type(error).__name__)
-            previous = None
-            break
-        left -= 1
-        record.looks += 1
-        chosen = choices[plan["picture"] - 1]
-        messages = list(trial)
-        messages.append({"role": "assistant", "content": json.dumps(
-            {key: plan[key] for key in ("next", "picture", "box") if plan.get(key)})})
-        messages.append(look_turn(look, left == 0, recipe))
-        previous = (chosen.record, chosen.word, plan["next"])
-        tools = tools_for(forced if forced in TOOLS else "", choices)
-        if spatial is not None:
-            tools = _offered(tools, left, spatial)
-        first = False
-    if previous is not None and not stopped():
-        # The last look's: asked once more, with nothing left but to say.
-        question = ("[Deep vision] In saw, write what you saw in the last look, in your own "
-                    'words. Answer with JSON alone: {"saw": "...", "next": "answer"}')
-        trial = messages[:-1] + [dict(messages[-1], content=_with_question(
-            messages[-1].get("content"), question))]
-        answer, failure = ask(trial, plan_format((), len(choices)))
-        if not failure:
-            plan = read_plan(answer, choices, ())
-            if plan["saw"]:
-                record.findings.append(previous + (plan["saw"],))
-            ended = (trial, answer)
-    moved = record.looks or record.operations
+            talk.status(PLANNING)
+            answer = talk.ask(looks_question(choices, tools, left, recipe, least),
+                              looks_format(tools, len(choices), left, least))
+            wanted = [look for look in read_looks(answer, choices, tools, left)
+                      if least or not _nothing_closer(look)]
+        talk.took("choosing")
+        looks = [] if stopped() else _looked(wanted, choices, record, talk.status)
+        if looks:
+            talk.turn(looks_turn(looks))
+            talk.took(f"{len(looks)} look(s)")
     if recipe == LAYOUT and not macro and macros and not stopped():
         # No macro named: whether the message asks for a picture to be made, and with
         # which macro of yours, asked before the layout, which is then written for it.
-        place = len(messages) - 1 if moved else last
-        trial = messages[:place] + [dict(messages[place], content=_with_question(
-            messages[place].get("content"), choice_question(macros)))]
-        if status:
-            status(CHOOSING_STATUS)
+        talk.status(CHOOSING_STATUS)
         names = [name for name, _label in macros]
-        answer, failure = ask(trial, choice_format(names))
-        if failure == "failed":
-            answer, failure = ask(trial, {"max_tokens": CHOICE_TOKENS})
-        macro = "" if failure else read_choice(answer, names)
+        answer = talk.ask(choice_question(macros), choice_format(names),
+                          {"max_tokens": CHOICE_TOKENS})
+        macro = "" if answer is None else read_choice(answer, names)
         record.macro = macro
     if recipe == LAYOUT and not stopped():
         # The layout, asked on its own and held to a schema: kept in the note of the
         # picture it is of, and handed to the reply as written, so the reply only says it.
-        place = len(messages) - 1 if moved else last
         people = _people_boxes(spatial, choices[0]) if spatial is not None else []
-        question = layout_question(macro, people, (rules or {}).get(macro, ""))
-        trial = messages[:place] + [dict(messages[place], content=_with_question(
-            messages[place].get("content"), question))]
-        if status:
-            status(LAYOUT_STATUS)
-        answer, failure = ask(trial, layout_format())
-        if failure == "failed":
-            answer, failure = ask(trial, {"max_tokens": LAYOUT_TOKENS})
-        record.layout = None if failure else read_layout(answer)
-        if record.layout is not None and people:
-            import mc_spatial_tools
+        talk.status(LAYOUT_STATUS)
+        before = list(talk.messages)
+        answer = talk.ask(layout_question(macro, people, (rules or {}).get(macro, "")),
+                          layout_format(), {"max_tokens": LAYOUT_TOKENS})
+        record.layout = None if answer is None else read_layout(answer)
+        if record.layout is None:
+            talk.messages = before
+        else:
+            if people:
+                import mc_spatial_tools
 
-            record.layout = mc_spatial_tools.fit_layout(record.layout, people)
-        if record.layout is not None:
-            first_choice = choices[0]
-            record.findings.append((first_choice.record, first_choice.word, LAYOUT,
+                record.layout = mc_spatial_tools.fit_layout(record.layout, people)
+            first = choices[0]
+            record.findings.append((first.record, first.word, LAYOUT,
                                     layout_finding(record.layout)))
-            messages = trial + [{"role": "assistant",
-                                 "content": layout_words(record.layout)},
-                                {"role": "user", "content": answer_words(
-                                    recipe, macro, layout=True)}]
-    if recipe == LAYOUT and record.layout is None:
-        place = len(messages) - 1 if moved else last
-        messages[place] = dict(messages[place], content=_with_question(
-            messages[place].get("content"), answer_words(recipe, macro)))
-    elif recipe != LAYOUT and spatial is not None and ended is not None:
-        # The reply goes on from the last question rather than writing over its end:
-        # llama-server resumes a prompt only from a checkpoint it kept, and it keeps them
-        # before a picture and over the last few hundred tokens of a prompt. A question
-        # longer than that, ended differently, had the reply read again from before the
-        # picture -- the pictures' pose and depth and the message, 7,834 tokens on the
-        # user's machine, 9 s.
-        trial, answer = ended
-        messages = list(trial) + [
-            {"role": "assistant", "content": str(answer or "")},
-            {"role": "user", "content": answer_words(spatial_recipe or recipe, macro)}]
-    elif recipe != LAYOUT and (moved or spatial_recipe):
-        place = len(messages) - 1 if moved else last
-        messages[place] = dict(messages[place], content=_with_question(
-            messages[place].get("content"), answer_words(spatial_recipe or recipe, macro)))
+            talk.messages[-1] = {"role": "assistant", "content": layout_words(record.layout)}
+        talk.took("layout")
+    # With nothing found the reply is written on the wire as it was, its slot kept.
+    messages = untouched
+    if record.looks or record.spatial or recipe == LAYOUT or rotate:
+        if recipe or talk.asked or record.looks or spatial_recipe:
+            talk.say(answer_words(spatial_recipe or recipe, macro,
+                                  layout=record.layout is not None, posed=record.posed))
+        messages = talk.messages
     if spatial is not None:
         record.findings = list(spatial.findings) + record.findings
-        logger.info("Model Chain: deep vision — %d look(s), %d spatial operation(s), %d "
-                    "finding(s)", record.looks, record.operations, len(record.findings))
-    else:
-        logger.info("Model Chain: deep vision — %d look(s), %d finding(s)", record.looks,
-                    len(record.findings))
+    logger.info("Model Chain: deep vision — %d look(s)%s, %d finding(s); before the reply "
+                "%.1f s: %s", record.looks, ", a new pose" if record.posed else "",
+                len(record.findings), time.monotonic() - started,
+                ", ".join(f"{step} {seconds:.1f} s" for step, seconds in talk.steps)
+                or "nothing")
     return messages, record
+
+
+class _Talk:
+    """The wire as it grows: what is said to the model goes after what it last answered,
+    never over it. llama-server resumes a prompt only from a checkpoint it kept -- before
+    a picture and over the last few hundred tokens -- so a question ended differently had
+    everything from before the picture read again: 7,834 tokens on the user's machine, 9 s
+    (2026-12-18)."""
+
+    def __init__(self, messages: list, ask, status=None):
+        self.messages = messages
+        self.asked = 0
+        """How many questions the model answered."""
+        self.steps: list = []
+        self._ask = ask
+        self._status = status
+        self._since = time.monotonic()
+
+    def status(self, words: str) -> None:
+        if self._status:
+            self._status(words)
+
+    def took(self, step: str) -> None:
+        now = time.monotonic()
+        self.steps.append((step, now - self._since))
+        self._since = now
+
+    def turn(self, message: dict) -> None:
+        if self.messages[-1].get("role") == "user":
+            self.messages[-1] = dict(self.messages[-1], content=_parts(
+                self.messages[-1].get("content")) + _parts(message.get("content")))
+        else:
+            self.messages.append(message)
+
+    def say(self, words: str) -> None:
+        if self.messages[-1].get("role") == "user":
+            self.messages[-1] = dict(self.messages[-1], content=_with_question(
+                self.messages[-1].get("content"), words))
+        else:
+            self.messages.append({"role": "user", "content": words})
+
+    def ask(self, question: str, fields: dict, plain: dict | None = None):
+        """The model's answer to ``question``, now part of the wire, or ``None`` with the
+        wire as it was. ``plain``: the fields it is asked again with, when the server
+        refuses these."""
+        before = list(self.messages)
+        self.say(question)
+        answer, failure = self._ask(list(self.messages), fields)
+        if failure == "failed":
+            answer, failure = self._ask(list(self.messages), dict(plain or {}))
+        if failure:
+            self.messages = before
+            return None
+        self.asked += 1
+        self.messages.append({"role": "assistant", "content": str(answer or "")})
+        return str(answer or "")
+
+
+def _parts(content) -> list:
+    if isinstance(content, list):
+        return list(content)
+    return [{"type": "text", "text": str(content or "")}]
+
+
+def _looked(wanted: list, choices: list, record: Record, status) -> list:
+    """The looks asked for, made. One that cannot be made says so among them, unless none
+    could. Never raises."""
+    looks, made = [], 0
+    if wanted:
+        kinds = {look["tool"] for look in wanted}
+        status(STATUS[kinds.pop()] if len(kinds) == 1 else LOOKING)
+    for asked_for in wanted:
+        chosen = choices[asked_for["picture"] - 1]
+        try:
+            look = run_tool(asked_for, choices)
+        except Exception as error:
+            logger.info("Model Chain: deep vision — a look could not be made (%s)",
+                        type(error).__name__)
+            looks.append(Look(asked_for["tool"], [], "This one could not be made."))
+            continue
+        made += 1
+        looks.append(look)
+        if look.pictures:
+            record.shown.append((chosen.record, chosen.word, look.tool))
+        else:
+            # Measured, so there is nothing for the model to put in words.
+            record.findings.append((chosen.record, chosen.word, look.tool, look.words))
+    record.looks = made
+    return looks if made else []
+
+
+def _colours_of(choices: list) -> str:
+    """Each picture's colours, for the report. Never raises."""
+    said = []
+    for choice in choices:
+        if choice.video:
+            continue
+        try:
+            said.append(colours(choice).words)
+        except Exception as error:
+            logger.info("Model Chain: deep vision — a picture's colours could not be "
+                        "measured (%s)", type(error).__name__)
+    return "\n\n" + "\n".join(said) if said else ""
+
+
+def _pose(spatial, talk: _Talk, record: Record) -> None:
+    """``.rotate``: the new pose asked for, made and said on the wire. Never raises."""
+    import mc_spatial_tools
+
+    talk.status(mc_spatial_tools.POSING)
+    said, answer = "", None
+    try:
+        question = spatial.pose_question()
+        fields = mc_spatial_tools.pose_format(len(spatial.choices), spatial.poses_before(),
+                                              spatial.degrees)
+    except mc_spatial_tools.SpatialError as refusal:
+        said = f" {refusal}"
+    except Exception as error:
+        logger.info("Model Chain: deep vision — a new pose could not be asked for (%s)",
+                    type(error).__name__)
+    else:
+        answer = talk.ask(question, fields, {"max_tokens": mc_spatial_tools.POSE_TOKENS})
+    if answer is None:
+        talk.say(f"[Deep vision: new pose] It could not be worked out.{said} Say so in your "
+                 "answer.")
+        return
+    said, record.posed = spatial.repose(answer)
+    talk.say(said)
 
 
 def _prepare(spatial, recipe: str, status, stopped) -> str:
@@ -1030,11 +1114,12 @@ def _people_boxes(spatial, choice) -> list:
         return []
 
 
-__all__ = ["ANSWER", "ASK", "CHECK", "CHOOSING_STATUS", "COLORS", "COMPARE", "Candidate", "FRAME", "LAYOUT",
-           "LAYOUT_STATUS", "LAYOUT_TOKENS", "Look", "NAME", "RECIPES", "Record", "SCAN", "SPATIAL",
-           "SPATIAL_RECIPES", "TOOLS", "ZOOM", "answer_words", "spatial_turn",
-           "asked", "box_of", "budget", "candidates", "choice_format", "choice_question", "colour_name", "colours", "compare",
-           "crop_box", "frame", "keep", "layout_format", "layout_question", "layout_schema",
-           "LAYOUT_LEAD", "layout_finding", "layout_words", "look_turn", "plan_format", "plan_question",
-           "plan_schema", "read_choice", "read_layout", "read_plan", "rounds", "run_tool", "scan", "scan_grid",
-           "tools_for", "without", "zoom"]
+__all__ = ["ANSWER", "ASK", "CHECK", "CHOOSING_STATUS", "COLORS", "COMPARE", "Candidate",
+           "FRAME", "LAYOUT", "LAYOUT_LEAD", "LAYOUT_STATUS", "LAYOUT_TOKENS", "Look", "NAME",
+           "RECIPES", "ROTATE", "Record", "SAW_TOKENS", "SCAN", "SPATIAL_RECIPES", "TOOLS",
+           "ZOOM", "answer_words", "asked", "box_of", "budget", "candidates", "choice_format",
+           "choice_question", "colour_name", "colours", "compare", "crop_box", "frame", "keep",
+           "layout_finding", "layout_format", "layout_question", "layout_schema",
+           "layout_words", "looks_format", "looks_question", "looks_schema", "looks_turn",
+           "read_choice", "read_layout", "read_looks", "read_saw", "rounds", "run_tool",
+           "saw_format", "saw_question", "scan", "scan_grid", "tools_for", "without", "zoom"]

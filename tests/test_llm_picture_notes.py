@@ -35,14 +35,15 @@ pytestmark = pytest.mark.pictures_as_shipped
 
 
 class Model:
-    """The language model: every request, a reply, the notes it is asked for, and the
-    plan of each deep look in turn."""
+    """The language model: every request, a reply, the notes it is asked for, the looks
+    of each deep look in turn, and what they showed it."""
 
-    def __init__(self, monkeypatch, reply="I see them.", note_words=None, plans=()):
+    def __init__(self, monkeypatch, reply="I see them.", note_words=None, plans=(), saw=()):
         self.asked = []
         self.reply = reply
         self.note_words = note_words
         self.plans = list(plans)
+        self.saw = list(saw)
         monkeypatch.setattr(sessions, "conversation", self.answer)
 
     def answer(self, request, cancel):
@@ -55,7 +56,9 @@ class Model:
             words = self.note_words or [f"note of picture {n + 1}" for n in range(count)]
             text = json.dumps({"notes": words[:count]})
         elif name == "deep_vision":
-            text = json.dumps(self.plans.pop(0) if self.plans else {"saw": "", "next": "answer"})
+            text = json.dumps(self.plans.pop(0) if self.plans else {"looks": []})
+        elif name == "deep_vision_saw":
+            text = json.dumps({"saw": self.saw})
         else:
             text = self.reply
         return iter([sessions.Event(sessions.CHUNK, text), sessions.Event(sessions.DONE, text)])

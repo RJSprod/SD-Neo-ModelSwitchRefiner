@@ -357,7 +357,11 @@ def as_person(skeleton: dict) -> dict:
         x, y, behind = points[name]
         visible = 0 <= x <= SCALE and 0 <= y <= SCALE and not behind
         rows.append([x, y, 0.9 if visible and name not in inferred else 0.1])
-    return pose.person(rows)
+    found = pose.person(rows)
+    if head_words(skeleton):
+        # Said from the skeleton: its projection alone would guess (repose).
+        found["said"] = {"pose": description(skeleton), "head": head_words(skeleton)}
+    return found
 
 
 def limb_paths(skeleton: dict, samples: int = 16) -> dict:
@@ -667,6 +671,276 @@ def camera(skeleton: dict, changes: dict) -> tuple:
     return made, notes
 
 
+# ------------------------------------------------- a new pose, said at once --
+
+FACINGS = {"the camera": 0.0, "image-right, three-quarter": 45.0, "image-right, profile": 90.0,
+           "image-right, back half turned": 135.0, "back to the camera": 180.0,
+           "image-left, back half turned": -135.0, "image-left, profile": -90.0,
+           "image-left, three-quarter": -45.0}
+"""Where the body ends up facing as the picture shows it, in degrees from the camera
+(positive toward image-right): the words :func:`facing` answers with."""
+LEANS = {"upright": 0.0, "forward": 25.0, "back": -20.0}
+"""The torso from the vertical, in degrees toward where the body faces."""
+ARM_POSES = {
+    # (upper arm, forearm), for the left arm of a body facing +Z; the right is its mirror.
+    "down at the side": ([0.08, -1, 0], [0.04, -1, 0.06]),
+    "raised straight up": ([0.06, 1, 0], [0.02, 1, 0]),
+    "raised, elbow bent": ([0.85, 0.45, 0.15], [0.1, 1, 0.1]),
+    "straight out to the side": ([1, 0, 0], [1, 0, 0]),
+    "straight out in front": ([0.05, 0, 1], [0.02, 0, 1]),
+    "bent, hand in front": ([0.12, -0.9, 0.35], [-0.1, 0.1, 1]),
+    "hand on hip": ([0.5, -0.86, -0.1], [-0.74, -0.67, 0.1]),
+    "across the chest": ([0.1, -0.9, 0.4], [-0.92, 0.3, 0.3]),
+    "hand at the face": ([0.15, -0.6, 0.75], [-0.42, 0.9, 0.1]),
+    "hand behind the head": ([0.9, 0.45, 0], [-0.75, 0.55, -0.35]),
+    "behind the back": ([0.3, -0.9, -0.35], [-0.75, -0.55, -0.35])}
+LEG_POSES = {
+    "straight down": ([0.03, -1, 0], [0, -1, 0]),
+    "a step forward": ([0.02, -0.9, 0.42], [0, -1, 0.1]),
+    "a step back": ([0.02, -0.94, -0.3], [0, -0.85, -0.5]),
+    "knee raised in front": ([0.05, -0.05, 1], [0, -1, 0.05]),
+    "straight out in front": ([0.05, 0, 1], [0.02, 0, 1]),
+    "out to the side": ([0.6, -0.8, 0], [0.6, -0.8, 0]),
+    "knee bent, foot behind": ([0.03, -1, 0.08], [0, -0.25, -1])}
+"""Each limb's whole position, by the words the model asks for it in and is answered
+with: said once and reached at once (2026-12-23). An arm raised by degrees kept the bend
+it had, and took the model three rounds to stop short of straight."""
+HEADS = ("ahead", "camera", "image-left", "image-right", "up", "down")
+CAMERAS = {"eye level": 0.0, "low": -30.0, "high": 30.0, "overhead": 65.0}
+_FACE = {"nose": [0.0, 0.37, 0.2], "l_eye": [0.06, 0.42, 0.17], "r_eye": [-0.06, 0.42, 0.17],
+         "l_ear": [0.14, 0.4, 0.03], "r_ear": [-0.14, 0.4, 0.03]}
+"""A head looking where the body faces, from the neck: a head turned anew is this one,
+since a lifted face is five points a few pixels apart."""
+MARGIN = 20.0
+
+
+def _wrapped(degrees: float) -> float:
+    return ((degrees + 180.0) % 360.0) - 180.0
+
+
+def _set_limb(joints: dict, which: str, directions, yaw: float) -> None:
+    side = 1.0 if which.startswith("l_") else -1.0
+    chain = LIMBS[which]
+    for (parent, child), direction in zip(zip(chain, chain[1:]), directions):
+        x, y, z = direction
+        turned = _rotate(_unit([side * x, float(y), float(z)]), [0.0, 1.0, 0.0], yaw)
+        joints[child] = _add(joints[parent], _mul(turned, _length((parent, child))))
+
+
+def _head_of(skeleton: dict) -> dict:
+    """Where the head looks: ``{"yaw", "tilt"}``, ``yaw`` in degrees from the body's own
+    front. A version made here kept it; a lifted head is read as its picture's is."""
+    kept = skeleton.get("head")
+    if isinstance(kept, dict):
+        return {"yaw": float(kept.get("yaw") or 0.0), "tilt": str(kept.get("tilt") or "")}
+    seen = pose.head(as_person(skeleton))
+    body = _wrapped(_body_yaw(skeleton["joints"]) - float(skeleton["camera"]["yaw"]))
+    aim = {"front": 0.0, "three-quarter": 45.0, "profile": 90.0, "back": 180.0}.get(
+        seen.get("turn"), body)
+    if seen.get("facing") == "image-left":
+        aim = -aim
+    across = _wrapped(aim - body)
+    pitch = str(seen.get("pitch") or "")
+    return {"yaw": math.copysign(min(abs(across), HEAD_LIMIT), across),
+            "tilt": pitch if pitch in ("up", "down") else ""}
+
+
+def _set_head(joints: dict, head: dict, yaw: float) -> None:
+    tilt = {"up": -30.0, "down": 30.0}.get(head["tilt"], 0.0)
+    for name, offset in _FACE.items():
+        point = _add(_rotate(_sub(offset, [0.0, 0.3, 0.0]), [1.0, 0.0, 0.0], tilt),
+                     [0.0, 0.3, 0.0])
+        joints[name] = _add(joints["neck"], _rotate(point, [0.0, 1.0, 0.0],
+                                                    yaw + head["yaw"]))
+
+
+def _aimed(degrees: float) -> str:
+    """A direction, in degrees from the camera toward image-right, as words."""
+    degrees = _wrapped(degrees)
+    off = abs(degrees)
+    if off < 25:
+        return "facing the camera"
+    if off > 155:
+        return "turned away from the camera"
+    side = "image-right" if degrees > 0 else "image-left"
+    back = off > 112
+    own = "their left" if (degrees > 0) != back else "their right"
+    return f"facing {side} ({own}), " + ("back half turned" if back else
+                                         "profile" if off > 67 else "three-quarter")
+
+
+def head_words(skeleton: dict) -> str:
+    """The head's direction of a version :func:`repose` made, from its own turn: its
+    projected points cannot tell a face from the back of a head. ``""`` for any other."""
+    head = skeleton.get("head")
+    if not isinstance(head, dict):
+        return ""
+    aim = _body_yaw(skeleton["joints"]) + float(head.get("yaw") or 0.0) \
+        - float(skeleton["camera"]["yaw"])
+    return "Head: " + _aimed(aim) + (f", tilted {head['tilt']}" if head.get("tilt") else "") + "."
+
+
+STANCE_ARMS = {"t_pose": "straight out to the side", "hands_on_hips": "hand on hip",
+               "arms_crossed": "crossed over the chest"}
+
+
+def _described(computed: str, limbs: dict) -> str:
+    """:func:`mc_spatial_pose.describe`'s line with each limb of ``limbs`` said in the
+    words it was asked for in, instead of those its angles come to."""
+    if not limbs:
+        return computed
+    legs = any(name.endswith("leg") for name in limbs)
+    kept, dropped = [], False
+    for clause in computed.rstrip(".").split(", "):
+        if clause == "elbow bent":
+            if kept and not dropped:
+                kept[-1] += ", elbow bent"
+            continue
+        side = clause.split(" ")[0]
+        part = "arm" if clause.startswith((f"{side} arm", f"{side} hand")) else "leg"
+        dropped = side in ("right", "left") and f"{side} {part}" in limbs
+        if dropped or legs and clause.startswith(("weight on", "legs apart")):
+            continue
+        kept.append("standing" if legs and clause.startswith(("walking", "crouching"))
+                    else clause)
+    return "; ".join([", ".join(kept) or "standing"]
+                     + [f"{name}: {words}" for name, words in limbs.items()]) + "."
+
+
+def _refit(before: dict, made: dict) -> None:
+    """Keep a person whose whole body was in the picture whole in it: a hand raised past
+    the top edge would be cut off a layout's box. One the picture itself crops stays
+    cropped as it was."""
+    def inside(found):
+        return all(0 <= x <= SCALE and 0 <= y <= SCALE and not behind
+                   for x, y, behind in found.values())
+
+    if not inside(projected(before)):
+        return
+    found = projected(made)
+    if inside(found) or any(behind for _x, _y, behind in found.values()):
+        return
+    aspect = made.get("aspect") or 1.0
+    frame = dict(made["frame"])
+    xs, ys = [p[0] for p in found.values()], [p[1] for p in found.values()]
+    room = SCALE - 2 * MARGIN
+    scale = min(1.0, room / max(max(xs) - min(xs), 1.0), room / max(max(ys) - min(ys), 1.0))
+    # Scaled about the mapping's own origin, then moved back inside.
+    frame["k"] *= scale
+    origin = (frame["ou"] / aspect, frame["ov"])
+    for axis, values, key, unit in ((0, xs, "ou", aspect), (1, ys, "ov", 1.0)):
+        low = origin[axis] + (min(values) - origin[axis]) * scale
+        high = origin[axis] + (max(values) - origin[axis]) * scale
+        move = max(MARGIN - low, 0.0) or min(SCALE - MARGIN - high, 0.0)
+        frame[key] += move * unit
+    made["frame"] = frame
+
+
+TURNS = ("toward their own left", "toward their own right", "toward image-left",
+         "toward image-right")
+"""The way a turn by a number of degrees goes, in words: a model given a sign to choose
+chose the wrong one (2026-12-23)."""
+
+
+def repose(skeleton: dict, change: dict) -> tuple:
+    """A whole new pose, from final positions rather than steps: ``change`` holds any of
+    ``stance`` (:data:`PRESETS`), ``facing`` (:data:`FACINGS`), ``turn``
+    (:data:`TURNS`) by ``degrees`` from how they stand now, ``lean``, ``head``, ``right_arm``,
+    ``left_arm``, ``right_leg``, ``left_leg`` and ``camera``; ``keep`` or nothing leaves
+    that as it is. Answers ``(skeleton, said, notes)``: ``said`` where the body and the
+    head end up facing, then each other change, in words. A turn by
+    degrees is what the message measured: it stands over a ``facing`` given with it. Raises :class:`GeometryError` for a
+    word it does not know, or no change."""
+    def wanted(name, known):
+        value = str(change.get(name) or "").strip().lower()
+        if value in ("", "keep"):
+            return ""
+        if value not in known:
+            raise GeometryError(f"{name.replace('_', ' ')} is keep or one of: "
+                                + "; ".join(known) + ".")
+        return value
+
+    made = copy.deepcopy(skeleton)
+    said, notes = [], []
+    looking = _head_of(skeleton)
+    limbs = dict(made.get("limbs") or {})
+    stance = wanted("stance", PRESETS)
+    if stance:
+        made, _ = preset(made, stance)
+        limbs = {f"{side} arm": STANCE_ARMS[stance] for side in ("right", "left")
+                 if stance in STANCE_ARMS}
+        said.append(f"Stance: {stance.replace('_', ' ')}.")
+    camera_yaw = float(made["camera"]["yaw"])
+    where = wanted("facing", FACINGS)
+    way = "" if str(change.get("turn") or "").strip().lower() == "no" else wanted("turn", TURNS)
+    try:
+        turned = _limit(abs(float(change.get("degrees") or 0.0)), TURN_LIMIT, "the turn", notes)
+    except (TypeError, ValueError):
+        turned = 0.0
+    turned = turned if way else 0.0
+    by, now = 0.0, _wrapped(_body_yaw(made["joints"]) - camera_yaw)
+    if turned:
+        by = turned
+        if way.endswith("own right"):
+            by = -turned
+        elif "image" in way and _wrapped((90.0 if way.endswith("right") else -90.0) - now) < 0:
+            by = -turned
+    elif where:
+        by = _wrapped(FACINGS[where] - now)
+    if where or turned:
+        made, _ = turn(made, "body", by)
+    joints = {name: list(point) for name, point in made["joints"].items()}
+    yaw = _body_yaw(joints)
+    lean = wanted("lean", LEANS)
+    if lean:
+        spine = _sub(joints["neck"], joints["mid_hip"])
+        toward = _rotate([0.0, 0.0, 1.0], [0.0, 1.0, 0.0], yaw)
+        goal = _add(_mul([0.0, 1.0, 0.0], math.cos(math.radians(LEANS[lean]))),
+                    _mul(toward, math.sin(math.radians(LEANS[lean]))))
+        hinge = _cross(spine, goal)
+        if _norm(hinge) > 1e-6:
+            by_lean = _angle_between(spine, goal)
+            for name in UPPER:
+                joints[name] = _add(joints["mid_hip"], _rotate(
+                    _sub(joints[name], joints["mid_hip"]), hinge, by_lean))
+    for which, name, poses in (("r_arm", "right_arm", ARM_POSES), ("l_arm", "left_arm", ARM_POSES),
+                               ("r_leg", "right_leg", LEG_POSES), ("l_leg", "left_leg", LEG_POSES)):
+        pose_name = wanted(name, poses)
+        if pose_name:
+            _set_limb(joints, which, poses[pose_name], yaw)
+            said.append(f"{name.replace('_', ' ').capitalize()}: {pose_name}.")
+            limbs[name.replace("_", " ")] = pose_name
+    head = wanted("head", HEADS)
+    if head:
+        aim = {"camera": 0.0, "image-right": 90.0, "image-left": -90.0}.get(head)
+        across = 0.0 if aim is None else _wrapped(camera_yaw + aim - yaw)
+        looking = {"yaw": _limit(across, HEAD_LIMIT, "the head", notes),
+                   "tilt": head if head in ("up", "down") else ""}
+    angle = wanted("camera", CAMERAS)
+    if angle:
+        made["camera"] = dict(made["camera"], pitch=CAMERAS[angle])
+        said.append(f"Camera: {angle}.")
+    if lean:
+        said.insert(0, "Torso: " + (
+            "upright" if lean == "upright" else f"leaning {lean}") + ".")
+    if not said and not head and not (where or turned):
+        raise GeometryError("Nothing was changed: everything was left as it is.")
+    _set_head(joints, looking, yaw)
+    made["joints"] = {name: [round(v, 4) for v in point] for name, point in joints.items()}
+    made["head"], made["limbs"] = dict(looking, yaw=round(looking["yaw"], 2)), limbs
+    known = set(made.get("inferred") or ())
+    for which, name in (("r_arm", "right_arm"), ("l_arm", "left_arm"), ("r_leg", "right_leg"),
+                        ("l_leg", "left_leg")):
+        if wanted(name, ARM_POSES if name.endswith("arm") else LEG_POSES):
+            known -= set(LIMBS[which][1:])
+    known -= set(HEAD)
+    made["inferred"] = sorted(known)
+    _refit(skeleton, made)
+    said.insert(0, f"Body: {facing(made)}.")
+    said.insert(1, head_words(made))
+    return made, said, notes
+
+
 def _is_number(value) -> bool:
     try:
         float(value)
@@ -682,7 +956,9 @@ def facing(skeleton: dict) -> str:
     position, right, _up, forward = basis(skeleton["joints"], skeleton["camera"])
     yaw = math.radians(_body_yaw(skeleton["joints"]))
     chest = [math.sin(yaw), 0.0, math.cos(yaw)]
-    toward = -_dot(chest, forward)
+    # Level with the ground: a camera looking down at someone's front still sees it.
+    level = _unit([forward[0], 0.0, forward[2]], forward)
+    toward = -_dot(chest, level)
     across = _dot(chest, right)
     if toward > 0.85:
         return "facing the camera"
@@ -691,17 +967,18 @@ def facing(skeleton: dict) -> str:
     side = "image-right" if across > 0 else "image-left"
     # Facing the camera, their own left is on the image's right; with their back to it,
     # on the image's left.
-    if toward >= 0:
+    back = toward < -0.1
+    if not back:
         own = "their left" if across > 0 else "their right"
     else:
         own = "their right" if across > 0 else "their left"
     turn_words = "three-quarter" if abs(toward) > 0.35 else "profile"
-    return f"facing {side} ({own}), {turn_words}" + (", back half turned" if toward < 0 else "")
+    return f"facing {side} ({own}), {turn_words}" + (", back half turned" if back else "")
 
 
 def description(skeleton: dict) -> str:
     joints = {name: tuple(point) for name, point in skeleton["joints"].items()}
-    return pose.describe(joints, torso=1.0)
+    return _described(pose.describe(joints, torso=1.0), skeleton.get("limbs") or {})
 
 
 def camera_words(state: dict) -> str:
@@ -745,7 +1022,9 @@ def skeleton_words(identifier: str, skeleton: dict) -> str:
             + camera_words(skeleton["camera"]))
 
 
-__all__ = ["BODY", "DEFAULT_CAMERA", "GeometryError", "LIMBS", "PRESETS", "answer",
-           "as_person", "basis", "camera", "camera_words", "description", "facing", "lift",
-           "limb", "limb_paths", "preset", "project_point", "projected", "skeleton_words",
-           "turn"]
+__all__ = ["ARM_POSES", "BODY", "CAMERAS", "DEFAULT_CAMERA", "FACINGS", "GeometryError",
+           "HEADS", "LEANS", "LEG_POSES", "LIMBS", "PRESETS", "answer",
+           "as_person", "basis", "camera", "camera_words", "description", "facing",
+           "head_words", "lift",
+           "limb", "limb_paths", "preset", "project_point", "projected", "repose",
+           "skeleton_words", "turn"]

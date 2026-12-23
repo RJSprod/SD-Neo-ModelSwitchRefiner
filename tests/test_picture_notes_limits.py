@@ -288,8 +288,8 @@ class TestThroughTheService:
         mc_plus.set_state(store_module.Key(character="Ada",
                                            thread_id=conversation.identifier), on=True)
         model = Model(monkeypatch, note_words=["a red square"], plans=[
-            {"saw": "", "next": "zoom", "picture": 1, "box": [400, 0, 1000, 500]},
-            {"saw": "a gold band with stars", "next": "answer"}])
+            {"looks": [{"tool": "zoom", "picture": 1, "box": [400, 0, 1000, 500]}]}],
+            saw=["a gold band with stars"])
         send(conversation, "@deepvision what is on the hat?", "d-1", attachment=png())
 
         entry = notes.listing("Ada")[0]
