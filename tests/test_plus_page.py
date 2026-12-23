@@ -1501,6 +1501,10 @@ WANGP_ANSWER = dict(SNAPSHOT, target="wangp", target_label="WanGP", family="ltx2
                     kinds=[{"value": "video", "label": "New video"},
                            {"value": "frame_video", "label": "Video from a first frame"}],
                     kind="frame_video", name="ltx23.video", model_label="LTX 2.3 Distilled", size=None, loras=[])
+REFERENCE_MACRO = {"kind": "ref_video", "kinds": ["ref_video", "video"], "family": "minimax_h3",
+                   "note_words": {"family": "MiniMax H3", "limit": 1, "kinds": {
+                       "ref_video": "new video of who or what a reference picture shows",
+                       "video": "new video"}}}
 #: What WanGP's page said it was on, on 2026-12-09: the user's LTX 2.3 Distilled, a GGUF build.
 ON_SCREEN = {"type": "ltx2_22B_gguf", "label": "LTX-2 2.3 Distilled GGUF", "family": "ltx2",
              "architecture": "ltx2_22B"}
@@ -1531,6 +1535,26 @@ def wangp_order(page):
     return page.evaluate("""() => calls.filter((c) => c[0] === 'saved form' || c[0] === 'form saved'
         || c[0] === 'asked the page' || (c[0] === 'request' && c[2] === '/plus/snapshot'))
         .map((c) => c[0] === 'request' ? ['asked', c[3]] : c)""")
+
+
+def test_a_reference_to_videos_editor_says_it_needs_its_picture_and_may_take_its_shape(page):
+    """The note as the server writes it (mc_plus.macro_note, held in
+    tests/test_plus_reference_video.py), and the size's *Take the picture's shape*."""
+    page.evaluate("(fields) => Object.assign(window.MACROS[1], fields)", REFERENCE_MACRO)
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    page.locator(".mc-sheet-plus .mc-plus-edit").nth(1).click()
+    settle(page, 150)
+    read = """() => ({note: document.querySelector('.mc-sheet-plus .mc-plus-note-line').textContent,
+        shape: ![...document.querySelectorAll('.mc-sheet-plus .mc-plus-radio')]
+            .find((n) => n.textContent.includes("Take the picture's shape")).hidden})"""
+    assert page.evaluate(read) == {
+        "note": "@ltx.move: new video of who or what a reference picture shows, MiniMax H3, needs "
+                "that one picture, as picture=\"@image.N\"", "shape": True}
+    page.evaluate("""() => { const kind = [...document.querySelectorAll('.mc-sheet-plus select')]
+        .find((node) => [...node.options].some((option) => option.value === 'ref_video'));
+        kind.value = 'video'; kind.dispatchEvent(new Event('change')); }""")
+    assert page.evaluate(read) == {"note": "@ltx.move: new video, MiniMax H3", "shape": False}
 
 
 def test_a_wangp_snapshot_is_of_the_model_wangps_page_says_it_is_on(page):

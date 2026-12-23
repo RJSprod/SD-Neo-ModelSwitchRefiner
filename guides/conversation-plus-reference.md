@@ -130,8 +130,9 @@ You have no macros. The banner offers **Macros…**.
 | MOSS Ref | Txt2Img with **MOSS Ref Fast** on | MOSS-Image | yes: one reference picture |
 | New video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | no |
 | First frame to video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | yes: the first frame; a last frame is optional |
+| Reference to video | WanGP | MiniMax H3, its Ref2VA model | yes: one reference picture; a first and a last frame are optional |
 
-- The model is told five kinds: New image, Image edit, MOSS Ref, New video and First frame to video. A Reference to image macro is told to it as an image edit.
+- The model is told six kinds: New image, Image edit, MOSS Ref, New video, First frame to video and Reference to video. A Reference to image macro is told to it as an image edit.
 - SDXL reads no ImageStitch pictures, so an SDXL macro is New image or Image edit. A snapshot of SDXL with ImageStitch on is refused:
 
 > ImageStitch is on, but SDXL reads no ImageStitch pictures, so the picture would not be used. Turn ImageStitch off and take the snapshot again; an SDXL edit is made on Img2Img.
@@ -159,7 +160,7 @@ You have no macros. The banner offers **Macros…**.
 
 - On Img2Img, the first picture is the one edited and the rest go to ImageStitch, in order. On Txt2Img with ImageStitch, all of them go to ImageStitch. Forge reads them as one list in that order.
 - An edit with no picture still runs; Forge decides what that makes. It is not handed an older picture of yours it did not name.
-- A WanGP macro is New video or First frame to video. A WanGP snapshot offers both in **Makes**, and starts on First frame to video when WanGP's model takes a first frame.
+- A WanGP macro is New video or First frame to video. A WanGP snapshot offers both in **Makes**, and starts on First frame to video when WanGP's model takes a first frame. On MiniMax H3's Ref2VA model it offers Reference to video too, and starts on it.
 - WanGP's page has to be on MiniMax H3 (its FL2VA or Ref2VA model), LTX 2.3 Distilled or LTX 2.5 Distilled, with that model downloaded, and WanGP running.
 
 ### Reference to image: the settings it needs
@@ -178,6 +179,31 @@ A snapshot with ImageStitch on is refused when the model would not read the pict
 Every Forge macro keeps the edit model's reference setting and runs with it. **Macros…** and the cards say it as "Reference on", "Reference off" or "Reference:" with MOSS-Image's method.
 
 A Krea 2 or MOSS-Image picture made from pictures -- on Img2Img, or with ImageStitch -- keeps in its settings the reference setting and the reference size it was made with, because Forge itself writes neither into a picture. A macro made of that picture (`@object.info`, `@object.info.attach`, and `.new` from either) runs under them again, whatever the Settings page says now. A Krea 2 picture made with Krea 2 Edit V2 before this was kept counts as made with Enable Reference on. A picture that says neither runs under the Settings page's, as before.
+
+### Reference to video: a video of who or what a picture shows
+
+A Reference to video macro makes a new video of who or what one reference picture shows. It is made in WanGP on MiniMax H3's Ref2VA model. The FL2VA model takes frames alone, so its snapshot does not offer this kind.
+
+- It takes one reference picture. The picture is never a frame of the video: the place, the pose and the framing are new.
+- One picture attached with nothing said about it is the reference. With several attached and nothing said, the model chooses the one that shows best what the video is of, and says which.
+- It takes a first frame, a last frame or both as well, only when you say so. "Create a new video with the reference image 1, and make image 2 the last image" is called with `picture="@image.1"` and `last="@image.2"`.
+- When none of your last 4 messages speaks of a first or last frame, or of what the video starts or ends on, a call that gives a picture such a place is saved and run with it as the reference.
+- A picture of yours the call leaves out is the reference when the call names none. When every picture of yours is a frame, the video is made from the frames with no reference.
+- Named several references, it takes the first, and the card says so:
+
+> It takes one reference picture, so <THIS> went to it and <THOSE> <WORD> left out.
+
+- With no picture in your message it takes your newest earlier one. With none anywhere it does not run:
+
+> @<NAME> needs a reference picture, and none was given or named.
+
+- With a fixed prompt and one picture it runs at once. With several pictures, or a frame spoken of, the model writes the call, so it can tell which picture is which. The prompt is still the fixed one.
+- The video is made at the run's own size, not at the picture's, whatever WanGP's page was set to. **Take the picture's shape, at this area** takes the first frame's shape when there is one, else the reference's.
+- In its prompt H3 numbers the pictures with the frames first: the reference alone is `<Picture 1>`, after one frame `<Picture 2>`, after both `<Picture 3>`. The model is told this.
+- A macro of the Ref2VA model saved before 2026-12-23 is a First frame to video. Change it in its editor's **Makes**. Its guide stays as it is: press **Use system default** for this kind's.
+- **Retake snapshot** needs WanGP on the Ref2VA model again:
+
+> @<NAME> works from a reference picture, which only MiniMax H3's Ref2VA model takes. Load Ref2VA in WanGP and take it again, or save the snapshot as a new macro.
 
 ### MOSS Ref: a character from one picture
 
@@ -271,11 +297,11 @@ The same form is used for a new snapshot and for **Edit**.
 
 - **Name**: what you and the model call it, after an `@`. The hint says: "What the model and you call it with: lower-case letters, digits, dots, dashes." Up to 48 characters. A new snapshot suggests a name such as `krea.image`, `moss.edit`, `minimax.video` or `ltx23.animate`, with a number when the name is taken (`krea.image2`).
 - **About**: what it is for, in a few words, up to 120 characters. The model reads it to choose a macro.
-- **Makes**: the kind. Only a WanGP macro has a choice: New video or First frame to video.
+- **Makes**: the kind. Only a WanGP macro has a choice: New video or First frame to video, and Reference to video on MiniMax H3's Ref2VA model.
 - **Prompt**: **The model writes it, by the guide**, or **Always this prompt** with a box for the words (up to 24,000 characters). A fixed prompt runs as written: nothing the model writes is used.
 - **Positive Literal** and **Negative Literal** (Forge macros only): words put round the prompt (see *Literals*). Up to 2,000 characters each.
 - **Made with**: after **Prompt** and its literals, the prompt the snapshot was taken with, to read and never to change: what WanGP's form held, or what the tab's Prompt box held without its LoRA tags, a wildcard in it as it was typed. A macro saved with `.new` from a picture's settings shows the picture's own prompt. It is folded to its first line; open it for the whole. **Retake snapshot** brings the new one, and `@NAME.update` leaves it. The hint says: "The prompt its snapshot was taken with. The model sees it only when you ask it to look at this macro or to edit it." A macro made with no prompt shows no **Made with**.
-- **Size**: tick **Set a size** to give a width and a height. The boxes take what the macro's generator takes: a Forge macro's tab's Width and Height sliders, a WanGP macro's 64 to 4096 in steps of 16 and one of the sizes WanGP offers for its model (see *Sizes*). A size the generator would not take is refused, with the nearest one it would. Unset, the macro runs at the snapshot's size. For Image edit, Reference to image and First frame to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area, moved each run to the nearest size the generator takes.
+- **Size**: tick **Set a size** to give a width and a height. The boxes take what the macro's generator takes: a Forge macro's tab's Width and Height sliders, a WanGP macro's 64 to 4096 in steps of 16 and one of the sizes WanGP offers for its model (see *Sizes*). A size the generator would not take is refused, with the nearest one it would. Unset, the macro runs at the snapshot's size. For Image edit, Reference to image, First frame to video and Reference to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area, moved each run to the nearest size the generator takes.
 - **Sizes it may choose**: the macro's recommended sizes, each with a tick, a row an area (1 MP, 1.5 MP, 2 MP) or one of WanGP's groups (such as 720p). All are ticked at first. The line above them says how many are ticked, such as "27 of 27 recommended sizes ticked". A WanGP macro whose sizes WanGP has not said shows "None: a call cannot change its size." The hint ends with what the generator allows, such as "What Forge's sliders take: 64 to 4096 a side, in steps of 64."
 - **LoRAs**: one row per LoRA: its name as its tag writes it, and its strength. **Add a LoRA** adds a row, **Remove** takes one out, as many as you like. A Forge LoRA's weight is from -10 to 10, in steps of 0.05. A WanGP LoRA takes one strength or a schedule (see *LoRA schedules*).
 - **Settings**: every setting the snapshot holds, as PNG Info (or WanGP's Load Settings) would show it, each with a tick. The line above says how many are kept and which the model may change, such as "12 settings kept · the model may change none of them". **Show them** opens the list. The Settings page's settings still at their defaults are folded under "N more at the Settings page's defaults". The model and the VAE/TE have no tick: "The macro's own: it never changes". The seed reads "a new one each run", or the seed the macro keeps, with "(fixed)" after it. A value `@NAME.update` saved is shown with "(saved)" after it. **Retake snapshot** is here, in **Edit**.
@@ -291,7 +317,7 @@ The default guides:
 - A burnt MOSS-Image picture comes from its settings more than from its prompt's length. OpenMOSS's guide asks for 50 steps or more and a CFG of 3 for a long prompt, higher only for a short one. A macro keeps the steps and CFG it was snapshotted with: set them on the tab and press **Retake snapshot**, or tick steps and the CFG scale in its **Settings** and ask for them.
 - MiniMax H3: one continuous shot in the present tense with what is heard, speech in double quotes, one paragraph under about 150 words on one line.
 - LTX 2.3 and LTX 2.5: one flowing present-tense paragraph in the order things happen, under about 200 words, on one line, because WanGP reads every line as a prompt of its own.
-- Each guide ends with a line for its kind. For an edit, the change comes first. For a first frame to video, what happens from that frame on.
+- Each guide ends with a line for its kind. For an edit, the change comes first. For a first frame to video, what happens from that frame on. For a reference to video, what to take from the picture first, then the new shot.
 
 ### Names
 
@@ -1963,7 +1989,7 @@ No. The model and the VAE/TE are the macro's own. Make another macro for another
 
 ### How do I make a video from a picture?
 
-Make a WanGP macro of kind First frame to video. Then send the picture with a message that names the macro.
+Make a WanGP macro of kind First frame to video, and the video starts on your picture. For a new video of who or what the picture shows, make one of kind Reference to video, on MiniMax H3's Ref2VA model. Then send the picture with a message that names the macro.
 
 ### Why is my video described rather than shown?
 

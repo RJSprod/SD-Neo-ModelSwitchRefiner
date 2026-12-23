@@ -1292,7 +1292,7 @@ def _settings_kept(record, settings) -> tuple:
 
 def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: str = "",
            said: list | None = None, extra=(), cut: bool = False,
-           drafted: str = "", chosen: str = "", each=()) -> tuple:
+           drafted: str = "", chosen: str = "", each=(), frames: bool = True) -> tuple:
     """A Conversation+ reply as it is saved: ``(text, calls, notes)``.
 
     Added on 2026-12-09, when a reply to a message naming a macro called nothing the
@@ -1325,6 +1325,10 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     else, is written as one call a picture, and a call naming none as one call for each
     of ``unnamed``: your *each*, and results, which are alternatives (2026-12-19).
 
+    ``frames``: whether you spoke of a first or a last frame (:func:`frames_asked`). When
+    you did not, a call of a reference to video keeps one picture, its reference
+    (:func:`_roles_kept`).
+
     ``calls``: as :func:`calls` reads the settled text, those added last marked
     ``added``, those that set what their macro does not let them ``refused``, and one
     the limit cut off ``cut``.
@@ -1348,6 +1352,8 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         notes.append(f"a tool call of @{logged(call['name'])} was written as a macro call")
     for (start, end), piece in reversed(pieces):
         text = text[:start] + piece + text[end:]
+    if not frames:
+        text = _roles_kept(text, every, notes)
     if each:
         text = _one_each(text, each, every, notes)
     refused = {}
@@ -1443,6 +1449,52 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     return text, found, notes
 
 
+FRAME_WORDS = re.compile(
+    r"\b(?:first|last|start(?:s|ed|ing)?|begin(?:s|ning)?|opens|opening|end(?:s|ed|ing)?|"
+    r"finish(?:es|ed|ing)?|final|closes|closing|(?:key)?frames?)\b", re.IGNORECASE)
+"""The words a message that gives a picture a place in the video uses."""
+FRAMES_BACK = 4
+"""How many of your messages back such a word still counts: "the same, but slower" keeps
+the frames you asked for before it."""
+
+
+def frames_asked(history) -> bool:
+    """Whether one of your last :data:`FRAMES_BACK` messages speaks of a first or a last
+    frame, or of what a video starts or ends on (:data:`FRAME_WORDS`)."""
+    yours = [message for message in history or () if getattr(message, "role", "") == "user"]
+    return any(FRAME_WORDS.search(re.sub(r"@\S+", " ", str(getattr(message, "text", "") or "")))
+               for message in yours[-FRAMES_BACK:])
+
+
+def _roles_kept(text: str, every, notes: list) -> str:
+    """``text`` with each call of a reference to video written with its reference alone:
+    a picture you gave no place in the video is the reference, never a frame (2026-12-23:
+    "i would need to tell the LLM explicitly ... if i just pass one image and don't
+    declare ... the model should know to choose the most relevant single image as a
+    reference"). Only the call's opening is written again; its prompt stays as it is."""
+    import mc_plus_macros
+
+    for call in reversed(calls(text)):
+        inputs = call.get("inputs") or {}
+        if not (inputs.get("first") or inputs.get("last")):
+            continue
+        record = resolve(call["name"], every)
+        if record is None or record["kind"] != mc_plus_macros.REF_VIDEO:
+            continue
+        kept = inputs.get("picture") or inputs.get("first") or inputs.get("last")
+        start, _ = call["span"]
+        tag = TAG.match(text, start)
+        if tag is None:
+            continue
+        attrs = re.sub(r"""\s+(?:picture|first|last)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+)""", "",
+                       tag.group("attrs"), flags=re.IGNORECASE).rstrip()
+        text = (text[:start] + f'<macro{attrs} picture="{kept}"' + (tag.group("closing") or "") + ">"
+                + text[tag.end():])
+        notes.append(f"the call of @{logged(record['name'])} gave a picture a place in the video, "
+                     "which your messages do not ask for: it is the reference")
+    return text
+
+
 def _apart(each, refs) -> list:
     """The pictures a call :func:`settle` adds is written as one call each for: ``each``'s
     ``unnamed`` when the call names none, or names only ``each``'s pictures."""
@@ -1478,7 +1530,8 @@ def _one_each(text: str, each, every, notes: list) -> str:
         named = picture_refs(inputs.get("picture") or "")
         if len(named) >= 2 and all(ref.lower() in wanted for ref in named):
             parts = named
-        elif not named and not inputs.get("first") and len(unnamed) >= 2:
+        elif (not named and not inputs.get("first") and not inputs.get("last")
+              and len(unnamed) >= 2):
             parts = unnamed
         else:
             continue
@@ -1529,6 +1582,8 @@ def macro_note(record: dict) -> str:
         words.append('needs that picture, as picture="@image.N"')
     elif kind == mc_plus_macros.FRAME_VIDEO:
         words.append("needs a picture")
+    elif kind == mc_plus_macros.REF_VIDEO:
+        words.append('needs that one picture, as picture="@image.N"')
     if (record.get("prompt") or {}).get("mode") == mc_plus_macros.FIXED:
         words.append("fixed prompt")
     return f"@{record['name']}: " + ", ".join(word for word in words if word)
@@ -1654,7 +1709,7 @@ def plus_note(key) -> str:
         "picture a macro made. A macro that changes pictures takes them in order as "
         'picture="@image.N", or several as picture="@image.3 @image.5", up to its limit, '
         "and runs with none too; a video from a first frame starts from first=\"@image.N\" "
-        '(and may end at last="@image.N"). Several calls in one reply run in order, and a '
+        '(and may end at last="@image.N"). ' + _reference_line(catalog) + 'Several calls in one reply run in order, and a '
         "later call can use an earlier one's picture as picture=\"@step.1\".",
         # 2026-12-19: "notes before that need to be pulled in by reference".
         LOOKUP_LINE,
@@ -1674,6 +1729,18 @@ def plus_note(key) -> str:
     # by @forge.lora".
     lines.append(mc_plus_loras.NOTE)
     return "\n".join(lines)
+
+
+def _reference_line(catalog) -> str:
+    """What the system prompt says of a reference to video's pictures, while you have such
+    a macro: which is the reference and when a frame is one."""
+    import mc_plus_macros
+
+    if not any(record.get("kind") == mc_plus_macros.REF_VIDEO for record in catalog):
+        return ""
+    return ('A video of who or what a reference picture shows takes that one picture as '
+            'picture="@image.N"; it takes first="@image.N" or last="@image.N" as well only '
+            "when the user says which picture the video starts or ends on. ")
 
 
 def message_rules(key, message, bbox: bool, drawn=(), history=None) -> list:
@@ -2222,7 +2289,9 @@ def guide_block(record: dict, settings: bool = True, key=None, asked=frozenset()
 
     kind = mc_plus_macros.KIND_LABELS[record["kind"]].lower()
     family = mc_plus_macros.FAMILIES[record["family"]]
-    lines = [f"[How to prompt @{record['name']} ({family}, {kind})]", record["guide"].strip()]
+    fixed = record["prompt"]["mode"] == mc_plus_macros.FIXED
+    lines = [f"[How to prompt @{record['name']} ({family}, {kind})]",
+             "It runs its own prompt: write none." if fixed else record["guide"].strip()]
     if settings:
         lines += settings_lines(record, key, asked)
         lines += setting_rules(record, asked)
@@ -2233,9 +2302,39 @@ def guide_block(record: dict, settings: bool = True, key=None, asked=frozenset()
         lines.append(f'Call it in your reply as <macro name="{record["name"]}" picture="@image.N">the '
                      "prompt</macro>, @image.N being the reference picture. For more pictures of the "
                      "same character name that same picture again, not one the macro made.")
+    elif record["kind"] == mc_plus_macros.REF_VIDEO:
+        lines += reference_rules(record)
     else:
         lines.append(f'Call it in your reply as <macro name="{record["name"]}">the prompt</macro>.')
     return "\n".join(line for line in lines if line)
+
+
+def reference_rules(record: dict) -> list:
+    """How a call of a reference to video names its pictures, and how its prompt labels
+    them: part of its reference, whatever its guide says. Its last line is the call, as
+    every macro's is (:data:`_HOW_TO`)."""
+    import mc_plus_macros
+
+    name = record["name"]
+    fixed = record["prompt"]["mode"] == mc_plus_macros.FIXED
+    lines = [
+        "It takes one reference picture: who or what the video shows, never its first or last "
+        "frame. A picture the user gives without saying what it is for is the reference. When "
+        "they give several and do not say which, choose the one that shows best what the video "
+        "is of, name that one alone, and say which you chose.",
+        'Only when the user says that a picture starts or ends the video, name it as '
+        'first="@image.N" or last="@image.N" too: "use image 1 as the reference and make image '
+        '2 the last image" is the first picture as picture and the second as last.',
+    ]
+    if fixed:
+        return lines + [f'Call it in your reply as <macro name="{name}" picture="@image.N"/>.']
+    return lines + [
+        "In its prompt the pictures are numbered with the frames first: the reference alone is "
+        "<Picture 1>; with a first or a last frame that frame is <Picture 1> and the reference "
+        "<Picture 2>; with both, the first frame is <Picture 1>, the last <Picture 2> and the "
+        "reference <Picture 3>. Say what a frame's picture is there: \"The video ends on "
+        "<Picture 1>.\"",
+        f'Call it in your reply as <macro name="{name}" picture="@image.N">the prompt</macro>.']
 
 
 def setting_rules(record: dict, asked=frozenset()) -> list:
@@ -2469,7 +2568,7 @@ layout with it -- 4,096 tokens since 2026-12-12 (400 until then, short of a layo
 CHECK_MARK = "[Conversation+ check]"
 
 
-def check_question() -> str:
+def check_question(catalog=()) -> str:
     """What the model is asked when a Conversation+ reply to a message of yours called no
     macro: whether that message asked for something to be made, and by which macro.
 
@@ -2478,8 +2577,10 @@ def check_question() -> str:
     nothing was made and nothing said why. A model that skips a call in its reply still
     answers a question put to it alone, and llama-server holds the answer to
     :func:`check_schema`. The question goes after the reply, so llama-server reads only
-    it; it is never part of the thread."""
-    return "\n".join([
+    it; it is never part of the thread. ``catalog``: your macros, a reference to video's
+    frames asked for only when there is one."""
+    frames = _reference_line(catalog)
+    return "\n".join(line for line in [
         CHECK_MARK,
         "Your reply called no macro, so nothing was made. Read again the message you just "
         "answered. Does it ask for a picture or a video to be made now: a new one, a "
@@ -2489,8 +2590,11 @@ def check_question() -> str:
         '{"make": true, "macro": "NAME", "prompt": "what to make, in plain words"} when one '
         "of the macros in your instructions makes it, NAME being that macro. A macro that "
         'changes a picture, or makes a video from one, also takes "picture": "@image.N".',
+        ('A video of who or what a reference picture shows also takes "first": "@image.N" or '
+         '"last": "@image.N", only when the user says which picture it starts or ends on.')
+        if frames else "",
         '{"make": true, "fits": false} when it asks for something none of the macros makes.',
-    ])
+    ] if line)
 
 
 def check_schema(catalog=None) -> dict:
@@ -2500,6 +2604,8 @@ def check_schema(catalog=None) -> dict:
 
     every = mc_plus_macros.catalog() if catalog is None else catalog
     names = [record["name"] for record in every]
+    frames = ({"first": {"type": "string"}, "last": {"type": "string"}}
+              if any(record.get("kind") == mc_plus_macros.REF_VIDEO for record in every) else {})
     forms = [{"type": "object", "properties": {"make": {"const": False}},
               "required": ["make"], "additionalProperties": False}]
     if names:
@@ -2507,7 +2613,7 @@ def check_schema(catalog=None) -> dict:
                       "properties": {"make": {"const": True},
                                      "macro": {"type": "string", "enum": names},
                                      "prompt": {"type": "string"},
-                                     "picture": {"type": "string"}},
+                                     "picture": {"type": "string"}, **frames},
                       "required": ["make", "macro"], "additionalProperties": False})
     forms.append({"type": "object",
                   "properties": {"make": {"const": True}, "fits": {"const": False}},
@@ -2524,7 +2630,8 @@ def check_format(catalog=None) -> dict:
 
 
 def read_check(text, catalog=None) -> dict:
-    """The check's answer: ``{"make", "macro", "prompt", "picture"}``.
+    """The check's answer: ``{"make", "macro", "prompt", "picture"}``, and ``"frames"``,
+    the ``first`` and ``last`` a reference to video was given.
 
     ``make`` is True, False, or None for an answer that cannot be read; ``macro`` is the
     record of the macro chosen, or None -- something asked that no macro makes, or a
@@ -2534,7 +2641,7 @@ def read_check(text, catalog=None) -> dict:
     import mc_plus_macros
 
     every = mc_plus_macros.catalog() if catalog is None else catalog
-    answer = {"make": None, "macro": None, "prompt": "", "picture": ""}
+    answer = {"make": None, "macro": None, "prompt": "", "picture": "", "frames": {}}
     text = str(text or "")
     data = None
     for opening in re.finditer(r"\{", text):
@@ -2551,7 +2658,9 @@ def read_check(text, catalog=None) -> dict:
             if record is not None:
                 inputs = call["inputs"]
                 return {"make": True, "macro": record, "prompt": call["prompt"],
-                        "picture": inputs.get("picture") or inputs.get("first") or ""}
+                        "picture": inputs.get("picture") or inputs.get("first") or "",
+                        "frames": {slot: inputs[slot] for slot in ("first", "last")
+                                   if inputs.get(slot)}}
         return answer
     make = data.get("make")
     if isinstance(make, str):
@@ -2564,6 +2673,7 @@ def read_check(text, catalog=None) -> dict:
         answer["prompt"] = str(data.get("prompt") or "").strip()[:6000]
         picture = str(data.get("picture") or "").strip()
         answer["picture"] = " ".join(picture_refs(picture))
+        answer["frames"] = {slot: ref for slot, ref in inputs_of(data).items() if slot != "picture"}
     return answer
 
 
@@ -2587,7 +2697,8 @@ def decide(key, history, target_kind: str) -> dict:
 
     found = {"plus": False, "named": [], "guided": [], "guides": "", "canned": None, "refine": False,
              "propose": False, "mentioned": [], "pinned": "", "words": "", "picture": "",
-             "check": False, "wildcards": [], "bbox": False, "refer": {}, "compare": False}
+             "check": False, "wildcards": [], "bbox": False, "refer": {}, "compare": False,
+             "frames": True}
     if not is_plus(key):
         return found
     settings = state(key)
@@ -2618,6 +2729,7 @@ def decide(key, history, target_kind: str) -> dict:
         found.update(compare=True, guides=mc_plus_compare.block(compared))
         return found
     named = mentions(last.text)
+    found["frames"] = frames_asked(history)
     picture = ""
     if getattr(last, "image_path", "") and not _is_video_record(last.image_path):
         # Every picture the message carries, in the order attached.
@@ -2675,10 +2787,14 @@ def decide(key, history, target_kind: str) -> dict:
         blocks.append("\n".join(line for line in told if line))
         found["guides"] = "\n\n".join(block for block in blocks if block)
         return found
-    if all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
+    # A reference to video given several pictures, or spoken of with a frame, is called by
+    # the model whatever its prompt: which picture is which is in your words.
+    refs = picture_refs(picture)
+    roles = [record for record in records if record["kind"] == mc_plus_macros.REF_VIDEO
+             and refs and (len(refs) > 1 or found["frames"])]
+    if not roles and all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
         lines = []
         for record in records:
-            refs = picture_refs(picture)
             given = ""
             if refs and mc_plus_macros.needs_picture(record):
                 given = f' first="{refs[0]}"'
@@ -2688,7 +2804,8 @@ def decide(key, history, target_kind: str) -> dict:
             lines.append(f'<macro name="{record["name"]}"{given}/>')
         found["canned"] = "\n".join(lines)
         return found
-    guided = [record for record in records if record["prompt"]["mode"] != mc_plus_macros.FIXED]
+    guided = [record for record in records if record["prompt"]["mode"] != mc_plus_macros.FIXED
+              or record in roles]
     guided += using
     found["guided"] = [record["name"] for record in guided]
     blocks = rules + [guide_block(record, key=key, asked=asked, history=history, bbox=bbox)
@@ -3241,8 +3358,20 @@ def made_words(outputs) -> str:
             f"({len(numbers)} {noun})")
 
 
+_H3_LABEL = re.compile(r"<(?:(?:Subject|Picture|Video|Audio) \d{1,2}|/?d|scenetrans|cutoff)>")
+"""MiniMax H3's own labels in a prompt: ``<Subject 1>`` is what its model reads, and no
+part of a call."""
+
+
 def _safe_prompt(prompt: str) -> str:
-    return str(prompt or "").replace("<", "‹").replace(">", "›").strip()
+    """A prompt as a call written again holds it: nothing in it that could read as a tag,
+    H3's labels left as they are."""
+    kept, at = [], 0
+    text = str(prompt or "")
+    for match in _H3_LABEL.finditer(text):
+        kept += [text[at:match.start()].replace("<", "‹").replace(">", "›"), match.group(0)]
+        at = match.end()
+    return ("".join(kept) + text[at:].replace("<", "‹").replace(">", "›")).strip()
 
 
 def with_result(text: str, step: int, line: str, prompt: str = "") -> str:
