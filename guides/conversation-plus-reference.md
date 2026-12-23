@@ -753,7 +753,7 @@ Every card being made or waiting has its queue's breaker beside **Cancel**: **St
 
 > The <QUEUE> queue could not be stopped.
 
-A run stopped before it made anything leaves a soft tile where its picture would have been, the shape that picture would have had, with a quiet stop mark. It says "Cancelled" only to a pointer resting on it; in the gallery, "Run 2 · Cancelled".
+A run stopped before it made anything leaves a soft square tile where its picture would have been, with a quiet stop mark. It says "Cancelled" only to a pointer resting on it; in the gallery, "Run 2 · Cancelled".
 
 ### Progress
 
@@ -885,7 +885,7 @@ A reply has one card, whatever its macros made. Along its top is its gallery: ev
 - A tap on a picture selects it. The card under the gallery is the selected picture's run: its macro, its status, **Its prompt**, its size and seed line, and its buttons. Until you tap one, the selection follows the run being made. Again and Re-roll prompt hand it back to the run being made.
 - **Stop all images** (or videos) stays on the card while any run of the reply is still to be made, whichever is selected.
 - The card's macro, status, prompt and buttons show with the reply's own buttons: a tap on the reply, or its card but for a picture, button or slider, toggles both. The WanGP studio's newest reply shows them always, as does a card waiting for **Run**.
-- The slider under the gallery sets its pictures' height, 64 to 720 pixels (at most 80% of the conversation), 240 to start, each keeping its shape; this browser keeps it. A lone picture is that tall. A scrubber under the gallery moves along it, as do a swipe and a sideways wheel; an upright wheel scrolls the conversation.
+- The slider under the gallery sets its pictures' height, 64 to 720 pixels (at most 80% of the conversation), 240 to start; this browser keeps it. Each is whole in a square cell, with bars. A lone picture is that tall. A scrubber under the gallery moves along it, as do a swipe and a sideways wheel; an upright wheel scrolls the conversation.
 - The selected picture has a short bar under it. A run that made nothing says "Nothing made".
 - The gallery follows the run being made until you move it by hand.
 - A call is set up as soon as its macro is named: its place in the queue taken, its pictures and size read. It says "Its prompt is being written…" until its call closes, then starts.

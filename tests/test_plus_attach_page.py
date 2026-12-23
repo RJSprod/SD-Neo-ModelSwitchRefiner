@@ -592,19 +592,18 @@ def test_the_gallery_lays_every_run_out_in_one_row(room):
 
 
 def test_the_height_slider_sizes_the_row_and_this_browser_keeps_it(room):
-    """2026-12-21: "a smooth size scrubber. It should keep the aspect ratios and grow /
-    shrink the height of that gallery row ... There needs to be a reasonable minimum and
-    max." (docs/28 §97)."""
+    """2026-12-21: "a smooth size scrubber ... There needs to be a reasonable minimum and
+    max." (docs/28 §97). Each cell a square that tall (§105)."""
     runs(room, 6)
     found = room.evaluate(STRIP)
     assert found["height"] == "240" and found["tall"] == 240
-    # Each at its own shape: four by three.
-    assert abs(found["tile"] - 320) <= 1
+    # A square, the four by three picture whole inside it.
+    assert found["tile"] == 240
     room.evaluate("""() => { const size = $('.strip-size-input'); size.value = '150';
         size.dispatchEvent(new Event('input', {bubbles: true})); }""")
     settle(room, 80)
     found = room.evaluate(STRIP)
-    assert found["tall"] == 150 and abs(found["tile"] - 200) <= 1
+    assert found["tall"] == found["tile"] == 150
     assert room.evaluate(KEPT) == ["150"]
     # A gallery drawn after it is as tall.
     another_reply(room)
@@ -620,7 +619,7 @@ def test_the_height_slider_sizes_the_row_and_this_browser_keeps_it(room):
 
 
 def test_the_row_moves_by_its_handle_and_keeps_its_place_as_it_grows(room):
-    """Taller pictures are wider ones: the row's place along is kept in proportion, so
+    """Taller cells are wider ones: the row's place along is kept in proportion, so
     what was in view stays in view as it grows."""
     runs(room, 6)
     room.evaluate("$('.strip-row').scrollLeft = 300")

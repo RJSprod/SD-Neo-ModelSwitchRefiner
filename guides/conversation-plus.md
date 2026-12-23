@@ -247,8 +247,8 @@ its macros make, left to right.
   its number, like `@image.3`, or open the **@image** list.
 - Swipe the gallery, drag its scrubber or turn the wheel sideways to move
   along it. A short bar marks the selected picture.
-- **Picture height**, the slider under the gallery, sizes its pictures, each
-  keeping its shape.
+- **Picture height**, the slider under the gallery, sizes its square cells. Each
+  picture is whole inside its cell.
 - The gallery follows the picture being made until you move it yourself.
 - A single picture or video is that tall too. **Settings** has the same slider.
 - **Stop all images** stays on the card while any picture of the reply is still
