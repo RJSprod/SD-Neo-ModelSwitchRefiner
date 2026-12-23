@@ -263,8 +263,9 @@ class TestWhatTheGuideSays:
         # pictures named in words, and what a message that names none works from (the same day).
         # And for one gallery a reply, full screen's zones and a thread that waits for
         # yours (2026-12-21). And for a waiting frame's own progress (the same day).
-        # And for MOSS Ref macros, and @lora.compare (2026-12-22).
-        assert len(GUIDE.split()) < 6950
+        # And for MOSS Ref macros, and @lora.compare (2026-12-22). And for the pictures in
+        # Threads… (2026-12-23).
+        assert len(GUIDE.split()) < 6970
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

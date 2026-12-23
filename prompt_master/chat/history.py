@@ -27,6 +27,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -671,6 +672,49 @@ class ChatInfo:
     """Pinned as a favourite: listed before every thread that is not."""
 
 
+class FileMemo:
+    """What was read out of a file, kept until the file changes.
+
+    A thread list asks two or three small facts of every chat, and parsing every chat
+    whole for them, each time the list is drawn, is what it waited for (2026-12-23). A
+    file is known by its time, size and number on disk. One written in the last
+    :data:`SETTLED` seconds is read again rather than kept: two writes can share a
+    time on a coarse clock, and a chat being talked in is one small read.
+    """
+
+    SETTLED = 3.0
+    MOST = 4096
+
+    def __init__(self):
+        self._kept: dict = {}
+        self._lock = threading.Lock()
+
+    def get(self, path: Path, read):
+        """``read()``, or what it last answered for this very file. A file that is not
+        there raises ``FileNotFoundError``; what ``read`` raises is raised and not kept."""
+        name = str(path)
+        # Before the reading: a file replaced during it is kept under its old stamp,
+        # which the next look does not match.
+        about = os.stat(path)
+        stamp = (about.st_mtime_ns, about.st_size, about.st_ino)
+        with self._lock:
+            held = self._kept.get(name)
+        if held is not None and held[0] == stamp:
+            return held[1]
+        found = read()
+        with self._lock:
+            self._kept.pop(name, None)
+            if time.time() - about.st_mtime > self.SETTLED:
+                while len(self._kept) >= self.MOST:
+                    self._kept.pop(next(iter(self._kept)))
+                self._kept[name] = (stamp, found)
+        return found
+
+
+_listed = FileMemo()
+"""Each chat's id, title and time, for :meth:`ChatStore.listing`."""
+
+
 class ChatStore:
     """Every saved conversation, filed under the character it belongs to."""
 
@@ -780,15 +824,19 @@ class ChatStore:
             if path.name.startswith("."):
                 continue
             try:
-                data = read_json(path)
+                identifier, title, updated = _listed.get(path, lambda: self._row(path))
             except (OSError, ValueError):
                 continue          # one unreadable chat must not hide the rest
-            identifier = str(data.get("id") or path.stem)
-            rows.append(ChatInfo(identifier=identifier,
-                                 title=str(data.get("title") or UNTITLED),
-                                 updated=float(data.get("updated", 0.0) or 0.0),
+            rows.append(ChatInfo(identifier=identifier, title=title, updated=updated,
                                  pinned=identifier in pins))
         return sorted(rows, key=lambda row: (not row.pinned, -row.updated))
+
+    @staticmethod
+    def _row(path: Path) -> tuple:
+        """``(id, title, updated)`` of one chat, read from its file."""
+        data = read_json(path)
+        return (str(data.get("id") or path.stem), str(data.get("title") or UNTITLED),
+                float(data.get("updated", 0.0) or 0.0))
 
     # -- pins ------------------------------------------------------------- #
 

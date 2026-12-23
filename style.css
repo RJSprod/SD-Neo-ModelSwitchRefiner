@@ -16505,6 +16505,44 @@ div.form > div.mc-lv-launch {
     font-size: 0.85em;
     color: var(--body-text-color-subdued, inherit);
 }
+/* What the thread made last, two at most: a tap opens the thread, as its title does. */
+.mc-sheet-plus .mc-plus-thread-stills {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 4px;
+    cursor: pointer;
+}
+.mc-sheet-plus .mc-plus-thread-still {
+    position: relative;
+    display: block;
+    width: 64px;
+    height: 64px;
+    overflow: hidden;
+    border-radius: 6px;
+    background: var(--background-fill-primary, transparent);
+}
+.mc-sheet-plus .mc-plus-thread-still img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    object-fit: cover;
+    object-position: 50% 25%;   /* a portrait's head is near its top */
+}
+/* Until it comes, its place and no broken picture. */
+.mc-sheet-plus .mc-plus-thread-still img:not([src]) { visibility: hidden; }
+.mc-sheet-plus .mc-plus-thread-mark {
+    position: absolute;
+    left: 3px;
+    bottom: 3px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    line-height: 1.6;
+    pointer-events: none;
+    background: color-mix(in srgb, var(--neutral-950, #0b0f19) 65%, transparent);
+    color: var(--neutral-50, #f9fafb);
+}
 .mc-sheet-plus .mc-plus-thread-acts {
     display: flex;
     flex-wrap: wrap;

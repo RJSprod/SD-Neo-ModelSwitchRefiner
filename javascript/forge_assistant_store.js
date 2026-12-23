@@ -2297,13 +2297,7 @@
             this.pictures.set(key, found);
             return found;
         }
-        found = fetch(basePath() + key, {credentials: "same-origin",
-                                         headers: this.headers()})
-            .then((response) => {
-                if (!response.ok) throw new Error("The picture answered " + response.status);
-                return response.blob();
-            })
-            .then((blob) => URL.createObjectURL(blob));
+        found = this.fetchPicture(key);
         // A failure is not remembered: the next time the bubble is drawn it
         // asks again, and a server that restarted in between has new tickets.
         found.catch(() => {
@@ -2323,6 +2317,17 @@
             gone.then((made) => this.letPictureGo(made), () => undefined);
         }
         return found;
+    };
+
+    /** A picture asked for with the capability, as a blob URL that is the caller's to
+     *  keep: none of the 48 above (the Threads sheet's rows, which outnumber them). */
+    Store.prototype.fetchPicture = function (address) {
+        return fetch(basePath() + address, {credentials: "same-origin", headers: this.headers()})
+            .then((response) => {
+                if (!response.ok) throw new Error("The picture answered " + response.status);
+                return response.blob();
+            })
+            .then((blob) => URL.createObjectURL(blob));
     };
 
     /** A blob URL no longer kept, revoked by `sweepPictures` once nothing shows it. */

@@ -667,9 +667,10 @@ def test_threads_again_brings_the_open_list_and_reads_it_afresh_once_shut(page):
 
 def test_the_list_says_it_is_loading_until_it_is_read(page):
     page.evaluate(SERVER, rows())
+    # The room's own reading of its bank has not come either.
+    page.evaluate("window.hold = '/plus/threads?character=Ada'")
     page.evaluate("openPlus()")
     settle(page)
-    page.evaluate("window.hold = '/plus/threads?character=Ada'")
     page.evaluate("$('.head .manage-threads').click()")
     settle(page, 80)
     note = f"[{LAYER}.querySelector('.mc-plus-threads-note').hidden, " \
@@ -838,6 +839,108 @@ def test_a_reading_that_fails_after_the_list_is_put_away_says_nothing(page):
     page.evaluate("window.fail()")
     settle(page, 100)
     assert page.evaluate("calls.filter((c) => c[0] === 'logged')") == []
+
+
+# -- shown at once, and each row's pictures (2026-12-23) ---------------------------------- #
+
+
+def pictured(count=1):
+    """Ada's threads, Birds and Cats with pictures, the others with none."""
+    found = rows()
+    for row in found:
+        name = {"t1": "cat", "t3": "bird"}.get(row["thread_id"])
+        row["pictures"] = [{"kind": "image", "number": n, "url": f"/out/{name}/{n}?small=1"}
+                           for n in range(1, 3)] if name else []
+    found[1]["pictures"][1]["kind"] = "video"
+    return found
+
+
+FETCHING = """() => { fake.fetchPicture = (address) => { calls.push(["fetched", address]);
+    return window.noPicture === address ? Promise.reject(new Error("gone"))
+        : new Promise((resolve) => setTimeout(() => resolve(window.GIF), window.slow || 0)); }; }"""
+FETCHED = "calls.filter((c) => c[0] === 'fetched').map((c) => c[1])"
+STILLS = f"""() => Object.fromEntries([...{LAYER}.querySelectorAll('.mc-plus-thread')].map((row) => [row.dataset.thread,
+    [...row.querySelectorAll('.mc-plus-thread-still')].map((one) =>
+        [!!one.querySelector('img').getAttribute('src'), one.textContent])]))"""
+
+
+def test_the_list_is_there_at_once_with_its_pictures_before_it_is_read_again(page):
+    page.evaluate(FETCHING)
+    page.evaluate(SERVER, pictured())
+    page.evaluate("openPlus()")
+    page.wait_for_function(f"{FETCHED}.length === 4", timeout=5000)
+    settle(page, 60)
+    page.evaluate("window.hold = '/plus/threads?character=Ada'")
+    # In the very press that opens it: nothing asked of the server has answered.
+    found = page.evaluate(f"() => {{ $('.head .manage-threads').click(); return ({STILLS})(); }}")
+    assert found == {"t3": [[True, ""], [True, "▶"]], "t1": [[True, ""], [True, ""]], "t5": [], "t6": []}
+    assert page.evaluate(f"{LAYER}.querySelector('.mc-plus-threads-note').hidden") is True
+    # The same list read again draws nothing again, and asks for no picture twice.
+    page.evaluate(f"() => {{ window.first = {LAYER}.querySelector('.mc-plus-thread'); }}")
+    page.evaluate("window.hold = null; window.release()")
+    settle(page, 80)
+    assert page.evaluate(f"window.first === {LAYER}.querySelector('.mc-plus-thread')") is True
+    assert len(page.evaluate(FETCHED)) == 4
+
+
+def test_what_changed_since_is_drawn_and_a_picture_there_already_is_not_made_again(page):
+    page.evaluate(FETCHING)
+    page.evaluate(SERVER, pictured())
+    page.evaluate("openPlus()")
+    page.wait_for_function(f"{FETCHED}.length === 4", timeout=5000)
+    page.evaluate("""() => { const row = window.server.rows.find((one) => one.thread_id === 't5');
+        row.pictures = [{kind: 'image', number: 9, url: '/out/fish/9?small=1'}]; }""")
+    page.evaluate("window.hold = '/plus/threads?character=Ada'")
+    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate(f"() => {{ window.first = {LAYER}.querySelector('.mc-plus-thread-still img'); }}")
+    page.evaluate("window.hold = null; window.release()")
+    page.wait_for_function(f"({STILLS})().t5.length === 1 && ({STILLS})().t5[0][0]")
+    assert page.evaluate(f"window.first === {LAYER}.querySelector('.mc-plus-thread-still img')") is True
+
+
+def test_a_star_pressed_before_the_opens_reading_lands_is_not_drawn_back_by_it(page):
+    page.evaluate(SERVER, rows())
+    page.evaluate("openPlus()")
+    settle(page)
+    page.evaluate("window.hold = '/plus/threads?character=Ada'")
+    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate("window.hold = null; window.holdSend = true")
+    press(page, "t5", "star")
+    page.evaluate("window.release()")
+    settle(page, 60)
+    assert [row["star"] for row in page.evaluate(LIST) if row["thread"] == "t5"] == ["true"]
+
+
+def test_a_picture_that_cannot_be_shown_leaves_no_gap_and_a_tap_on_one_opens_its_thread(page):
+    page.evaluate(FETCHING)
+    page.evaluate("window.noPicture = '/out/bird/1?small=1'")
+    opened(page, pictured())
+    page.wait_for_function(f"({STILLS})().t3.length === 1 && ({STILLS})().t3[0][0]")
+    # A title being changed has the row's room to itself.
+    press(page, "t3", "rename")
+    assert page.evaluate(STILLS)["t3"] == []
+    press(page, "t3", "cancel")
+    assert page.evaluate(STILLS)["t3"] == [[True, "▶"]]
+    page.evaluate(f"{LAYER}.querySelector('.mc-plus-thread[data-thread=\"t3\"] .mc-plus-thread-still').click()")
+    settle(page, 60)
+    assert page.evaluate(f"!{LAYER}") is True
+    assert page.evaluate("calls.filter((c) => c[0] === 'select').map((c) => c.slice(1))") == [["Ada", "t3"]]
+
+
+def test_the_first_threads_pictures_are_asked_for_ahead_and_a_few_at_a_time(page):
+    page.evaluate(FETCHING)
+    page.evaluate("window.slow = 400")
+    many = [{"thread_id": "t1" if n == 0 else f"m{n}", "title": f"Thread {n}", "updated": NOW - n * 60,
+             "pinned": False, "revision": 1,
+             "pictures": [{"kind": "image", "number": 1, "url": f"/out/{n}/1?small=1"}]} for n in range(40)]
+    page.evaluate(SERVER, many)
+    page.evaluate("openPlus()")
+    page.wait_for_function(f"{FETCHED}.length > 0", timeout=5000)
+    assert page.evaluate(FETCHED) == [f"/out/{n}/1?small=1" for n in range(3)]
+    page.evaluate("window.slow = 0")
+    page.wait_for_function(f"{FETCHED}.length >= 24", timeout=5000)
+    settle(page, 200)
+    assert page.evaluate(FETCHED) == [f"/out/{n}/1?small=1" for n in range(24)]
 
 
 # -- how it looks ----------------------------------------------------------------------- #

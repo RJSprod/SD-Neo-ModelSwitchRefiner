@@ -532,6 +532,45 @@ def _shown_in(key) -> set:
         return set()
 
 
+SAMPLES = 2
+"""How many pictures a thread's row in Threads… shows of it."""
+
+
+def samples(replies, most: int = SAMPLES) -> list:
+    """A few of the pictures and videos ``replies`` made -- each a reply's job ids, the
+    newest reply first -- for a thread's row (2026-12-23: "the last 2 messages, first
+    image on each of the replies"): the first of each of the newest replies that made
+    any, then, where fewer did than ``most``, the next ones of those same replies.
+    ``[{kind, number, url}]``, ``url`` the small copy; a picture whose file is gone is
+    passed over. Read from the jobs in memory, so it is never behind them."""
+    _load()
+    most = max(int(most), 0)
+    made = []
+    seen = set()
+    for ids in replies or ():
+        if len(made) >= most:
+            break
+        # Two replies of the same words keep the same jobs: shown once.
+        fresh = [job_id for job_id in ids if job_id not in seen]
+        seen.update(fresh)
+        with _lock:
+            outputs = [(job_id, index, dict(output)) for job_id in fresh if job_id in _jobs
+                       for index, output in enumerate(_jobs[job_id].get("outputs") or [], start=1)
+                       if isinstance(output, dict)]
+        shown = []
+        for job_id, index, output in outputs:
+            if len(shown) >= most:
+                break
+            kind = "image" if output.get("kind", "image") == "image" else "video"
+            if kind == "image" and output_file(f"{OUTPUT_PREFIX}{job_id}:{index}") is None:
+                continue
+            shown.append({"kind": kind, "number": int(output.get("number") or 0),
+                          "url": output_url(job_id, index) + "?small=1"})
+        if shown:
+            made.append(shown)
+    return ([shown[0] for shown in made] + [item for shown in made for item in shown[1:]])[:most]
+
+
 def busy(key=None) -> bool:
     """Whether a job (of ``key``'s thread) is queued, writing or running."""
     _load()

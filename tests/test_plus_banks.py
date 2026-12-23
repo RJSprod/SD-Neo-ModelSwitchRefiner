@@ -13,6 +13,8 @@ keeps (docs/28 §19).
 from __future__ import annotations
 
 import logging
+import os
+import time
 
 import pytest
 
@@ -24,7 +26,9 @@ import mc_llm_conversation_store as store_module
 import mc_llm_paths
 import mc_plus
 import mc_plus_api as api
+import mc_plus_jobs
 import mc_plus_macros as macros
+from prompt_master.chat import history
 
 
 @pytest.fixture(autouse=True)
@@ -49,6 +53,13 @@ def threads(store, who="Ada", titles=("harbour at night", "a desert road", "the 
         chats.save(conversation)
         made.append(conversation)
     return chats, made
+
+
+def aged(chats, conversation):
+    """A thread last written an hour ago: a listing keeps what it read of it."""
+    where = chats.path_for(conversation.character, conversation.identifier)
+    then = time.time() - 3600
+    os.utime(where, (then, then))
 
 
 def plus(who, conversation):
@@ -177,7 +188,8 @@ class TestTheTwoBanks:
             (made[2].identifier, "the last train"), (made[0].identifier, "harbour at night")]
         # And its family's first thread, which the room lists a family under once
         # (round 137): a thread branched from nothing is its own.
-        assert all(set(thread) == {"thread_id", "title", "updated", "pinned", "revision", "family"}
+        assert all(set(thread) == {"thread_id", "title", "updated", "pinned", "revision", "family",
+                                   "pictures"}
                    and thread["family"] == thread["thread_id"] for thread in answer["listed"])
         # What the Threads sheet renames or deletes a thread against (docs/28 §35): what it
         # compares as now, read fresh.
@@ -221,9 +233,127 @@ class TestTheTwoBanks:
     def test_a_thread_that_cannot_be_read_lists_no_revision(self, store, monkeypatch):
         _chats, made = threads(store)
         plus("Ada", made[0])
-        monkeypatch.setattr(store_module, "token", lambda store, key: (_ for _ in ()).throw(OSError("gone")))
+        monkeypatch.setattr(store_module, "token_of", lambda *_: (_ for _ in ()).throw(OSError("gone")))
         listed = api.threads({"character": "Ada"})[1]["listed"]
         assert [(thread["thread_id"], thread["revision"]) for thread in listed] == [(made[0].identifier, None)]
+
+    def test_a_listing_reads_a_thread_again_only_when_its_file_has_changed(self, store, monkeypatch):
+        chats, made = threads(store)
+        for conversation in made:
+            plus("Ada", conversation)
+            aged(chats, conversation)
+        first = api.threads({"character": "Ada"})[1]["listed"]
+        read = []
+        own_read, own_json = store_module.read, history.read_json
+        monkeypatch.setattr(store_module, "read", lambda store, key: read.append(key.thread_id) or own_read(store, key))
+        monkeypatch.setattr(history, "read_json", lambda path, *rest: read.append(path.stem) or own_json(path, *rest))
+        assert api.threads({"character": "Ada"})[1]["listed"] == first
+        assert [name for name in read if not name.startswith(".")] == []
+        # One of them written: it alone is read, and what the list says of it is new.
+        made[1].title = "a longer road"
+        chats.save(made[1])
+        again = {row["thread_id"]: row for row in api.threads({"character": "Ada"})[1]["listed"]}
+        assert again[made[1].identifier]["title"] == "a longer road"
+        assert again[made[1].identifier]["revision"] != {row["thread_id"]: row for row in first}[
+            made[1].identifier]["revision"]
+        assert {name for name in read if not name.startswith(".")} == {made[1].identifier}
+
+    def test_a_file_written_this_moment_is_never_answered_from_before(self, tmp_path):
+        memo, where = history.FileMemo(), tmp_path / "one.json"
+        where.write_text("1")
+        stamp = os.stat(where)
+        assert memo.get(where, where.read_text) == "1"
+        # The same size at the same time, as two writes on a coarse clock are.
+        where.write_text("2")
+        os.utime(where, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        assert memo.get(where, where.read_text) == "2"
+        where.unlink()
+        with pytest.raises(FileNotFoundError):
+            memo.get(where, where.read_text)
+
+
+class TestAThreadsPictures:
+    """2026-12-23: "the last 2 messages, first image on each of the replies"; "Don't do any
+    of my attached images, just the replies"."""
+
+    @pytest.fixture(autouse=True)
+    def jobs(self, store):
+        mc_plus_jobs.reset()
+        yield
+        mc_plus_jobs.reset()
+
+    def replied(self, store, *replies, kind="image", on_disk=True):
+        """A thread whose replies each made as many pictures as the number given."""
+        chats, made = threads(store, titles=("harbour at night",))
+        conversation = made[0]
+        plus("Ada", conversation)
+        for at, count in enumerate(replies):
+            conversation.append("user", f"ask {at}", image_path="ab/mine.jpg")
+            conversation.append("assistant", f"reply {at}")
+            job_id = "j%016x" % at
+            mc_plus.keep_jobs(conversation, f"reply {at}", [job_id])
+            mc_plus_jobs._load()
+            mc_plus_jobs._jobs[job_id] = {
+                "id": job_id, "character": "Ada", "thread_id": conversation.identifier, "state": "done",
+                "created": at, "step": 1, "outputs": [{"kind": kind, "number": n + 1} for n in range(count)]}
+            for n in range(count if on_disk else 0):
+                where = mc_plus_jobs.outputs_root() / f"{job_id}-{n + 1}.png"
+                where.parent.mkdir(parents=True, exist_ok=True)
+                where.write_bytes(b"png")
+        chats.save(conversation)
+        aged(chats, conversation)
+        return chats, conversation
+
+    def shown(self):
+        return [one["url"].split("/output/")[1] for one in api.threads({"character": "Ada"})[1]["listed"][0]["pictures"]]
+
+    def test_the_first_of_each_of_the_two_newest_replies_that_made_any(self, store):
+        self.replied(store, 1, 3, 0, 4, 0)
+        assert self.shown() == ["j%016x/1?small=1" % 3, "j%016x/1?small=1" % 1]
+
+    def test_one_reply_of_several_shows_its_next_as_well(self, store):
+        self.replied(store, 0, 3)
+        assert self.shown() == ["j%016x/1?small=1" % 1, "j%016x/2?small=1" % 1]
+
+    def test_what_there_is_when_there_are_not_two(self, store):
+        self.replied(store, 0, 1)
+        assert self.shown() == ["j%016x/1?small=1" % 1]
+
+    def test_your_own_pictures_are_none_of_them(self, store):
+        self.replied(store, 0, 0)
+        assert self.shown() == []
+
+    def test_a_picture_whose_file_is_gone_gives_way_to_the_one_before(self, store):
+        self.replied(store, 1, 1, 2)
+        (mc_plus_jobs.outputs_root() / ("j%016x-1.png" % 2)).unlink()
+        assert self.shown() == ["j%016x/2?small=1" % 2, "j%016x/1?small=1" % 1]
+
+    def test_a_video_is_one_of_them_and_says_so(self, store):
+        self.replied(store, 1, kind="video", on_disk=False)
+        assert api.threads({"character": "Ada"})[1]["listed"][0]["pictures"] == [
+            {"kind": "video", "number": 1, "url": mc_plus_jobs.output_url("j%016x" % 0, 1) + "?small=1"}]
+
+    def test_the_version_a_reply_shows_is_the_one_read(self, store):
+        chats, conversation = self.replied(store, 1, 1)
+        conversation.messages[-1].add_version("said another way")
+        chats.save(conversation)
+        assert self.shown() == ["j%016x/1?small=1" % 0]
+
+    def test_two_replies_of_the_same_words_show_a_picture_once(self, store):
+        chats, conversation = self.replied(store, 1)
+        conversation.append("user", "again")
+        conversation.append("assistant", "reply 0")
+        chats.save(conversation)
+        assert self.shown() == ["j%016x/1?small=1" % 0]
+
+    def test_a_picture_made_since_the_thread_was_read_is_there_at_once(self, store):
+        """What a job made reaches no conversation's file: the list is not behind it."""
+        self.replied(store, 1, 0)
+        assert self.shown() == ["j%016x/1?small=1" % 0]
+        job_id = "j%016x" % 1
+        (mc_plus_jobs.outputs_root() / f"{job_id}-1.png").write_bytes(b"png")
+        mc_plus_jobs._jobs[job_id]["outputs"] = [{"kind": "image", "number": 2}]
+        assert self.shown() == [f"{job_id}/1?small=1", "j%016x/1?small=1" % 0]
 
 
 # -- an ImageStitch macro, said as one ------------------------------------------------ #

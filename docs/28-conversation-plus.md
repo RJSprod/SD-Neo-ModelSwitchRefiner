@@ -2264,7 +2264,7 @@ and the manager's row).
 - **What it lists.** The character's Conversation+ threads -- the room's bank (§19.4), and
   no other thread -- on the pop-over (`openThreads`, the sheet `plus-threads`), the starred
   first and then the newest, as the head's list has them. `GET {PREFIX}/threads` says each
-  thread's `revision` now (`mc_plus_api._revision`: what it compares as, read fresh, or
+  thread's `revision` now (`mc_plus_api._about`: what it compares as, or
   `None` when it cannot be read).
 - **A row.** A star, drawn and never typed (the host's theme swaps an emoji in a button for
   an icon, and the button's words with it); the title, a tap on which opens the thread in
@@ -6833,3 +6833,57 @@ and `tests/test_plus_compare_page.py` (Chromium: the panel, its choices, what it
 fold, the viewer, the card's and the bar's buttons, the list, a phone, the Forge
 Assistant's panel). Not run on the user's machine, against a real Forge or with a real chat
 model.
+
+## 104. Threads…: two pictures a thread, and the list at once (2026-12-23)
+
+> "in the conversation+ threads list, I would like each thread on the list to contain at
+> least 2 sample images in that row. Well, 2 sample images if they exist. That way I should
+> be able to preview what's in that thread directly from that view ... as soon as I open the
+> thread list, it needs to immediately have all its content populated, or at least as fast
+> as possible ... maybe the last 2 messages, first image on each of the replies. Don't do any
+> of my attached images, just the replies"
+
+### 104.1 Which two
+
+`mc_plus_jobs.samples`: the first of what each of the two newest replies that made anything
+made, in the version each reply shows. Where only one reply made any, its next one is the
+second. A video counts, by its first frame (the small copy its card keeps), marked ▶. A
+picture whose file is gone is passed over. `GET {PREFIX}/threads` answers them as each
+thread's `pictures`, `[{kind, number, url}]`, `url` the small copy (`?small=1`).
+
+Nothing is saved for it: the conversation's file says which jobs each reply has, and the
+jobs, which are in memory, say what they made. A saved pair would have to be put right at
+every Again, Retry, delete, branch and version; this cannot be behind.
+
+### 104.2 At once
+
+- **The server.** The list parsed every conversation of the character whole, twice, at each
+  reading. `FileMemo` (`prompt_master/chat/history.py`) keeps what was read of a file until
+  its time, size or number on disk changes; one written in the last three seconds is read
+  again rather than kept, since two writes can share a time on a coarse clock. It serves
+  `ChatStore.listing` and `mc_plus_api._about`. 120 threads of 180 KB: 155 ms a reading
+  before, 10 ms after, in the build container. The first reading after a start is a full one
+  (about 300 ms there), and the room makes it when it is opened, before the list is.
+- **The list.** `openThreads` draws the room's last reading (`plusListed`) in the press that
+  opens it, and reads the list afresh behind it. A reading that brings nothing new draws
+  nothing, so a press on its way is not lost; and a change sent before that reading lands
+  voids it, or an older answer would draw the star back.
+- **The pictures.** Kept by the page for as long as it is open (`threadStills`), apart from the
+  store's 48, which a list of threads would push the conversation's own out of
+  (`Store.fetchPicture`). The first 24 threads' are asked for once the room has read its
+  bank, three at a time; the rest as they come near. A row drawn again moves its pictures
+  rather than making them again.
+
+### 104.3 The row
+
+Two 64-pixel squares between the title and Rename; on a phone they stand in the row's second
+line, beside Rename and Delete. A tap on them opens the thread, as its title does. They are
+hidden from a screen reader, the title beside them saying and doing the same, and left out
+while the title is being changed. One that cannot be shown leaves no gap.
+
+### 104.4 Tests
+
+`tests/test_plus_banks.py` (which two, the file memo) and `tests/test_plus_threads_page.py`
+(Chromium: at once, nothing drawn or asked for twice, the star's race, a picture that
+fails, the tap, what is asked for ahead). Not run on the user's machine or against a real
+Forge.
