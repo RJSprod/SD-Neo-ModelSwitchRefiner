@@ -312,7 +312,8 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
     import mc_plus_macros as macros
 
     family, target, stitch = hold["family"], hold["target"], hold["stitch"]
-    kinds = list(macros.kinds_for(target, stitch, bool(hold.get("ref"))))
+    kinds = list(macros.kinds_for(target, stitch, bool(hold.get("ref")),
+                                  macros.reads_reference(target, hold.get("settings"))))
     kind = shown.pop("kind", None) or kinds[0]
     answer = {"ok": True, "preview": preview, "target": target,
               "target_label": macros.TARGET_LABELS[target], "family": family,
@@ -471,10 +472,12 @@ def _wangp_hold(model: dict | None = None) -> tuple:
             # WanGP's list of the sizes the model takes (Mini Paint NEO's bridge 1.24.0):
             # None from an older bridge, whose macro runs at its own size.
             "resolutions": macros._clean_resolutions(found.get("resolutions"))}
-    # A model the page sends a first frame to (Mini Paint's readiness ``fields``) is
-    # offered as a video from a frame first; the form can change it to a new video.
+    # MiniMax H3's Ref2VA is offered as a video from a reference picture first; another
+    # model the page sends a first frame to (Mini Paint's readiness ``fields``) as a video
+    # from a frame; the form can change either.
     fields = [str(item) for item in found.get("fields") or []]
-    kind = macros.FRAME_VIDEO if "start" in fields else macros.VIDEO
+    kind = (macros.REF_VIDEO if macros.reads_reference(macros.WANGP, hold["settings"])
+            else macros.FRAME_VIDEO if "start" in fields else macros.VIDEO)
     logger.info("Model Chain: Conversation+ snapshot of WanGP (%s, %s, %d settings)", macros.FAMILIES[family],
                 str((found.get("model") or {}).get("type") or "its model")[:120], len(sheet))
     return hold, {"prompt": str(found.get("prompt") or ""), "size": found.get("size"),

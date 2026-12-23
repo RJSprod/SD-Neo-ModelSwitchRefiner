@@ -10790,6 +10790,7 @@
             if (kind === "edit") parts.push(limit > 1 ? "up to " + limit + " pictures" : "1 picture");
             else if (kind === "ref") parts.push("needs that picture, as picture=\"@image.N\"");
             else if (kind === "frame_video") parts.push("needs a picture");
+            else if (kind === "ref_video") parts.push("needs that one picture, as picture=\"@image.N\"");
             if (fields.fixed.checked) parts.push("fixed prompt");
             line.textContent = "@" + (String(fields.name.value || "").trim() || "name") + ": "
                 + parts.filter(Boolean).join(", ");
@@ -10971,7 +10972,7 @@
         sizes.appendChild(height);
         sizes.appendChild(shape);
         const showSize = () => {
-            const picture = ["edit", "frame_video"].indexOf(kind.value) !== -1;
+            const picture = ["edit", "frame_video", "ref_video"].indexOf(kind.value) !== -1;
             width.disabled = !sized.checked;
             height.disabled = !sized.checked;
             shape.hidden = !picture;

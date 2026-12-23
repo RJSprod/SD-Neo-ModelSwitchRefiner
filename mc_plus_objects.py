@@ -830,7 +830,8 @@ def _number_embedded(key, item: Item) -> None:
         parts.append(f"its {plural} {', '.join(mine)}")
     item.about = (item.about.rstrip() + "\nThe pictures it was made from, kept with this "
                   "conversation's own: " + "; ".join(parts) + ". Name one in a call -- "
-                  'first="@image.N" for a first frame -- to make it again from that picture; '
+                  'first="@image.N" for a first frame, picture="@image.N" for a reference -- to '
+                  'make it again from that picture; '
                   "you are not shown them unless the user names them.")
     logger.info("Model Chain: Conversation+ numbered %d picture(s) a video embeds", len(named))
 
@@ -1795,11 +1796,13 @@ def _wangp_macro(item: Item, picture: bool) -> tuple:
                             f"{_quoted(item.name)} was made with another model.")
     frozen = found.get("snapshot") if isinstance(found.get("snapshot"), dict) else {}
     fields = [str(each) for each in found.get("fields") or []]
-    kind = macros.FRAME_VIDEO if "start" in fields else macros.VIDEO
+    settings = {"target": found.get("target"), "model": found.get("model"),
+                "snapshot": found.get("snapshot")}
+    kind = (macros.REF_VIDEO if macros.reads_reference(macros.WANGP, settings)
+            else macros.FRAME_VIDEO if "start" in fields else macros.VIDEO)
     record = macros.temporary(
         target=macros.WANGP, family=family, kind=kind, name=_item_macro_name(item),
-        settings={"target": found.get("target"), "model": found.get("model"),
-                  "snapshot": found.get("snapshot")},
+        settings=settings,
         label=f"the settings of {item.name}", size=found.get("size"),
         loras=found.get("loras") or [], sheet=macros.wangp_sheet(frozen.get("settings")),
         source=item.name, resolutions=found.get("resolutions"),
@@ -1811,12 +1814,19 @@ def _wangp_macro(item: Item, picture: bool) -> tuple:
     if prompt:
         lines.append(f"Its prompt: {prompt[:4000]}")
     call = record["name"]
-    if kind == macros.FRAME_VIDEO:
+    given = {macros.FRAME_VIDEO: ' first="@image.N"', macros.REF_VIDEO: ' picture="@image.N"'}.get(kind, "")
+    if kind == macros.REF_VIDEO:
+        import mc_plus
+
+        # Its rules but their last line, how to call it, said here as every object's is.
+        lines += mc_plus.reference_rules(record)[:-1]
+        lines.append(f'Call it as <macro name="{call}"{given}>the prompt</macro>.')
+    elif kind == macros.FRAME_VIDEO:
         lines.append(f'It makes a video from a first frame: call it as <macro name="{call}" '
                      'first="@image.N">the prompt</macro>.')
     else:
         lines.append(f'Call it as <macro name="{call}">the prompt</macro>.')
-    lines.append(_again_words(call, prompt, ' first="@image.N"' if kind == macros.FRAME_VIDEO else ""))
+    lines.append(_again_words(call, prompt, given))
     return record, "\n".join(line for line in lines if line)
 
 

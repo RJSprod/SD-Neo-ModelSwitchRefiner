@@ -41,7 +41,8 @@ VIDEO = "video"
 FRAME_VIDEO = "frame_video"
 REF = "ref"
 """MOSS Ref Fast's (``mc_plus_macros.REF``): the character comes from the picture."""
-VARIANTS = (IMAGE, EDIT, REFERENCE, REF, VIDEO, FRAME_VIDEO)
+REF_VIDEO = "ref_video"
+VARIANTS = (IMAGE, EDIT, REFERENCE, REF, VIDEO, FRAME_VIDEO, REF_VIDEO)
 
 _PICTURES_IN_ORDER = ("Given several pictures, call them picture 1, picture 2 and so on, "
                       "in the order they were given.")
@@ -180,6 +181,18 @@ SYSTEM_GUIDES = {
         "in the present tense and in order -- the motion, how the camera moves, and what "
         "is heard, speech in double quotes with who says it, then the surrounding sound. "
         "One paragraph of under about 120 words, on one line."
+    ),
+    ("minimax_h3", REF_VIDEO): (
+        # Ref2VA's own labels: a subject taken from a picture, never the picture as a frame.
+        "This macro makes a MiniMax H3 video with its sound from one reference picture: the "
+        "picture shows who or what is in the video, and is not a frame of it. First say what "
+        "to take from it, with its label: \"<Subject 1> is the woman from <Picture 1>, "
+        "keeping her face, hair and red coat.\" Then describe one continuous shot in the "
+        "present tense, calling her <Subject 1>: where she is now, what happens in order, how "
+        "the camera moves, and what is heard -- speech in double quotes with who says it, then "
+        "the surrounding sound and any music. The place, the pose and the framing are new "
+        "unless the user wants the picture's. One paragraph of under about 180 words, on one "
+        "line."
     ),
     # ---------------------------------------------------------------- LTX 2.x --
     ("ltx23", VIDEO): (
