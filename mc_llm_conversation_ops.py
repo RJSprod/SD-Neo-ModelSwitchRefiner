@@ -5207,6 +5207,8 @@ def _plus_check(operation: Operation, plan: dict, text: str) -> tuple:
         inputs["first"] = refs[0]
     elif refs and mc_plus_macros.takes_pictures(record):
         inputs["picture"] = " ".join(refs)
+    elif record["kind"] == mc_plus_macros.REF_VIDEO and decision["picture"] == mc_plus.NO_PICTURE:
+        inputs["picture"] = mc_plus.NO_PICTURE
     if record["kind"] == mc_plus_macros.REF_VIDEO and (plan.get("plus") or {}).get("frames", True):
         inputs.update(decision["frames"])
     prompt = decision["prompt"] or (plan.get("plus") or {}).get("words") or ""

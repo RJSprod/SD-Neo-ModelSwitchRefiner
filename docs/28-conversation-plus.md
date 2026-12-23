@@ -6968,7 +6968,26 @@ WanGP's Ref2VA takes both frames beside a reference (`image_prompt_types_allowed
 `_safe_prompt` keeps H3's labels (`<Subject 1>`, `<Picture 1>`, `<d>`) in a call written
 again, where every `<` had become `‹`.
 
-### 106.4 Tests
+### 106.4 No reference, or no picture at all
+
+> "the LLM should be able to change the values in these images for the macro at run time. ... I
+> can choose text only input image, and toggle the reference separately. ... the reference macro
+> for the LLM should still want a reference image by default, but i should also be able to tell
+> the model there is no image, or prompt only so it knows to not input an image."
+
+A call's `picture="none"` (`mc_plus.NO_PICTURE`) is WanGP's *Generate without Reference Images*
+(`video_prompt_type` without `K`, `F` or `I`); `first` and `last` are its other control, and with
+neither it is *Text Only* (`image_prompt_type` empty, a continued video's `V` or `L` out too).
+Both are WanGP's own choices for Ref2VA (its `image_ref_choices` and `TSEVL`).
+
+The reply's `none` stands: your message's pictures (`_your_reference`), those offered
+(`_from_offered`), an older one of yours and the frame rule (`_roles_kept`) leave it alone, and
+Again and a run added keep it. Words are read (`no_picture_asked`) only where no reply chose: a
+macro the reply did not call runs with none when the message carries no picture, and a fixed
+prompt goes through the model. With no word of it the macro wants its reference as before, and
+the refusal says how to go without one. The check (§14) may answer `none` too.
+
+### 106.5 Tests
 
 `tests/test_plus_reference_video.py`, with the conversation's own path in
 `tests/test_plus_conversation.py` and the editor in `tests/test_plus_page.py`. 38 mutations,

@@ -130,7 +130,7 @@ You have no macros. The banner offers **Macros…**.
 | MOSS Ref | Txt2Img with **MOSS Ref Fast** on | MOSS-Image | yes: one reference picture |
 | New video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | no |
 | First frame to video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | yes: the first frame; a last frame is optional |
-| Reference to video | WanGP | MiniMax H3, its Ref2VA model | yes: one reference picture; a first and a last frame are optional |
+| Reference to video | WanGP | MiniMax H3, its Ref2VA model | one reference picture, unless you say to use none; a first and a last frame are optional |
 
 - The model is told six kinds: New image, Image edit, MOSS Ref, New video, First frame to video and Reference to video. A Reference to image macro is told to it as an image edit.
 - SDXL reads no ImageStitch pictures, so an SDXL macro is New image or Image edit. A snapshot of SDXL with ImageStitch on is refused:
@@ -193,9 +193,10 @@ A Reference to video macro makes a new video of who or what one reference pictur
 
 > It takes one reference picture, so <THIS> went to it and <THOSE> <WORD> left out.
 
-- With no picture in your message it takes your newest earlier one. With none anywhere it does not run:
+- To make the video with no reference, say so: "prompt only", "text only" or "no reference". The model then calls it with `picture="none"`. That is WanGP's "Generate without Reference Images". The frames are chosen apart from it: with none it is WanGP's "Text Only", and "start on image 1, no reference" is `picture="none"` with `first="@image.1"`.
+- With no picture in your message, and nothing said about that, it takes your newest earlier one. With none anywhere it does not run:
 
-> @<NAME> needs a reference picture, and none was given or named.
+> @<NAME> works from a reference picture, and none was given or named. Say "prompt only" to make it without one.
 
 - With a fixed prompt and one picture it runs at once. With several pictures, or a frame spoken of, the model writes the call, so it can tell which picture is which. The prompt is still the fixed one.
 - The video is made at the run's own size, not at the picture's, whatever WanGP's page was set to. **Take the picture's shape, at this area** takes the first frame's shape when there is one, else the reference's.

@@ -218,7 +218,9 @@ class TestWhichPictureIsWhich:
         assert widths(sent) == {"references": [2]}
         done, sent = run(key, monkeypatch)
         assert sent is None and done["state"] == "failed"
-        assert done["error"] == "@mini.ref needs a reference picture, and none was given or named."
+        assert done["error"] == (
+            '@mini.ref works from a reference picture, and none was given or named. Say "prompt only" '
+            "to make it without one.")
 
     def test_offered_pictures_leave_a_frame_where_it_is(self, key, monkeypatch):
         made()
@@ -231,8 +233,8 @@ class TestWhatTheModelIsTold:
     def test_the_list_says_what_it_is_and_the_note_which_picture_is_which(self, key):
         made(label="Mia")
         assert mc_plus.macro_note(macros.get("mini.ref")) == (
-            '@mini.ref: new video of who or what a reference picture shows, MiniMax H3, "Mia", needs '
-            'that one picture, as picture="@image.N"')
+            '@mini.ref: new video of who or what a reference picture shows, MiniMax H3, "Mia", takes '
+            'that one picture, as picture="@image.N", or picture="none" when the user wants none')
         assert "only when the user says which picture the video starts or ends on" in mc_plus.plus_note(key)
 
     def test_with_no_such_macro_the_note_is_as_it_was(self, key):
@@ -367,3 +369,75 @@ class TestTheConversation:
         (sent,) = mini.submitted
         assert widths(sent) == {"references": [1], "end": 2}
         assert sent["prompt"] == "<Subject 1> is Mia from <Picture 2>. The video ends on <Picture 1>."
+
+
+class TestNoReference:
+    """2026-12-23: "generate without a reference or any images at all on a ref2v model ... I
+    can choose text only input image, and toggle the reference separately"."""
+
+    def test_the_prompt_alone(self, key, monkeypatch):
+        made()
+        pictures(key, 2)
+        # Pictures your message carried, an older one of yours and those offered are left out.
+        for more in ({}, {"carried": ["@image.1"], "given": "@image.1"},
+                     {"offered": {"results": [], "base": ["@image.2"]}}):
+            done, sent = run(key, monkeypatch, picture="none", **more)
+            assert sent, done.get("error")
+            assert not sent["images"] and flags(sent) == ("", "V-U")
+
+    def test_a_first_frame_and_no_reference(self, key, monkeypatch):
+        made()
+        pictures(key, 2)
+        done, sent = run(key, monkeypatch, carried=["@image.1", "@image.2"], picture="none",
+                         first="@image.1")
+        assert widths(sent) == {"start": 1} and flags(sent) == ("S", "V-U")
+
+    def test_a_reply_that_says_so_is_kept_whatever_the_words(self):
+        made()
+        text = '<macro name="mini.ref" picture="none" first="@image.1">x</macro>'
+        settled, (found,), _ = mc_plus.settle(text, frames=False,
+                                              each=(["@image.1", "@image.2"], ["@image.1", "@image.2"]))
+        assert settled == text and found["inputs"] == {"picture": "none", "first": "@image.1"}
+        text = '<macro name="mini.ref" picture="none">x</macro>'
+        assert mc_plus.settle(text, frames=False, each=([], ["@image.1", "@image.2"]))[0] == text
+
+    def test_a_run_added_keeps_it(self):
+        assert jobs.named_inputs({"inputs": {"picture": "none", "first": "@image.1"}}) == {
+            "picture": "none", "first": "@image.1"}
+
+    @pytest.mark.parametrize("text, asked", [
+        ("prompt only", True), ("text only please", True), ("make it with no image", True),
+        ("without a reference picture", True), ("no input image", True), ("just the prompt", True),
+        ("make a video of her dancing", False), ("use image 1", False),
+        ("no last image, image 1 is the reference", False), ("she reads only the news", False)])
+    def test_the_words(self, text, asked):
+        assert mc_plus.no_picture_asked(text) is asked
+
+    def test_a_macro_the_reply_did_not_call(self):
+        made()
+        for words, picture, inputs in (("prompt only: a dog", "", {"picture": "none"}),
+                                       ("prompt only: a dog", "@image.1", {"picture": "@image.1"}),
+                                       ("a dog", "", {})):
+            _, (found,), _ = mc_plus.settle("Sure.", mentioned=["mini.ref"], words=words, picture=picture)
+            assert found["inputs"] == inputs
+
+    def test_a_fixed_prompt_is_the_models_to_call(self, key):
+        made(prompt={"mode": "fixed", "text": "she dances"})
+        assert decide(key, you("@mini.ref no reference"))["canned"] is None
+        assert decide(key, you("@mini.ref"))["canned"] == '<macro name="mini.ref"/>'
+
+    def test_the_model_is_told_and_the_check_may_say_it(self, key):
+        made()
+        every = macros.catalog()
+        assert 'write picture="none"' in mc_plus.guide_block(every[0])
+        assert 'call it with picture="none"' in mc_plus.plus_note(key)
+        assert '"picture": "none"' in mc_plus.check_question(every)
+        found = mc_plus.read_check('{"make": true, "macro": "mini.ref", "picture": "none"}', every)
+        assert found["picture"] == "none"
+
+    def test_the_next_message_is_not_offered_older_pictures_for_it(self):
+        import mc_plus_refer
+
+        made()
+        assert mc_plus_refer._worked_from('<macro name="mini.ref" picture="none">x</macro>') == ("none", [])
+        assert mc_plus_refer._worked_from('<macro name="mini.ref">x</macro>') == ("unknown", [])

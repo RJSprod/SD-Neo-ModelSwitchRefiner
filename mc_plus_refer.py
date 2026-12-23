@@ -459,6 +459,9 @@ def _worked_from(text: str) -> tuple:
             continue
         if not (mc_plus_macros.takes_pictures(record) or mc_plus_macros.needs_picture(record)):
             continue
+        given = call.get("inputs") or {}
+        if given.get("picture") == mc_plus.NO_PICTURE and not (given.get("first") or given.get("last")):
+            continue
         takes = True
         for slot in ("picture", "first", "last"):
             for ref in mc_plus.picture_refs((call.get("inputs") or {}).get(slot) or ""):

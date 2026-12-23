@@ -88,6 +88,9 @@ in the order they were attached, so i can refer to them in my message, like "ima
 "the second image")."""
 VIDEO_LABEL = "[@video.{n}]"
 INPUTS = ("picture", "first", "last")
+NO_PICTURE = "none"
+"""``picture="none"``: a reference to video made with no reference picture (2026-12-23: "I
+need the LLM to have the ability to choose"). Its frames are said apart from it."""
 CALL_WORDS = ("name", "prompt") + INPUTS
 """A call's own attributes; every other is a setting it changes (``steps="40"``)."""
 MAX_SETTINGS = 12
@@ -739,6 +742,8 @@ def inputs_of(attributes) -> dict:
             refs = picture_refs(raw)
             if refs:
                 inputs[slot] = " ".join(refs)
+            elif raw.lower() == NO_PICTURE:
+                inputs[slot] = NO_PICTURE
         elif REFERENCE.match(raw):
             inputs[slot] = raw
     return inputs
@@ -1415,6 +1420,8 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
             # Every picture your message carries, in the order attached; the run hands
             # the macro's model as many of them as it reads.
             inputs["picture"] = " ".join(refs)
+        elif record["kind"] == mc_plus_macros.REF_VIDEO and no_picture_asked(words):
+            inputs["picture"] = NO_PICTURE
         # ``drafted``: what the reply itself wrote for it -- the layout
         # ``@deepvision.layout`` asked for -- which runs as written, not your words
         # (2026-12-15: a layout of one picture with the character of another ran from
@@ -1466,6 +1473,20 @@ def frames_asked(history) -> bool:
                for message in yours[-FRAMES_BACK:])
 
 
+NO_PICTURE_WORDS = re.compile(
+    r"\b(?:(?:no|without)\s+(?:(?:a|an|any|the|my)\s+)?(?:(?:reference|input|source|starting)\s+)?"
+    r"(?:image|picture|photo|reference|input)s?|(?:text|prompt|words)[\s-]+(?:only|alone)|"
+    r"(?:only|just)\s+(?:(?:the|my|a)\s+)?(?:text|prompt|words)|text[\s-]+to[\s-]+video)\b", re.IGNORECASE)
+"""The words that ask for a video made of the prompt alone."""
+
+
+def no_picture_asked(text) -> bool:
+    """Whether a message asks for no picture at all ("prompt only", "without a reference").
+    Read only where no reply chose: a macro of a fixed prompt, and one the reply did not
+    call. A reply's own ``picture="none"`` stands whatever the words."""
+    return bool(NO_PICTURE_WORDS.search(re.sub(r"@\S+", " ", str(text or ""))))
+
+
 def _roles_kept(text: str, every, notes: list) -> str:
     """``text`` with each call of a reference to video written with its reference alone:
     a picture you gave no place in the video is the reference, never a frame (2026-12-23:
@@ -1476,7 +1497,8 @@ def _roles_kept(text: str, every, notes: list) -> str:
 
     for call in reversed(calls(text)):
         inputs = call.get("inputs") or {}
-        if not (inputs.get("first") or inputs.get("last")):
+        if not (inputs.get("first") or inputs.get("last")) or inputs.get("picture") == NO_PICTURE:
+            # A frame beside picture="none" was put there on purpose.
             continue
         record = resolve(call["name"], every)
         if record is None or record["kind"] != mc_plus_macros.REF_VIDEO:
@@ -1530,7 +1552,7 @@ def _one_each(text: str, each, every, notes: list) -> str:
         named = picture_refs(inputs.get("picture") or "")
         if len(named) >= 2 and all(ref.lower() in wanted for ref in named):
             parts = named
-        elif (not named and not inputs.get("first") and not inputs.get("last")
+        elif (not inputs.get("picture") and not inputs.get("first") and not inputs.get("last")
               and len(unnamed) >= 2):
             parts = unnamed
         else:
@@ -1583,7 +1605,8 @@ def macro_note(record: dict) -> str:
     elif kind == mc_plus_macros.FRAME_VIDEO:
         words.append("needs a picture")
     elif kind == mc_plus_macros.REF_VIDEO:
-        words.append('needs that one picture, as picture="@image.N"')
+        words.append('takes that one picture, as picture="@image.N", or picture="none" when the '
+                     "user wants none")
     if (record.get("prompt") or {}).get("mode") == mc_plus_macros.FIXED:
         words.append("fixed prompt")
     return f"@{record['name']}: " + ", ".join(word for word in words if word)
@@ -1740,7 +1763,9 @@ def _reference_line(catalog) -> str:
         return ""
     return ('A video of who or what a reference picture shows takes that one picture as '
             'picture="@image.N"; it takes first="@image.N" or last="@image.N" as well only '
-            "when the user says which picture the video starts or ends on. ")
+            "when the user says which picture the video starts or ends on. When they say there "
+            "is no picture, or to make it from the prompt or the text alone, call it with "
+            'picture="none" and ask for no picture. ')
 
 
 def message_rules(key, message, bbox: bool, drawn=(), history=None) -> list:
@@ -2325,6 +2350,11 @@ def reference_rules(record: dict) -> list:
         'Only when the user says that a picture starts or ends the video, name it as '
         'first="@image.N" or last="@image.N" too: "use image 1 as the reference and make image '
         '2 the last image" is the first picture as picture and the second as last.',
+        'It works from a reference unless the user says otherwise. When they say there is no '
+        'picture or no reference, or "prompt only" or "text only", write picture="none": the '
+        'video is made with no reference, and with no picture at all unless you name a first or '
+        'a last frame too: "start on image 1, no reference" is picture="none" '
+        'first="@image.1". Never write picture="none" because a picture is missing: ask.',
     ]
     if fixed:
         return lines + [f'Call it in your reply as <macro name="{name}" picture="@image.N"/>.']
@@ -2333,7 +2363,8 @@ def reference_rules(record: dict) -> list:
         "<Picture 1>; with a first or a last frame that frame is <Picture 1> and the reference "
         "<Picture 2>; with both, the first frame is <Picture 1>, the last <Picture 2> and the "
         "reference <Picture 3>. Say what a frame's picture is there: \"The video ends on "
-        "<Picture 1>.\"",
+        "<Picture 1>.\" With picture=\"none\" there is no <Subject 1>, and no <Picture 1> "
+        "but a frame's: say in words who or what is in the video and how they look.",
         f'Call it in your reply as <macro name="{name}" picture="@image.N">the prompt</macro>.']
 
 
@@ -2591,7 +2622,8 @@ def check_question(catalog=()) -> str:
         "of the macros in your instructions makes it, NAME being that macro. A macro that "
         'changes a picture, or makes a video from one, also takes "picture": "@image.N".',
         ('A video of who or what a reference picture shows also takes "first": "@image.N" or '
-         '"last": "@image.N", only when the user says which picture it starts or ends on.')
+         '"last": "@image.N", only when the user says which picture it starts or ends on, and '
+         '"picture": "none" when they want it made with no reference picture or from the prompt alone.')
         if frames else "",
         '{"make": true, "fits": false} when it asks for something none of the macros makes.',
     ] if line)
@@ -2671,8 +2703,7 @@ def read_check(text, catalog=None) -> dict:
     if make and data.get("fits", True) is not False:
         answer["macro"] = resolve(str(data.get("macro") or ""), every)
         answer["prompt"] = str(data.get("prompt") or "").strip()[:6000]
-        picture = str(data.get("picture") or "").strip()
-        answer["picture"] = " ".join(picture_refs(picture))
+        answer["picture"] = inputs_of(data).get("picture", "")
         answer["frames"] = {slot: ref for slot, ref in inputs_of(data).items() if slot != "picture"}
     return answer
 
@@ -2787,11 +2818,11 @@ def decide(key, history, target_kind: str) -> dict:
         blocks.append("\n".join(line for line in told if line))
         found["guides"] = "\n\n".join(block for block in blocks if block)
         return found
-    # A reference to video given several pictures, or spoken of with a frame, is called by
-    # the model whatever its prompt: which picture is which is in your words.
+    # A reference to video given several pictures, spoken of with a frame, or asked for with
+    # no picture is called by the model whatever its prompt: that is in your words.
     refs = picture_refs(picture)
     roles = [record for record in records if record["kind"] == mc_plus_macros.REF_VIDEO
-             and refs and (len(refs) > 1 or found["frames"])]
+             and (refs and (len(refs) > 1 or found["frames"]) or no_picture_asked(last.text))]
     if not roles and all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
         lines = []
         for record in records:

@@ -6241,7 +6241,11 @@ the model chooses the one that shows best what the video is of. A first and a la
 with it when you ask ("create a new video with the reference image 1, and make image 2 the
 last image"), and only then: when none of your last four messages speaks of one, a call that
 gives a picture such a place is saved and run with it as the reference. The video is made at
-the run's own size, not the picture's. With no picture at all its card says it needs one. A
+the run's own size, not the picture's. It wants a reference unless you say otherwise: say
+"prompt only", "text only" or "no reference" and the model calls it with `picture="none"`,
+WanGP's *Generate without Reference Images* -- with no frame either, its *Text Only*; "start on
+image 1, no reference" keeps the frame. With no picture and nothing said about it, it takes
+your newest earlier one, and with none anywhere its card says how to run it without. A
 macro of Ref2VA made before is a first frame to video; its editor's **Makes** changes it.
 FL2VA takes frames alone and does not offer the kind
 ([docs/28 §106](docs/28-conversation-plus.md)).

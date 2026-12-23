@@ -1549,8 +1549,8 @@ def test_a_reference_to_videos_editor_says_it_needs_its_picture_and_may_take_its
         shape: ![...document.querySelectorAll('.mc-sheet-plus .mc-plus-radio')]
             .find((n) => n.textContent.includes("Take the picture's shape")).hidden})"""
     assert page.evaluate(read) == {
-        "note": "@ltx.move: new video of who or what a reference picture shows, MiniMax H3, needs "
-                "that one picture, as picture=\"@image.N\"", "shape": True}
+        "note": "@ltx.move: new video of who or what a reference picture shows, MiniMax H3, takes "
+                "that one picture, as picture=\"@image.N\", or picture=\"none\" when the user wants none", "shape": True}
     page.evaluate("""() => { const kind = [...document.querySelectorAll('.mc-sheet-plus select')]
         .find((node) => [...node.options].some((option) => option.value === 'ref_video'));
         kind.value = 'video'; kind.dispatchEvent(new Event('change')); }""")

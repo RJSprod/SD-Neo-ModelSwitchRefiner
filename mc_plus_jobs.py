@@ -1622,6 +1622,9 @@ def named_inputs(job: dict) -> dict:
 
     found = {}
     for slot, raw in (job.get("inputs") or {}).items():
+        if raw == mc_plus.NO_PICTURE:
+            found[slot] = raw
+            continue
         words = []
         for ref in mc_plus.picture_refs(raw):
             match = mc_plus.REFERENCE.match(ref)
@@ -2004,10 +2007,13 @@ def _your_reference(job: dict, pictures: list) -> None:
     those -- and its reference is one of yours. A call whose ``picture`` names another, or
     that names none, is given the first of yours that is not already a frame: a picture
     you gave no place is the reference (2026-12-23). Named several, those that are its
-    frames are no reference. With every picture of yours a frame it has no reference."""
+    frames are no reference. With every picture of yours a frame it has no reference, nor
+    with ``picture="none"``, which is kept."""
     import mc_plus
 
     inputs = dict(job.get("inputs") or {})
+    if inputs.get("picture") == mc_plus.NO_PICTURE:
+        return
     frames = {str(inputs[slot]).lower() for slot in ("first", "last") if inputs.get(slot)}
     named = mc_plus.picture_refs(inputs.get("picture") or "")
     yours = {picture.lower() for picture in pictures}
@@ -2042,6 +2048,8 @@ def _from_offered(job: dict, record: dict, offered) -> None:
     results = [str(word) for word in offered.get("results") or ()]
     base = [str(word) for word in offered.get("base") or ()]
     inputs = dict(job.get("inputs") or {})
+    if record["kind"] == macros.REF_VIDEO and inputs.get("picture") == mc_plus.NO_PICTURE:
+        return
     named = mc_plus.picture_refs(inputs.get("picture") or inputs.get("first") or "")
     if not named:
         if not base or record.get("optional_picture"):
@@ -2319,15 +2327,16 @@ def _reference_and_frames(job: dict, record: dict, refs: dict) -> dict:
     """The pictures of a reference to video, loaded: ``picture`` its one reference, and
     ``first`` and ``last`` when its call names them. Given none at all it takes the newest
     picture of yours as its reference; named several references it takes the first, and
-    its card says so. With a frame and no reference it runs from the frame."""
+    its card says so. With a frame and no reference it runs from the frame, and with
+    ``picture="none"`` from its frames alone, or from its prompt."""
     import mc_plus
 
     named = mc_plus.picture_refs(refs.get("picture") or "")
     frames = {slot: refs[slot] for slot in ("first", "last") if refs.get(slot)}
-    if not named and not frames:
+    if not named and not frames and refs.get("picture") != mc_plus.NO_PICTURE:
         if not job.get("given"):
-            raise Refused(f"@{record['name']} needs a reference picture, and none was given or "
-                          "named.")
+            raise Refused(f"@{record['name']} works from a reference picture, and none was given "
+                          "or named. Say \"prompt only\" to make it without one.")
         named = [job["given"]]
     if len(named) > 1:
         said = (f"It takes one reference picture, so {named[0]} went to it and "
@@ -3790,8 +3799,9 @@ def with_picture_places(snapshot, images: dict) -> dict | None:
         settings[key] = kept + put
 
     first, last = bool(images.get("start")), bool(images.get("end"))
-    # A first frame takes the place of a video the snapshot continued (V, L).
-    letters("image_prompt_type", "SETVL" if first else "SET", ("S" if first else "") + ("E" if last else ""))
+    # A first frame takes the place of a video the snapshot continued (V, L), and so does a
+    # run of the prompt alone: WanGP's Text Only, which is no letter at all.
+    letters("image_prompt_type", "SETVL" if first or not images else "SET", ("S" if first else "") + ("E" if last else ""))
     letters("video_prompt_type", "KFI", "I" if images.get("references") else "")
     return changed
 
