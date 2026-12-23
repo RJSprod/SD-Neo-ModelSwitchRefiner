@@ -6280,6 +6280,9 @@ they were.
 
 ### 97.3 The height slider
 
+*(Each picture's tile at its own shape is replaced by §105: every cell is a square. The slider
+is as it was.)*
+
 **In view** -- how many pictures across -- is gone. Every gallery is as tall as one height,
 each picture at its own shape: a tile is the height times its picture's width over its height
 (`tileRatio`, `--ratio` on the tile, `shapeTile`), never wider than the row (`min(..., 100%)`,
@@ -6887,3 +6890,26 @@ while the title is being changed. One that cannot be shown leaves no gap.
 (Chromium: at once, nothing drawn or asked for twice, the star's race, a picture that
 fails, the tap, what is asked for ahead). Not run on the user's machine or against a real
 Forge.
+
+## 105. A reply's gallery in square cells (2026-12-23)
+
+> "The gallery in the reply started showing images in the aspect ratio they are, but, i
+> actually want the images to be fit in a cell that is square! The media should all live in
+> square cells and fit into them. So, an image that is 21:9 should be a very wide image in a
+> square cell, leaving bars on the top and bottom."
+
+- Every tile of a reply's gallery is a square as tall as **Picture height** says, never wider
+  than the row (`.strip-item`, `min(var(--strip-tile), 100%)`). Its picture or video is whole
+  inside it, never cropped (`object-fit: contain`), and what it leaves is the cell's own quiet
+  ground: bars over and under a wide one, at the sides of a tall one.
+- A lone picture, a frame waiting, one a run was stopped in and one that could not be loaded
+  are the same square, so nothing in the row moves as a picture comes.
+- The tile's shape is gone with it (§97.3): `tileRatio`, `shapeTile`, `plannedSize`, `--ratio`,
+  and the size in a waiting tile's `data-state`.
+- The composer's strip, the Gallery and Threads… crop a picture to fill a square, as they did.
+
+Tests: `tests/test_plus_reply_gallery_page.py` (21:9, 9:21 and square, each whole in its
+square; a waiting frame the same square whatever size its run says). Translated: the tests
+that held each tile at its picture's shape (`test_plus_settings_page.py`,
+`test_plus_attach_page.py`, `test_plus_breakers_page.py`), and `test_plus_row_first_page.py`'s
+three across, at 160 pixels now that a cell is narrower.

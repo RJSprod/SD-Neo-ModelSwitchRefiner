@@ -6356,10 +6356,12 @@ reply's runs is still to be made, whichever is selected. With more than one pict
 the Clipboard's scrubber on its side moves the gallery along, and so do a swipe and a
 sideways wheel; an upright wheel over it scrolls the conversation (2026-12-21: "I want
 the scroll to only accept left right scroll or drag actions"). **Picture height**, a
-slider under the gallery, makes every picture taller or shorter as it moves, each at
-its own shape, from 64 to 720 pixels and never more than four fifths of the window,
-240 until you change it, kept by this browser ("Lets just put a smooth size scrubber.
-It should keep the aspect ratios and grow / shrink the height of that gallery row").
+slider under the gallery, makes every cell larger or smaller as it moves, from 64 to 720
+pixels and never more than four fifths of the window, 240 until you change it, kept by this
+browser ("Lets just put a smooth size scrubber"). Every cell is a square, a picture or video
+whole inside it at its own shape: a 21:9 one runs the cell's width with bars over and under
+it, a tall one has them at its sides (2026-12-23: "The media should all live in square cells
+and fit into them"; [docs/28 §105](docs/28-conversation-plus.md)).
 The card's macro, status, prompt and buttons show while its reply shows its own
 actions, and hide with them ("The reply and the message media gallery options should
 show / hide at the same time"): a tap on the reply's words, or on its card anywhere but
@@ -6780,7 +6782,7 @@ by what it takes. Settings counts once, as it opens
 **A picture's size** (2026-12-12: "I want that size to be in sync with the size of media
 that appears in the gallery view. Height-wise, with fixed aspect ratio"). A card's lone
 picture or video is as tall as a picture of its row
-of runs would be at the card's width, its own shape kept. So **Picture height**, under a
+of runs would be at the card's width, in the same square cell. So **Picture height**, under a
 gallery or in Settings, sizes both at once, in Conversation+, the Forge Assistant's panel and
 the WanGP studio, and this browser keeps it. It was up to 22 em tall. A picture smaller than 240
 pixels keeps its **⬇** and **💾** to their glyphs.

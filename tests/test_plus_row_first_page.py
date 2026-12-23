@@ -175,8 +175,8 @@ def test_a_row_whose_card_shows_its_first_run_opens_at_its_start(page):
 
 
 def test_each_run_of_a_count_that_starts_is_brought_into_view_by_as_little_as_it_takes(page):
-    # Three across and not four, as In view's 3 drew it before the height slider (§97).
-    page.evaluate("forgeAssistant.plus.setGalleryHeight(120)")
+    # Three across and not four: square cells (docs/28 §105).
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(160)")
     count_of(page, made=1)
     # The second and third start where the row shows them: it stays where it is.
     jobs_now(page, j2=counted("j2", 2, True), j3=making("j3", 3))

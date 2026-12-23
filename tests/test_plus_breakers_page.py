@@ -323,7 +323,7 @@ TILE = """(run) => { const tile = $(`.strip-item[data-run="${run}"]`);
             mark: !!tile.querySelector('svg.job-stopped-mark'),
             width: Math.round(box.width), height: Math.round(box.height),
             tile: Math.round(parseFloat(strip.style.getPropertyValue('--strip-tile')))}; }"""
-# A run's tile while it waits: its frame at the shape it is to make, and the tile's box.
+# A run's tile while it waits: its frame's shape, and the tile's box.
 WAITING = """(run) => { const tile = $(`.strip-item[data-run="${run}"]`);
     const frame = tile.querySelector('.strip-wait').getBoundingClientRect();
     const box = tile.getBoundingClientRect();
@@ -349,15 +349,15 @@ def test_a_run_stopped_before_it_made_anything_leaves_a_soft_tile(page):
 
     assert found["label"] == found["title"] == "Picture 1 · Cancelled"
     assert found["words"] == "" and found["mark"] is True
-    # A picture's tile is the gallery's height tall, at the shape it was to make (two
-    # by one), with the room under it for the bar that marks the card's run (§97).
-    assert abs(found["width"] - 2 * found["tile"]) <= 1, "as wide as its picture would be"
+    # A picture's cell is a square of the gallery's height, whatever it was to make (two by
+    # one), with the room under it for the bar that marks the card's run (§97, §105).
+    assert abs(found["width"] - found["tile"]) <= 1, "a square, as every cell is"
     assert abs(found["height"] - (found["tile"] + 5)) <= 1, "as tall as a picture of its gallery"
 
 
 def test_a_stopped_runs_tile_keeps_the_room_its_frame_had(page):
-    """While a run waits its frame is the shape it is to make -- its own size, else
-    square -- and once its run is stopped the soft mark takes the same room in the
+    """While a run waits its frame is its square cell, whatever shape it is to make
+    (docs/28 §105), and once its run is stopped the soft mark takes the same room in the
     gallery, so nothing under it moves (2026-12-21, the always-keep rule; docs/28 §91.4).
     The card's own lone tile the shape of its picture is gone with the card's picture:
     the gallery took its place. The reply has words enough to fill a reply's width, as
@@ -371,7 +371,7 @@ def test_a_stopped_runs_tile_keeps_the_room_its_frame_had(page):
             '<macro name="ltx.move">b</macro>')
     waiting = [page.evaluate(WAITING, run) for run in ("j1", "j2")]
     # 1024 by 512; ltx.move keeps no size.
-    assert [one["ratio"] for one in waiting] == [2.0, 1.0]
+    assert [one["ratio"] for one in waiting] == [1.0, 1.0]
 
     page.evaluate("""() => { const plus = fake.view.conversation.plus;
         ['j1', 'j2'].forEach((id) => { plus.jobs[id] = Object.assign({}, plus.jobs[id],

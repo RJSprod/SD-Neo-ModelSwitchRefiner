@@ -215,19 +215,67 @@ def test_a_call_being_written_has_a_frame_for_each_picture_of_the_threads_batch(
     assert page.evaluate("!kept.some((item) => item.isConnected)")
 
 
-def test_a_waiting_frame_takes_its_pictures_shape_in_place(page):
+def test_a_waiting_frame_is_the_same_square_whatever_size_its_run_says(page):
     writing(page, 'One. <macro name="krea.cat">A cat</macro>')
     jobs_are(page, {"j1": job(id="j1", call="j1", seq=1, state="queued", state_text="Waiting", over=False,
                                early=True, step=1, for_reply="op")})
     page.evaluate("window.kept = [$('.strip-item'), $('.strip-wait'), $('.strip-wait-words')]")
-    # The macro's size, until the run says its own: the tile's shape (docs/28 §97).
-    assert page.evaluate("$('.strip-item').style.getPropertyValue('--ratio')") == "1.3333"
+    # Its cell, which no size of a macro's or a run's changes (docs/28 §105).
+    box = """(() => { const r = $('.strip-wait').getBoundingClientRect();
+        return [Math.round(r.width), Math.round(r.height)]; })()"""
+    before = page.evaluate(box)
+    assert before[0] == before[1] > 0
     jobs_are(page, {"j1": job(id="j1", call="j1", seq=2, state="running", state_text="Running", over=False,
                                early=True, step=1, for_reply="op", size={"width": 600, "height": 900})})
     found = page.evaluate("""() => ({same: $('.strip-item') === kept[0] && $('.strip-wait') === kept[1]
             && $('.strip-wait-words') === kept[2],
-        ratio: $('.strip-item').style.getPropertyValue('--ratio'), state: $('.strip-item').dataset.state})""")
-    assert found == {"same": True, "ratio": "0.6667", "state": "wait|image|600x900"}
+        state: $('.strip-item').dataset.state})""")
+    assert found == {"same": True, "state": "wait|image"}
+    assert page.evaluate(box) == before
+
+
+# Pictures of three shapes, drawn as the page would be served them.
+SHAPES = """() => { const drawn = (width, height) => { const canvas = document.createElement('canvas');
+        canvas.width = width; canvas.height = height; const pen = canvas.getContext('2d');
+        pen.fillStyle = '#2a9d8f'; pen.fillRect(0, 0, width, height);
+        pen.strokeStyle = '#e76f51'; pen.lineWidth = 12; pen.strokeRect(6, 6, width - 12, height - 12);
+        return canvas.toDataURL(); };
+    const made = {j1: drawn(1050, 450), j2: drawn(450, 1050), j3: drawn(600, 600)};
+    fake.picture = (address) => Promise.resolve(made[/output\\/(j\\d)/.exec(address)[1]]); }"""
+CELLS = """() => $$('.strip-item').map((item) => { const cell = item.querySelector('.job-frame').getBoundingClientRect();
+    const media = item.querySelector('.job-frame > img, .job-frame > video');
+    const box = media.getBoundingClientRect();
+    const scale = Math.min(box.width / media.naturalWidth, box.height / media.naturalHeight);
+    return {cell: [Math.round(cell.width), Math.round(cell.height)], fit: getComputedStyle(media).objectFit,
+            fills: Math.round(box.width) === Math.round(cell.width) && Math.round(box.height) === Math.round(cell.height),
+            drawn: [Math.round(media.naturalWidth * scale), Math.round(media.naturalHeight * scale)]}; })"""
+
+
+def three_shapes(page, height=120):
+    page.evaluate("openPlus()")
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(%d)" % height)
+    page.evaluate(SHAPES)
+    sizes = {"j1": (2520, 1080), "j2": (1080, 2520), "j3": (1024, 1024)}
+    jobs = {name: run(name, at, call=name) for at, name in enumerate(sizes, start=1)}
+    for name, (width, height) in sizes.items():
+        jobs[name]["outputs"][0].update(width=width, height=height)
+    calls = " ".join('<macro name="krea.cat">a cat</macro>' for _ in jobs)
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": jobs}, [{"index": 0, "role": "user", "text": "Three shapes."},
+                                     {"index": 1, "role": "assistant", "text": "Here they are, all three. " + calls,
+                                      "plus_jobs": list(jobs)}]])
+    page.wait_for_function("$$('.strip-item img').length === 3 && $$('.strip-item img').every((one) => one.naturalWidth)")
+
+
+def test_every_picture_is_whole_in_a_square_cell_whatever_its_shape(page):
+    """2026-12-23: "an image that is 21:9 should be a very wide image in a square cell,
+    leaving bars on the top and bottom" (docs/28 §105)."""
+    three_shapes(page)
+    found = page.evaluate(CELLS)
+    assert [one["cell"] for one in found] == [[120, 120]] * 3
+    assert all(one["fit"] == "contain" and one["fills"] for one in found)
+    # The wide one has its bars over and under, the tall one at its sides, the square none.
+    assert [one["drawn"] for one in found] == [[120, 51], [51, 120], [120, 120]]
 
 
 def test_a_picture_that_came_keeps_its_frame_until_it_has_loaded(page):

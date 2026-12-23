@@ -172,9 +172,10 @@
     // slider says (2026-12-21: "The scrubber that changes the size is no good for this
     // page. Lets just put a smooth size scrubber. It should keep the aspect ratios and grow
     // / shrink the height of that gallery row ... There needs to be a reasonable minimum
-    // and max"): every row in every place at one height, kept by this browser, each
-    // picture as wide as its own shape makes it at that height. Never taller than
-    // GALLERY_HEIGHT_WINDOW of the window, so a picture is seen whole. How many pictures
+    // and max"): every row in every place at one height, kept by this browser. Each picture
+    // is whole in a square cell that tall, with bars where its shape leaves room
+    // (2026-12-23: "The media should all live in square cells and fit into them"). Never
+    // taller than GALLERY_HEIGHT_WINDOW of the window, so a picture is seen whole. How many pictures
     // were in view before is read once, as the height they were drawn at
     // (`galleryHeight`). The gap between pictures; the scrubber's least handle, Mini
     // Paint NEO's Clipboard's.
@@ -4049,14 +4050,6 @@
         this.watched = now;
     };
 
-    /** The shape a job's picture or video has, or would have had: its own size, else
-     *  its macro's, else square. Width over height. */
-    /** The size a run's picture will have: its job's, else its macro's; `{}` unknown. */
-    function plannedSize(job) {
-        const macro = job ? macroNamed(job.macro) : null;
-        return (job && job.size) || (macro && macro.size) || {};
-    }
-
     /** The stop mark: a rounded square in a ring, drawn in the text's own colour. */
     function stopMark(doc) {
         const svg = doc.createElementNS(SVG_NS, "svg");
@@ -4244,19 +4237,13 @@
             const planned = plannedOf(job);
             const over = isOver(job) && !job.slot;
             const count = Math.max(outputs.length, over ? Math.max(outputs.length, 1) : planned);
-            // Its shape, from the first: the frame the picture fills, or the run's end keeps.
-            const size = plannedSize(job);
-            const sides = (Number(size.width) || 0) + "x" + (Number(size.height) || 0);
             for (let n = 1; n <= count; n += 1) {
                 const output = outputs[n - 1] || null;
                 let state;
                 if (output) state = "out|" + (output.url || "");
-                else if (over) state = "over|" + (job.state === "cancelled" ? "cancelled" : "none") + "|" + sides;
-                else state = "wait|" + (makesVideo(job) ? "video" : "image") + "|" + sides;
-                // The tile's width over its height: the picture's own once it has come,
-                // else the size it is to be made at, else square.
-                const ratio = tileRatio(output, size);
-                tiles.push({key: base + ":" + n, runId, job, at, output, n, state, ratio, place: tiles.length + 1});
+                else if (over) state = "over|" + (job.state === "cancelled" ? "cancelled" : "none");
+                else state = "wait|" + (makesVideo(job) ? "video" : "image");
+                tiles.push({key: base + ":" + n, runId, job, at, output, n, state, place: tiles.length + 1});
             }
         });
         return tiles;
@@ -4271,32 +4258,12 @@
         if (figure && figure.title) figure.title = swapped(figure.title);
     }
 
-    /** A tile's width over its height, to four places: the picture's own, else the size
-     *  it is to be made at (`{width, height}`), else 1, square. */
-    function tileRatio(output, size) {
-        const width = Number(output && output.width) || 0;
-        const height = Number(output && output.height) || 0;
-        const planned = size || {};
-        const ratio = width > 0 && height > 0 ? width / height
-            : (Number(planned.width) > 0 && Number(planned.height) > 0
-                ? Number(planned.width) / Number(planned.height) : 1);
-        return Math.round(ratio * 10000) / 10000;
-    }
-
-    /** A tile at its picture's shape: `--ratio` on it, which its width at the gallery's
-     *  height and every frame in it follow (`CARD_STYLE`), written only when it changed. */
-    function shapeTile(item, ratio) {
-        const wanted = String(ratio || 1);
-        if (item.style.getPropertyValue("--ratio") !== wanted) item.style.setProperty("--ratio", wanted);
-    }
-
-    /** A tile's frame: at the tile's shape (`shapeTile`), square while it is not known. */
-    function shapedFrame(doc, name) {
+    /** A tile's frame while it holds no picture: the tile's own square. */
+    function tileFrame(doc, name) {
         return make(doc, "div", "strip-wait" + (name ? " " + name : ""));
     }
 
-    /** A frame waiting for a picture or a video: at the picture's shape once its size is
-     *  known, its words with dots that move (2026-12-21: "media frames can say "waiting
+    /** A frame waiting for a picture or a video: its words with dots that move (2026-12-21: "media frames can say "waiting
      *  image" or "waiting for video""), and how far it has got -- a bar along its foot and
      *  the number over it, 0% until its run is made and 100% once it is made and on its way
      *  to the page (the next round: "A progress bar right on that media would be good.
@@ -4304,7 +4271,7 @@
     function waitingFrame(doc, state) {
         const parts = state.split("|");
         const video = parts[1] === "video";
-        const frame = shapedFrame(doc, "with-bar");
+        const frame = tileFrame(doc, "with-bar");
         const line = make(doc, "span", "strip-wait-line");
         line.appendChild(make(doc, "span", "strip-wait-words", video ? "Waiting for video" : "Waiting for image"));
         const dots = make(doc, "span", "strip-dots");
@@ -4427,7 +4394,6 @@
             if (item.getAttribute("data-run") !== tile.runId) item.setAttribute("data-run", tile.runId);
             item.setAttribute("data-at", String(tile.at + 1));
             tile.lone = tiles.length === 1;
-            shapeTile(item, tile.ratio);
             if (item.getAttribute("data-state") !== tile.state) this.fillTile(item, tile, doc, choose(item));
             else if (item.getAttribute("data-place") !== String(tile.place)) relabel(item, tile.place);
             item.setAttribute("data-place", String(tile.place));
@@ -4450,7 +4416,7 @@
      *  the mark of a run that ended with nothing. The tile itself stays, and nothing in it
      *  is drawn again that need not be (2026-12-21: "It should draw as soon as possible,
      *  and it should be accurate, and it should never disappear"): a frame still waiting
-     *  takes its picture's shape, or another kind, in place, and a picture that came is
+     *  takes another kind in place, and a picture that came is
      *  put in behind its frame, which stays until the picture is there to be seen
      *  (`output`'s `arrived`) -- never an empty tile between the two. */
     Cards.prototype.fillTile = function (item, tile, doc, choose) {
@@ -4524,7 +4490,7 @@
             const parts = tile.state.split("|");
             const stopped = parts[1] === "cancelled";
             note = stopped ? "Cancelled" : "Nothing made";
-            const frame = shapedFrame(doc, "strip-ended");
+            const frame = tileFrame(doc, "strip-ended");
             if (stopped) {
                 item.classList.add("cancelled");
                 frame.appendChild(stopMark(doc));
@@ -4720,7 +4686,7 @@
     };
 
     /** The row at the gallery's height, as this browser keeps it and the window allows,
-     *  and its slider saying so. Each picture's width follows its shape (`shapeTile`), so
+     *  and its slider saying so. Its tiles are as wide as they are tall, so
      *  the row's place is scaled with the height: what was at its left edge stays there. */
     Cards.prototype.fitStrip = function (kept) {
         const strip = kept.node;
@@ -8566,8 +8532,7 @@
         ".job.compact-media .job-media:not(.many) .job-save { min-height: 24px; padding: 0 6px; font-size: 0; }",
         ".job.compact-media .job-media:not(.many) .job-save::before { content: attr(data-glyph);",
         "  font-size: 13px; line-height: 24px; }",
-        // A run stopped before it made anything: its gallery frame, at the shape its picture
-        // would have had, with a quiet stop mark (`fillTile`).
+        // A run stopped before it made anything: its gallery frame with a quiet stop mark (`fillTile`).
         ".job-stopped-mark { display: block; width: 36%; max-width: 44px; height: auto; opacity: 0.5; }",
         ".strip-item.empty.cancelled { color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8));",
         "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
@@ -8673,29 +8638,29 @@
         ".strip-row { position: relative; display: flex; align-items: flex-end; gap: " + GALLERY_GAP + "px;",
         "  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding-bottom: 2px; }",
         ".strip-row::-webkit-scrollbar { display: none; }",
-        // Every tile the gallery's height, as wide as its picture's shape makes it there
-        // (`--ratio`, `shapeTile`), never wider than the row.
-        ".strip-item { position: relative; flex: 0 0 auto; width: min(calc(var(--strip-tile) * var(--ratio, 1)), 100%);",
+        // Every tile a square of the gallery's height, never wider than the row, its picture
+        // whole inside it whatever its shape: a wide one has bars over and under it.
+        ".strip-item { position: relative; flex: 0 0 auto; width: min(var(--strip-tile), 100%);",
         "  min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-bottom: 5px; }",
         ".strip-item .job-out { width: 100%; }",
         // A picture that came, behind the frame it waited in until it has loaded (`fillTile`).
         ".strip-item.arriving > .job-out { position: absolute; left: 0; top: 0; opacity: 0; pointer-events: none; }",
-        ".strip-item .job-frame { width: 100%; height: auto; aspect-ratio: var(--ratio, 1); border-radius: 8px;",
+        ".strip-item .job-frame { width: 100%; height: auto; aspect-ratio: 1; border-radius: 8px;",
         "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
         ".strip-item .job-frame > img, .strip-item .job-frame > video { position: absolute; left: 0; top: 0;",
         "  width: 100%; height: 100%; max-height: none; object-fit: contain; }",
-        ".strip-item .job-out.missing { aspect-ratio: var(--ratio, 1); align-items: center; justify-content: center;",
+        ".strip-item .job-out.missing { aspect-ratio: 1; align-items: center; justify-content: center;",
         "  border-radius: 8px; background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
         ".strip-item.empty { justify-content: center; align-items: center; border-radius: 8px; cursor: pointer; }",
         // What a tile shows until its picture comes (`fillTile`): the frame of a picture
-        // or video still to be made, at its shape once its size is known, words with dots
+        // or video still to be made, words with dots
         // that move; nothing over it until its own picture is there.
         ".strip-face { display: flex; flex-direction: column; align-items: center; justify-content: center;",
         "  width: 100%; height: 100%; min-height: 0; }",
         ".strip-item.waiting { border: none; }",
         ".strip-wait { position: relative; box-sizing: border-box; display: flex; flex-direction: column; align-items: center;",
         "  justify-content: center; gap: 2px; width: 100%; max-width: 100%; max-height: var(--strip-tile);",
-        "  aspect-ratio: var(--ratio, 1); border-radius: 8px; border: 1px dashed var(--border-color-primary, currentColor);",
+        "  aspect-ratio: 1; border-radius: 8px; border: 1px dashed var(--border-color-primary, currentColor);",
         "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.06)); overflow: hidden;",
         "  font-size: 0.78em; color: var(--body-text-color-subdued, inherit); text-align: center; padding: 4px; }",
         ".strip-wait-line { display: block; max-width: 100%; }",

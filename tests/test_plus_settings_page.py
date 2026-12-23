@@ -11,7 +11,8 @@ ratio, just scale it. Remember, this is supposed to be compact. So if it's going
 dynamic now, let's make it dynamic to that slider That's off page when not on gallery
 view." And 2026-12-21: "The scrubber that changes the size is no good for this page. Lets
 just put a smooth size scrubber. It should keep the aspect ratios and grow / shrink the
-height of that gallery row ... There needs to be a reasonable minimum and max."
+height of that gallery row ... There needs to be a reasonable minimum and max." Since
+2026-12-23 each is whole in a square cell that tall (docs/28 §105).
 
 The room is drawn as ``test_plus_page`` draws it, with the real pop-over.
 """
@@ -250,8 +251,8 @@ def test_a_lone_picture_is_as_tall_as_a_picture_of_a_row_of_runs(page):
 
     assert found["tiles"] == 1 and found["height"] == "240"
     assert found["lone"] == found["tile"] == 240
-    # Each at its own shape: four by three, as the pictures are.
-    assert abs(found["wide"] - 320) <= 1 and abs(found["tileWide"] - 320) <= 1
+    # Each in a square cell, a lone picture's too (docs/28 §105).
+    assert found["wide"] == found["tileWide"] == 240
 
 
 def test_picture_height_in_settings_sizes_every_row_and_lone_picture_at_once(page):
@@ -266,7 +267,7 @@ def test_picture_height_in_settings_sizes_every_row_and_lone_picture_at_once(pag
     found = page.evaluate(SIZES)
     assert kept(page) == "150"
     assert found["height"] == "150" and found["lone"] == found["tile"] == 150
-    assert abs(found["wide"] - 200) <= 1 and abs(found["tileWide"] - 200) <= 1
+    assert found["wide"] == found["tileWide"] == 150
     assert page.evaluate("document.querySelector('%s .mc-plus-settings-height .mc-plus-settings-value')"
                          ".textContent" % LAYER) == "150 px"
 
@@ -355,9 +356,9 @@ def test_a_row_narrower_than_a_picture_shows_it_whole(page):
 
     found = page.evaluate(SIZES)
     width = page.evaluate("$$('.job')[0].querySelector('.strip-row').clientWidth")
-    # As wide as the row, at its own shape: shorter than the height asked for.
+    # As wide as the row and still a square: shorter than the height asked for.
     assert found["wide"] <= width and found["lone"] < before["lone"]
-    assert abs(found["lone"] - found["wide"] * 3 / 4) <= 1
+    assert abs(found["lone"] - found["wide"]) <= 1
     assert abs(found["lone"] - found["tile"]) <= 1
     assert page.evaluate("window.loopErrors || 0") == 0
 
