@@ -901,6 +901,48 @@ class TestAWanGPJob:
                                     "type": "mp4", "seed": done["seed"]}]
         assert mc_plus.state(key)["videos"] == {"plus:" + found["id"] + ":1": 1}
 
+    def test_a_videos_first_frame_is_kept_as_it_is_made_and_is_all_its_card_is_handed(
+            self, key, monkeypatch, tmp_path):
+        """2026-12-24: "I would rather them actually use a cached thumbnail"."""
+        import mc_llm_video
+        import mc_plus_api
+        from PIL import Image
+
+        video = tmp_path / "clip.mp4"
+        video.write_bytes(b"a video")
+        read = []
+        monkeypatch.setattr(mc_llm_video, "first_picture",
+                            lambda path: read.append(path) or Image.new("RGB", (1280, 720), "red"))
+        Mini(monkeypatch, ["done"], [video])
+        macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        (found,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        jobs._work(jobs._next("wangp"))
+        assert read == [video], "before anything asked"
+
+        path, kind = mc_plus_api.output(found["id"], "1", small=True)
+        assert kind == "image/jpeg" and path.parent == jobs.outputs_root()
+        with Image.open(path) as opened:
+            assert opened.size == (384, 216)
+        assert read == [video], "read once"
+        assert mc_plus_api.output(found["id"], "1") == (video, "video/mp4")
+        assert [one.name for one in jobs.outputs_root().iterdir()] == [path.name], "no part left"
+        jobs.forget(key)
+        assert not path.exists()
+
+    @pytest.mark.parametrize("name, small", [("clip.mp4", None), ("clip.gif", "image/gif")])
+    def test_a_video_whose_first_frame_cannot_be_read_is_never_handed_as_its_thumbnail(
+            self, key, monkeypatch, tmp_path, name, small):
+        import mc_plus_api
+
+        clip = tmp_path / name
+        clip.write_bytes(b"not really a video")
+        Mini(monkeypatch, ["done"], [clip])
+        macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        (found,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        jobs._work(jobs._next("wangp"))
+        answered = mc_plus_api.output(found["id"], "1", small=True)
+        assert (answered and answered[1]) == small
+
     def test_wangp_is_handed_capital_and_and_or_in_lower_case(self, key, monkeypatch):
         """mc_prompt_capitals, for a video as for a picture: "that's for every image and
         media we create" (2026-12-19)."""

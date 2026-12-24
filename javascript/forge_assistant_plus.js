@@ -1820,7 +1820,7 @@
     function Viewer(source, from) {
         this.source = source;
         this.doc = source.ownerDocument;
-        this.video = source.tagName === "VIDEO";
+        this.video = from && from.kind ? from.kind === "video" : source.tagName === "VIDEO";
         // Where it was opened (`openViewer`): what it moves through -- the cards of the
         // conversation it is in, or the Gallery's own list -- how one of them is fetched,
         // and the address of the one it was opened on, shown first, from the element it
@@ -1870,7 +1870,8 @@
         const doc = this.doc;
         const source = this.source;
         const src = source.currentSrc || source.getAttribute("src") || "";
-        if (!src || !doc || !(doc.body || doc.documentElement)) return false;
+        // A video's first frame that never came: the video itself is fetched (`load`).
+        if ((!src && !(this.load && this.first.url)) || !doc || !(doc.body || doc.documentElement)) return false;
         const host = make(doc, "div", "mc-plus-viewer");
         host.setAttribute("role", "dialog");
         host.setAttribute("aria-modal", "true");
@@ -2895,7 +2896,8 @@
      *  full screen. `from`: `{cards, url}`, the cards of the conversation it is in and
      *  its address, to move from it through the conversation's others; or `{list, load,
      *  url}`, the Gallery's -- what it moves through (`[{kind, url}]`), how one is
-     *  fetched, and its address. Without, it alone. */
+     *  fetched, and its address. `kind`, "video" or "image", when `media` is a video's
+     *  first frame. Without, it alone. */
     function openViewer(media, from) {
         if (!media || (media.tagName !== "IMG" && media.tagName !== "VIDEO")) return null;
         if (viewing && !viewing.closed) viewing.close();
@@ -5190,14 +5192,16 @@
         if (node.textContent !== what) node.textContent = what;
     };
 
-    // The longest a video's tile keeps its frame once the video's length is known
-    // (`output`'s `arrived`).
-    const ARRIVE_VIDEO_MS = 1500;
-
-    /** What a job made, its `index`th: a picture, or a video to play here -- a
-     *  double tap shows it full screen, a hold attaches it to your next message --
-     *  with the gallery's two saves over it. `options.chosen`: a tap on it, in the
-     *  row of Again's runs, makes its run the card's; `options.title`: what a pointer
+    /** What a job made, its `index`th: a picture, or a video -- a double tap shows it
+     *  full screen, a hold attaches it to your next message -- with the gallery's two
+     *  saves over it. A video is its first frame, a small copy marked ▶, and its file is
+     *  asked for once a tap plays it here, or it is shown full screen or saved: every
+     *  video of a thread was fetched whole as the thread was drawn, each on every opening
+     *  (2026-12-24: "I would rather them actually use a cached thumbnail instead of
+     *  trying to load the whole video into the reply thread").
+     *
+     *  `options.chosen`: a tap on it, in the row of Again's runs, makes its run the
+     *  card's, and plays a video; `options.title`: what a pointer
      *  resting on it is told, its number when none is given; `options.arrived`: told
      *  once it can be seen (`fillTile` keeps a tile's frame until then).
      *
@@ -5207,8 +5211,9 @@
      *  `alt` or `aria-label`, which take no room. */
     Cards.prototype.output = function (output, doc, job, index, options) {
         const video = output.kind === "video";
-        // A tile of a batch or of the row of runs: a small copy, asked for once it is near.
-        const small = !video && !!(options && options.small);
+        // A tile of a batch or of the row of runs, and any video: a small copy, asked for
+        // once it is near.
+        const small = video || !!(options && options.small);
         const tile = !!(options && (options.tile || options.small));
         const figure = make(doc, "figure", "job-out" + (video ? " video" : "") + (small ? " small" : "")
                             + (tile ? " tile" : ""));
@@ -5237,61 +5242,76 @@
             missing();
             return figure;
         }
-        const shown = make(doc, video ? "video" : "img");
-        if (video) {
-            shown.controls = true;
-            shown.preload = "metadata";
-            shown.playsInline = true;
-            shown.loop = true;
-            shown.setAttribute("aria-label", word);
-        } else {
-            shown.alt = word;
-        }
+        const shown = make(doc, "img");
+        shown.alt = word;
         if (output.width && output.height) {
             shown.setAttribute("width", String(output.width));
             shown.setAttribute("height", String(output.height));
         }
-        shown.addEventListener("error", missing);
-        if (arrived && video) {
-            shown.addEventListener("loadeddata", tell, {once: true});
-            // Its length known, its first picture follows: never waited for for long.
-            shown.addEventListener("loadedmetadata", () => window.setTimeout(tell, ARRIVE_VIDEO_MS), {once: true});
-        } else if (arrived) {
-            shown.addEventListener("load", tell, {once: true});
-        }
+        // A video whose first frame cannot be had can still be played: its mark alone.
+        const unseen = () => {
+            shown.removeAttribute("src");
+            figure.classList.add("unseen");
+            tell();
+        };
+        shown.addEventListener("error", video ? unseen : missing);
+        if (arrived) shown.addEventListener("load", tell, {once: true});
         const frame = make(doc, "div", "job-frame");
         frame.appendChild(shown);
         // A hold attaches it to your next message, with the prompt it was made from,
         // or takes it off again; full screen does the same (`attachers`).
         const made = job && String(job.prompt || "").trim() ? {macro: job.macro || "", prompt: job.prompt} : null;
-        const hold = ref.number ? () => this.attach(ref, shown, made) : null;
-        if (hold) {
-            attachers.set(shown, {word: mediaWord(ref), attach: hold,
+        let film = null;
+        const now = () => (film && film.video()) || shown;
+        const hold = ref.number ? () => this.attach(ref, now(), made) : null;
+        const attaches = (media) => {
+            if (!hold) return;
+            attachers.set(media, {word: mediaWord(ref), attach: hold,
                                   attached: () => figure.classList.contains("is-attached")});
-        }
-        // Full screen, from where it moves through the conversation's others.
-        const full = () => openViewer(shown, {cards: this, url: output.url});
+        };
+        attaches(shown);
+        // Full screen, from where it moves through the conversation's others: a video
+        // from where it is, when it has been played here.
+        const full = () => {
+            if (film) film.rest();
+            openViewer(now(), {cards: this, url: output.url, kind: ref.kind});
+        };
         if (video) {
-            // Over the video but its own controls along its foot: a tap here plays
-            // or pauses it -- in the row of runs, makes its run the card's -- a
-            // double tap shows it full screen, and the browser's own double click
-            // -- its full screen -- never reaches it.
+            // Over the whole of its first frame, and once it is played over all but its
+            // own controls along its foot: a tap here plays or pauses it, and makes its
+            // run the card's; a double tap shows it full screen, and the browser's own
+            // double click -- its full screen -- never reaches it.
             const catcher = make(doc, "div", "job-tap");
-            catcher.style.bottom = CONTROLS_STRIP_PX + "px";
-            frame.appendChild(catcher);
-            onTaps(catcher, {
-                single: chosen || (() => {
-                    if (shown.paused || shown.ended) {
-                        const played = shown.play();
-                        if (played && typeof played.catch === "function") played.catch(() => null);
-                    } else {
-                        shown.pause();
-                    }
-                }),
-                double: full,
-                hold,
-                key: output.url,
+            film = playsInPlace(shown, {
+                host: figure,
+                load: () => store.picture(output.url),
+                failed: missing,
+                draw: (made) => {
+                    made.controls = true;
+                    made.setAttribute("aria-label", word);
+                    made.addEventListener("error", missing);
+                    catcher.style.bottom = CONTROLS_STRIP_PX + "px";
+                    attaches(made);
+                },
             });
+            const play = () => {
+                if (chosen) chosen();
+                film.toggle();
+            };
+            const mark = make(doc, "span", "job-play", "\u25b6");
+            mark.setAttribute("aria-hidden", "true");
+            frame.appendChild(mark);
+            catcher.tabIndex = 0;
+            catcher.setAttribute("role", "button");
+            catcher.setAttribute("aria-label", "Play or pause " + word);
+            catcher.addEventListener("keydown", (event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (!event.repeat) play();
+            });
+            frame.appendChild(catcher);
+            onTaps(catcher, {single: play, double: full, hold, key: output.url});
         } else {
             onTaps(frame, {single: chosen, double: full, hold, key: output.url});
         }
@@ -5305,7 +5325,7 @@
         };
         if (small) {
             wholes.set(shown, () => store.picture(output.url));
-            whenNear(figure, () => store.picture(smallAddress(output.url)).then(shownAs, missing));
+            whenNear(figure, () => store.picture(smallAddress(output.url)).then(shownAs, video ? unseen : missing));
         } else {
             store.picture(output.url).then(shownAs, missing);
         }
@@ -8565,7 +8585,19 @@
         ".job-media.dragging { transition: none; -webkit-user-select: none; user-select: none; }",
         // What was made, in a frame its saves and taps belong to.
         ".job-frame { position: relative; width: fit-content; max-width: 100%; touch-action: manipulation; }",
-        ".job-tap { position: absolute; left: 0; right: 0; top: 0; }",
+        ".job-tap { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }",
+        ".job-tap:focus-visible { outline: 2px solid var(--color-accent, #2563eb); outline-offset: -2px; }",
+        // A video's first frame is marked, until the video plays over it.
+        ".job-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 40%;",
+        "  max-width: 48px; aspect-ratio: 1; display: flex; align-items: center; justify-content: center;",
+        "  box-sizing: border-box; padding-left: 0.15em; border-radius: 50%; font-size: 18px; line-height: 1;",
+        "  color: #fff; background: rgba(0, 0, 0, 0.55); pointer-events: none; }",
+        ".job-out[data-playing=\"true\"] .job-play { display: none; }",
+        ".job-out[data-playing=\"loading\"] .job-play { animation: mc-plus-play 1s ease-in-out infinite alternate; }",
+        "@keyframes mc-plus-play { from { opacity: 1; } to { opacity: 0.35; } }",
+        "@media (prefers-reduced-motion: reduce) { .job-out[data-playing=\"loading\"] .job-play { animation: none;",
+        "  opacity: 0.6; } }",
+        ".job-out.unseen .job-frame > img { visibility: hidden; }",
         ".job-saves { position: absolute; top: 6px; left: 6px; right: 6px; display: flex;",
         "  justify-content: space-between; gap: 6px; pointer-events: none; }",
         ".job-save { pointer-events: auto; min-height: 28px; padding: 2px 10px; font: inherit; font-size: 0.78em;",
@@ -9617,6 +9649,56 @@
         }
     }
 
+    /** A video played over `still`, its first frame, in the Gallery's tile or a reply's:
+     *  made, and its file asked for (`load`), the first time it is played. `host` says
+     *  where it is (`data-playing`: loading, true, false, failed); `draw(video)` dresses
+     *  it as it is made; `failed()` is told a file that could not be had. Answers
+     *  `{toggle, rest, video}`: a tap's play or pause; the play a tap asked for taken back
+     *  while its file comes; and the video once it has its file. */
+    function playsInPlace(still, options) {
+        const host = options.host;
+        let video = null;
+        // Whether it is to play once its file is here: a tap's, until another tap or the
+        // full view takes it back -- never behind the full view.
+        let wanted = false;
+        const toggle = () => {
+            if (!video) {
+                wanted = true;
+                video = still.ownerDocument.createElement("video");
+                video.playsInline = true;
+                video.loop = true;
+                video.preload = "auto";
+                // Its first frame while its file comes, never a black box.
+                if (still.getAttribute("src")) video.poster = still.getAttribute("src");
+                if (options.draw) options.draw(video);
+                still.parentNode.insertBefore(video, still.nextSibling);
+                host.setAttribute("data-playing", "loading");
+                video.addEventListener("play", () => host.setAttribute("data-playing", "true"));
+                video.addEventListener("pause", () => host.setAttribute("data-playing", "false"));
+                options.load().then((made) => {
+                    if (!video.isConnected) return;
+                    video.src = made;
+                    if (wanted) playIn(video);
+                    else host.setAttribute("data-playing", "false");
+                }, () => {
+                    host.setAttribute("data-playing", "failed");
+                    options.failed();
+                });
+                return;
+            }
+            if (!video.getAttribute("src")) {
+                // A second tap while its file comes takes the first back.
+                wanted = !wanted;
+                host.setAttribute("data-playing", wanted ? "loading" : "false");
+                return;
+            }
+            if (video.paused || video.ended) playIn(video);
+            else video.pause();
+        };
+        return {toggle, rest: () => { wanted = false; },
+                video: () => (video && video.getAttribute("src") ? video : null)};
+    }
+
     /** What a hold in the Gallery's full view does to `item` of `group` (2026-12-13:
      *  "When i am looking at image / video full screen in the conversations+ gallery, i
      *  need a way of attaching that to my message. So lets make right click / long press
@@ -9681,51 +9763,21 @@
         if (item.kind === "video") tile.appendChild(docMake("span", "mc-plus-gallery-mark", playable ? "▶" : "Clip"));
         // Full screen shows the whole picture, not the tile's small copy.
         wholes.set(still, () => store.picture(item.url));
-        let video = null;
-        // Whether its video is to play once its file is here: a tap's, until another
-        // tap or the full view takes it back -- never behind the full view.
-        let wanted = false;
-        const full = () => {
-            wanted = false;
-            // Its video goes on full screen from where it is, and waits in its tile.
-            const shown = video && video.getAttribute("src") ? video : still;
-            return openViewer(shown, {list, load: (url) => store.picture(url), url: item.url});
-        };
-        const play = () => {
-            if (!video) {
-                wanted = true;
-                video = docMake("video", "mc-plus-gallery-video");
-                video.playsInline = true;
-                video.loop = true;
-                video.preload = "auto";
-                // Its first frame while its file comes, never a black box.
-                if (still.getAttribute("src")) video.poster = still.getAttribute("src");
-                tile.insertBefore(video, still.nextSibling);
-                tile.setAttribute("data-playing", "loading");
+        const film = playsInPlace(still, {
+            host: tile,
+            load: () => store.picture(item.url),
+            failed: () => tile.classList.add("missing"),
+            draw: (video) => {
+                video.className = "mc-plus-gallery-video";
                 video.addEventListener("play", onePlays);
-                video.addEventListener("play", () => tile.setAttribute("data-playing", "true"));
-                video.addEventListener("pause", () => tile.setAttribute("data-playing", "false"));
-                store.picture(item.url).then((made) => {
-                    if (!video.isConnected) return;
-                    video.src = made;
-                    if (wanted) playIn(video);
-                    else tile.setAttribute("data-playing", "false");
-                }, () => {
-                    tile.setAttribute("data-playing", "failed");
-                    tile.classList.add("missing");
-                });
-                return;
-            }
-            if (!video.getAttribute("src")) {
-                // A second tap while its file comes takes the first back.
-                wanted = !wanted;
-                tile.setAttribute("data-playing", wanted ? "loading" : "false");
-                return;
-            }
-            if (video.paused || video.ended) playIn(video);
-            else video.pause();
+            },
+        });
+        const full = () => {
+            film.rest();
+            // Its video goes on full screen from where it is, and waits in its tile.
+            return openViewer(film.video() || still, {list, load: (url) => store.picture(url), url: item.url});
         };
-        onTaps(tile, {single: playable ? play : full, double: full});
+        onTaps(tile, {single: playable ? film.toggle : full, double: full});
         whenNear(tile, () => store.picture(item.tile || item.url).then((made) => {
             still.src = made;
         }, () => tile.classList.add("missing")));

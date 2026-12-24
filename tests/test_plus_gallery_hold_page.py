@@ -131,9 +131,12 @@ VIDEOS_SHOWN = "$$('.job-out video').filter((one) => one.getClientRects().length
 
 
 def start(page, index):
-    """A video of the reply's gallery started as its own controls start it: a tap on a
-    tile of the gallery selects its run, and plays nothing (docs/28 §91.4)."""
-    page.evaluate(f"(index) => {VIDEOS_SHOWN}[index].play()", index)
+    """A video of the reply's gallery started from its first frame (docs/28 §107): made and
+    fetched as it is played, by the key that does what a tap on it does."""
+    page.wait_for_function("(index) => $$('.job-out.video .job-tap').length > index", arg=index)
+    page.evaluate("(index) => $$('.job-out.video .job-tap')[index].focus()", index)
+    page.keyboard.press("Enter")
+    page.wait_for_function(f"(index) => {VIDEOS_SHOWN}.length > index", arg=index)
 
 
 def test_a_video_that_starts_stops_the_one_that_was_playing(page):
@@ -141,8 +144,6 @@ def test_a_video_that_starts_stops_the_one_that_was_playing(page):
     page.evaluate(VIDEOS, ["j4", "j5"])
     page.evaluate(ONE_IN_VIEW)
     shown(page, ["j4", "j5"], {"j4": a_video("j4", 1), "j5": a_video("j5", 2)})
-    page.wait_for_function(f"{VIDEOS_SHOWN}.filter((one) => one.getAttribute('src')).length === 2"
-                           f" && {VIDEOS_SHOWN}.every((one) => one.readyState >= 1)")
     start(page, 0)
     page.wait_for_function(f"!{VIDEOS_SHOWN}[0].paused && {VIDEOS_SHOWN}[0].currentTime > 0.3")
 
@@ -161,8 +162,6 @@ def test_the_gallerys_and_the_full_views_videos_stop_it_too(page):
     page.evaluate(VIDEOS, ["j2", "j4"])
     page.evaluate(ONE_IN_VIEW)
     shown(page, ["j4"], {"j4": a_video("j4", 1)})
-    page.wait_for_function(f"!!{VIDEOS_SHOWN}[0] && !!{VIDEOS_SHOWN}[0].getAttribute('src')"
-                           f" && {VIDEOS_SHOWN}[0].readyState >= 1")
     start(page, 0)
     page.wait_for_function(f"!{VIDEOS_SHOWN}[0].paused && {VIDEOS_SHOWN}[0].currentTime > 0.3")
 

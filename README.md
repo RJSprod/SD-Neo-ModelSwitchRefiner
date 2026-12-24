@@ -6392,7 +6392,11 @@ show / hide at the same time"): a tap on the reply's words, or on its card anywh
 a picture, a button, the slider or the scrubber, shows both, and the next hides both;
 a tap on another message moves them there. In the WanGP studio the newest reply, whose
 actions always show, shows them too; a card waiting for **Run** always shows them
-([docs/28 §98.1](docs/28-conversation-plus.md)). A tap on a picture selects, a double tap
+([docs/28 §98.1](docs/28-conversation-plus.md)). A video is its first frame marked ▶, kept as a
+small copy the moment the video is made (2026-12-24: "I would rather them actually use a cached
+thumbnail instead of trying to load the whole video"): a tap plays it there and again pauses it,
+and the video itself is loaded only then, or for full screen or a save. A tap on a picture
+selects, a double tap
 shows full screen, a hold attaches. The gallery's pictures are small copies, asked for
 only as they come near ([docs/28 §97](docs/28-conversation-plus.md)).
 

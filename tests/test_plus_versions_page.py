@@ -505,41 +505,147 @@ window.makeClip = async (ms) => {
 ONE_IN_VIEW = "localStorage.setItem('forge-assistant:/:plus-gallery-height', '720')"
 
 
-def with_a_video(page):
+def with_a_video(page, played=True):
+    """A reply's one video: its first frame, and with `played` its own file here too, as
+    a tap that played it and one that paused it leave it."""
     page.add_script_tag(content=CLIP)
     page.evaluate("makeClip(1500)")
-    page.evaluate("fake.picture = () => Promise.resolve(window.clip)")
+    page.evaluate("""() => { window.asked = [];
+        fake.picture = (address) => { asked.push(address);
+            return Promise.resolve(address.indexOf('small=1') !== -1 ? GIF : window.clip); }; }""")
     page.evaluate(ONE_IN_VIEW)
     shown(page, ["j2"], {"j2": job(id="j2", call="j2", seq=2, outputs=[
         {"kind": "video", "number": 1, "type": "webm", "width": 160, "height": 120, "url": OUT.format("j2")}])})
-    page.wait_for_function("!!$('.job-out video[src]') && $('.job-out video').readyState >= 1")
+    page.wait_for_function("!!$('.job-out.video img[src]')")
+    if played:
+        spot = centre_of(page, ".job-tap")
+        page.mouse.click(spot["x"], spot["y"])
+        page.wait_for_function("!!$('.job-out video[src]') && !$('.job-out video').paused")
+        page.evaluate("$('.job-out video').pause()")
+        settle(page, 400)
 
 
 def in_view(page, expression):
     return page.evaluate(f"(() => {{ const root = {VIEWER}.shadowRoot; return {expression}; }})()")
 
 
-def test_a_gallerys_video_keeps_its_own_controls_and_a_tap_selects_it(page):
-    """Was the card's lone video, which a tap played: the card's own picture is the
-    gallery's tile now (docs/28 §91.4), where a tap selects its run, as a tile of the
-    row of runs always did; the controls along its foot are still its own."""
-    with_a_video(page)
-    found = page.evaluate("""() => { const tile = $('.strip-item'); const frame = tile.querySelector('.job-frame');
-        const tap = frame.querySelector('.job-tap');
-        return {controls: tile.querySelector('video').controls, gap: frame.getBoundingClientRect().bottom
-                - tap.getBoundingClientRect().bottom,
-                named: [tile.querySelector('.job-out').title, tile.querySelector('video').getAttribute('aria-label'),
-                        $$('.job-out figcaption').length]}; }""")
-    # No words under it: its number is its title, and what a screen reader says (docs/28 §35).
-    assert found["named"] == ["Picture 1 · @video.1", "@video.1", 0]
-    # The video's own controls along its foot are left uncovered.
-    assert found["controls"] is True
-    assert found["gap"] == 48
-    spot = centre_of(page, ".strip-item .job-tap")
+def test_a_video_is_its_first_frame_until_a_tap_plays_it(page):
+    """2026-12-24: "I would rather them actually use a cached thumbnail instead of trying
+    to load the whole video into the reply thread". A tap had only selected its run, the
+    video's own controls playing it; its first frame has none."""
+    with_a_video(page, played=False)
+    small = OUT.format("j2") + ("&" if "?" in OUT else "?") + "small=1"
+    settle(page, 300)
+    assert page.evaluate("asked") == [small], "the video is not asked for"
+    assert page.evaluate("""() => { const tile = $('.strip-item');
+        return [!!tile.querySelector('video'), tile.querySelector('.job-out').title,
+                tile.querySelector('img').alt, $$('.job-out figcaption').length,
+                getComputedStyle(tile.querySelector('.job-play')).display]; }""") == [
+        False, "Picture 1 · @video.1", "@video.1", 0, "flex"]
+
+    spot = centre_of(page, ".job-tap")
     page.mouse.click(spot["x"], spot["y"])
-    settle(page, 450)
-    assert page.evaluate("""() => [$('.strip-item').classList.contains('current'),
-        $('.strip-item video').paused]""") == [True, True]
+    page.wait_for_function("!!$('.job-out video[src]') && !$('.job-out video').paused")
+    assert page.evaluate("asked") == [small, OUT.format("j2")]
+    found = page.evaluate("""() => { const tile = $('.strip-item'); const frame = tile.querySelector('.job-frame');
+        return {controls: tile.querySelector('video').controls, current: tile.classList.contains('current'),
+                label: tile.querySelector('video').getAttribute('aria-label'),
+                mark: getComputedStyle(tile.querySelector('.job-play')).display,
+                poster: tile.querySelector('video').poster === GIF,
+                gap: frame.getBoundingClientRect().bottom
+                     - frame.querySelector('.job-tap').getBoundingClientRect().bottom}; }""")
+    # The video's own controls along its foot are left uncovered.
+    assert found == {"controls": True, "current": True, "label": "@video.1", "mark": "none",
+                     "poster": True, "gap": 48}
+
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function("$('.job-out video').paused")
+    settle(page, 400)
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function("!$('.job-out video').paused")
+    assert len(page.evaluate("asked")) == 2, "asked for once"
+
+
+def test_a_tap_on_a_video_makes_its_run_the_cards_as_a_pictures_does(page):
+    with_a_video(page, played=False)
+    page.evaluate("forgeAssistant.plus.setGalleryHeight(200)")
+    shown(page, ["j5", "j6"], {one: job(id=one, call=one, seq=at, outputs=[
+        {"kind": "video", "number": at, "url": OUT.format(one)}]) for at, one in ((1, "j5"), (2, "j6"))})
+    for one in ("j5", "j6", "j5"):
+        tap_run(page, one)
+        assert page.evaluate("$$('.strip-item.current').map((tile) => tile.dataset.run)") == [one]
+
+
+def test_only_the_videos_near_the_view_ask_for_their_first_frame(page):
+    page.evaluate("() => { window.asked = []; fake.picture = (address) => { asked.push(address); "
+                  "return Promise.resolve(GIF); }; }")
+    ids = [f"v{at}" for at in range(16)]
+    shown(page, ids, {one: job(id=one, call=one, seq=at + 1, outputs=[
+        {"kind": "video", "number": at + 1, "url": OUT.format(one)}]) for at, one in enumerate(ids)})
+    settle(page, 400)
+    asked = page.evaluate("asked")
+    assert 0 < len(asked) < 16 and all("small=1" in one for one in asked)
+
+
+def test_a_second_tap_while_a_video_comes_takes_the_first_back(page):
+    with_a_video(page, played=False)
+    page.evaluate("() => { fake.picture = () => new Promise((done) => { window.come = done; }); }")
+    spot = centre_of(page, ".job-tap")
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function("$('.job-out').dataset.playing === 'loading'")
+    settle(page, 400)
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function("$('.job-out').dataset.playing === 'false'")
+    page.evaluate("come(window.clip)")
+    page.wait_for_function("$('.job-out video').readyState >= 2")
+    assert page.evaluate("$('.job-out video').paused") is True
+
+
+def test_full_screen_from_a_first_frame_fetches_the_video_and_plays_it_there_alone(page):
+    with_a_video(page, played=False)
+    spot = centre_of(page, ".job-tap")
+    double_tap(page, spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER} && !!{VIEWER}.shadowRoot.querySelector('video.media[src]')")
+    page.wait_for_function(f"!{VIEWER}.shadowRoot.querySelector('.media').paused")
+    assert page.evaluate("asked").count(OUT.format("j2")) == 1
+    assert page.evaluate("!!$('.job-out video')") is False
+
+
+def test_a_video_with_no_first_frame_still_plays_and_one_that_is_gone_says_so(page):
+    with_a_video(page, played=False)
+    page.evaluate("""() => { fake.picture = (address) => address.indexOf('small=1') !== -1
+        ? Promise.reject(new Error('404')) : (address.indexOf('/j4/') !== -1
+            ? Promise.reject(new Error('404')) : Promise.resolve(window.clip)); }""")
+    for one, ends in (("j3", "!!$('.job-out video[src]') && !$('.job-out video').paused"),
+                      ("j4", "!!$('.job-out.missing')")):
+        shown(page, [one], {one: job(id=one, call=one, seq=3, outputs=[
+            {"kind": "video", "number": 2, "url": OUT.format(one)}])})
+        page.wait_for_function("!!$('.job-out.video.unseen')")
+        assert page.evaluate("getComputedStyle($('.job-play')).display") == "flex"
+        spot = centre_of(page, ".job-tap")
+        if one == "j3":
+            double_tap(page, spot["x"], spot["y"])
+            page.wait_for_function(f"!!{VIEWER} && !!{VIEWER}.shadowRoot.querySelector('video.media[src]')")
+            page.keyboard.press("Escape")
+            page.wait_for_function(f"!{VIEWER}")
+            settle(page, 400)
+        page.mouse.click(spot["x"], spot["y"])
+        page.wait_for_function(ends)
+    assert page.evaluate("$('.job-out.missing').textContent") == "Video unavailable"
+
+
+def test_a_video_is_played_by_the_keyboard_and_saved_whole(page):
+    with_a_video(page, played=False)
+    page.evaluate("""() => { window.saved = []; const own = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () { if (this.download) saved.push([this.href, this.download]);
+            else own.call(this); }; }""")
+    page.evaluate("$('.job-save[data-save=\"left\"]').click()")
+    page.wait_for_function("saved.length === 1")
+    assert page.evaluate("[saved[0][0] === window.clip, saved[0][1]]") == [True, "krea.cat-j2-1.webm"]
+    assert page.evaluate("!!$('.job-out video')") is False
+    page.evaluate("$('.job-tap').focus()")
+    page.keyboard.press("Enter")
+    page.wait_for_function("!!$('.job-out video[src]') && !$('.job-out video').paused")
 
 
 def test_a_double_tap_shows_a_video_full_screen_playing_and_a_tap_pauses_it(page):
