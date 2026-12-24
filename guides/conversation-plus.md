@@ -298,8 +298,8 @@ its macros make, left to right.
   same choice. Pictures never spill into system RAM with either.
 - **Switch** is what you start with. The model has the whole card and writes at
   full speed. It leaves for the pictures and comes back. If both fit, both stay.
-- **Side by side** keeps both on the card at once. The model writes more slowly,
-  and nothing waits. Each picture starts while the reply is still being written.
+- **Side by side** keeps both on the card at once. The model writes more slowly:
+  long replies finish sooner on Switch. Each picture starts while the reply is still being written.
 - Side by side, a picture that needs more room waits for the reply. Then the
   model leaves for it and comes back smaller.
 

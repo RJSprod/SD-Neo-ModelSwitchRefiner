@@ -8577,9 +8577,32 @@ the LLM is loaded once, in the room your pictures leave, and stays:
   load: *Waiting for the language model to load beside this picture…*.
 
 The log says for each picture *side by side — this picture needs 17.0 GB and has 17.8 GB beside
-the language model's 4.1 GB; both go on*, or that the LLM leaves for it. How fast the two are
-together was not measured here: it depends on your processor and memory, since that is where
-the experts run.
+the language model's 4.1 GB; both go on*, or that the LLM leaves for it.
+
+**Which is faster.** Switch, whenever a reply is long. One message on a 24 GB RTX 3090 with
+Qwen4, BBox and `@deepvision` (2026-12-24, before the changes below), from Send:
+
+| | Switch | Side by side |
+| --- | --- | --- |
+| Reading before the first word | 9 s | 134 s |
+| Writing speed | 111 tokens a second | 31 |
+| Reply finished | 1 min 18 s | 6 min 34 s |
+| First picture | 2 min 1 s | 7 min 19 s |
+| Every picture | 7 in 3 min 51 s | 6 in 10 min 9 s |
+
+About half of that, by our reckoning, was not the choice's own doing. It has been put right,
+and not measured since:
+
+- **Pictures start during the reply** after `@deepvision` too. They had waited for the last word.
+  With `@deepvision.layout` they still do.
+- **A prompt is read in longer steps**, 2,048 or 1,024 tokens where there is room, not 512. With
+  its experts in system RAM, llama.cpp copies them to the card once a step, 5.6 s on that card's
+  slot. A step under 256 tokens, a small picture say, is read by the processor instead.
+- **The LLM is no longer moved for room that is there.** The card's reading began to see
+  llama-server only after its start, and its memory was then counted twice.
+- **No picture waits for the conversation being read ahead**, which it had taken for a load.
+
+The writing is what remains: it is your processor and memory that do most of it.
 
 ### Sharing the card
 

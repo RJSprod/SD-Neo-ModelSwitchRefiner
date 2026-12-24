@@ -5769,7 +5769,8 @@ queued, a Forge macro, its prompt final, no `@step.N` or `@output` picture. The 
 that cannot start halts it for the reply; so does a `<tool_call>` (settle rewrites it in
 place). Allowed only where `mc_llm_sessions.apart_from_images()` -- the image plan does not
 apply to the language model's runtime: another card, the Intel GPU, the processor; False when
-it cannot be told -- with no deep look before the reply and no call in its opening.
+it cannot be told -- with no `@deepvision.layout` before the reply (any deep look, until
+2026-12-24) and no call in its opening.
 
 When the reply is saved, `_plus_calls` matches each started call to the settled call at its
 place by `_call_signature` (name, prompt, inputs, fixed, settings, refused) and keeps its id
@@ -7198,3 +7199,11 @@ and it seemed to be an image made of images." From the logs, on Qwen4 at 16,384 
 since only its end says it was one; and such a reply saved before this stays as it is (Retry).
 
 `tests/test_plus_json_reply.py`. **Not run:** a real llama-server, or Qwen4.
+
+## 114. Why a run made nothing, in its own frame (2026-12-24)
+
+"the last image didnt even render!", with the frame: *Nothing made*. Its card said why -- the
+context was full before the call was finished -- and the card was not open. `tilesOf` puts the job's
+`error` in an ended tile's state, `fillTile` writes it under *Nothing made* (`.strip-why`) and in the
+tile's title; a frame under 160 px has it in the title alone.
+`tests/test_plus_row_first_page.py`.

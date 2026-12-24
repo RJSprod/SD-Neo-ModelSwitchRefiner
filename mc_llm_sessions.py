@@ -470,8 +470,10 @@ class _Gpu:
                         and not self._blocked_by_a_guest(again, ours)):
                     if not ours and mc_card_queue.shares(self.role):
                         mc_card_queue.llm_has_card()
-                    elif not ours and mc_card_queue.beside(self.role):
+                    elif (not ours and not background and mc_card_queue.beside(self.role)):
                         # Until the runtime has said there is nothing to load, or loaded it.
+                        # Reading ahead says neither: on 2026-12-24 a picture waited 55 s for
+                        # "the load" of a model that was up, until the reading was done.
                         mc_card_queue.loads(self)
                     return True
                 self.release()

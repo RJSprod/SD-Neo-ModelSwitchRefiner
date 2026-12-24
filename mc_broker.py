@@ -622,17 +622,23 @@ def declare(family: str, key: str, label: str, size_bytes: int,
 
 
 _unseen: dict = {}
-"""``key -> (card, bytes)``: what a process of ours holds on a card that the card's own free
+"""``key -> (card, bytes, others)``: what a process of ours holds on a card that the card's own free
 reading never took off (docs/07 §63, on the user's Windows 3090). Its own table rather than a
 field of :class:`Residency`, because a server moved off its card has no residency to declare
-and still holds a CUDA context there."""
+and still holds a CUDA context there. ``others`` is what the reading had other processes
+at then (:func:`seen_since`), -1 where that could not be read."""
+
+SEEN_SINCE_SHARE = 3
+"""A reading has begun to see such a process once other processes hold a third of what it did
+not see more than they did: less is a browser's doing."""
 
 
 def note_unseen(key: str, size_bytes: int, card=None) -> None:
     """Record what ``card``'s free reading does not see of ``key``; 0 forgets it."""
+    others = _others_on_card(_card_index(card)) if int(size_bytes or 0) > 0 else -1
     with _register_lock:
         if int(size_bytes or 0) > 0:
-            _unseen[key] = (_card_index(card), int(size_bytes))
+            _unseen[key] = (_card_index(card), int(size_bytes), others)
         else:
             _unseen.pop(key, None)
 
@@ -645,8 +651,38 @@ def unseen_vram_bytes(card=ANY_CARD) -> int:
             return 0
         entries = list(_unseen.values())
     named = image_device_index() if isinstance(card, _AnyCard) else _card_index(card)
-    return sum(size for held, size in entries
+    return sum(size - _seen_since(held, size, others) for held, size, others in entries
                if held is None or named is None or named < 0 or held == named)
+
+
+def seen_since(key: str) -> int:
+    """What of :func:`note_unseen`'s bytes of ``key`` the card's free reading has come to see
+    since. On the user's 3090 (2026-12-24) it saw nothing of llama-server at its start and
+    2.8 GB of its 4.7 once a picture filled the card: taken off a second time, that told a
+    picture with 18.0 GB that it had 15.2, and the language model was moved away for it."""
+    with _register_lock:
+        entry = _unseen.get(key)
+    return _seen_since(*entry) if entry is not None else 0
+
+
+def _seen_since(card, size: int, others: int) -> int:
+    if others < 0:
+        return 0
+    more = _others_on_card(card) - others
+    return min(more, size) if more * SEEN_SINCE_SHARE >= size else 0
+
+
+def _others_on_card(card) -> int:
+    """What ``card``'s own reading has processes other than this one holding, or -1. Only the
+    image model's card is asked: the one whose free memory is read with this taken off."""
+    try:
+        if card is None or card != image_device_index():
+            return -1
+        import mc_memory
+
+        return int(mc_memory.vram_others_bytes())
+    except Exception:
+        return -1
 
 
 def _card_index(card) -> int | None:

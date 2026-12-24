@@ -1868,6 +1868,22 @@ def free_vram_bytes() -> int:
         return found
 
 
+def vram_others_bytes() -> int:
+    """What the driver's reading of the image card has other processes holding: all that is
+    not free, less what PyTorch took in this one. -1 where that cannot be read."""
+    try:
+        import torch
+        from backend import memory_management
+
+        device = memory_management.get_torch_device()
+        if getattr(device, "type", "") != "cuda":
+            return -1
+        free, total = torch.cuda.mem_get_info(device)
+        return max(int(total) - int(free) - int(torch.cuda.memory_reserved(device)), 0)
+    except Exception:
+        return -1
+
+
 def _torch_free_bytes(device) -> int | None:
     """The driver's free figure plus what torch holds unused, or None when not on CUDA."""
     try:

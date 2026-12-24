@@ -300,6 +300,31 @@ def test_a_run_that_ends_with_nothing_says_so_in_the_row(page):
                                                 ["Picture 3 · Waiting for image", "Picture 3 · Waiting for image"]]
 
 
+def test_a_run_that_made_nothing_says_why_in_its_frame(page):
+    """2026-12-24: "the last image didnt even render!" The reason was in the card under the
+    gallery, which was not open."""
+    why = ("The conversation filled the model's context (16,384 tokens) before this call was "
+           "finished, so it was not run. Raise the context in LLM Studio \u2192 Setup, then "
+           "Retry the reply.")
+    count_of(page, made=1, now=2, size=3)
+    jobs_now(page, j2=dict(making("j2", 2), state="not_started", state_text="Not started",
+                           over=True, error=why))
+    look = """() => { const tile = $$('.strip-item').find((item) => item.dataset.run === 'j2');
+        const frame = tile.querySelector('.strip-wait'), said = tile.querySelector('.strip-why');
+        const box = frame.getBoundingClientRect(), text = said.getBoundingClientRect();
+        return {words: said.textContent, title: tile.title, shown: text.height > 0,
+                inside: text.top >= box.top && text.bottom <= box.bottom && text.width <= box.width,
+                square: Math.abs(box.width - box.height) <= 1}; }"""
+    found = page.evaluate(look)
+    assert found == {"words": why, "title": "Picture 2 \u00b7 Nothing made: " + why,
+                     "shown": True, "inside": True, "square": True}
+    # In a tile too small for a sentence its title alone says it.
+    page.evaluate("""() => $$('.job-strip').forEach((strip) =>
+        strip.style.setProperty('--strip-tile', '100px'))""")
+    settle(page, 100)
+    assert page.evaluate(look)["shown"] is False
+
+
 # -- the row in the page ----------------------------------------------------------- #
 
 

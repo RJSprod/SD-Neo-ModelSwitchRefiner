@@ -3406,8 +3406,9 @@ class _EarlyCalls:
     The first call that cannot start so -- a WanGP macro, one waiting for Run under Ask
     first, one whose prompt is still to be written, one that takes an earlier call's
     picture -- ends it for the reply: the rest are made when it is saved, as before. With
-    a deep look before the reply, a tool call in it, or an opening that holds a call,
-    nothing starts early.
+    ``@deepvision.layout`` before the reply, a tool call in it, or an opening that holds a
+    call, nothing starts early. Any other deep look has said all it says by then (until
+    2026-12-24 it held every picture back: 6 minutes 34 s on the user's 3090).
 
     The saved reply keeps the started jobs whose calls it reads the same, by their ids
     (:meth:`adopt`); any other is stopped (:meth:`drop`), as is every one of a reply that
@@ -3437,7 +3438,7 @@ class _EarlyCalls:
         plus = self.plan.get("plus") or {}
         if not plus.get("plus") or plus.get("compare"):
             return False
-        if getattr(self.operation, "deep_vision", None) is not None:
+        if _looks_for_a_layout(self.operation):
             return False
         if "<macro" in str(getattr(self.operation, "opening", "") or "").lower():
             return False
@@ -4319,6 +4320,17 @@ def _reply_layout(operation: Operation, plan: dict, whole: str = "") -> str:
     if (plan.get("plus") or {}).get("bbox"):
         return deep.layout_words(layout)
     return ""
+
+
+def _looks_for_a_layout(operation: Operation) -> bool:
+    """Whether the message asked ``@deepvision.layout``: what the saved reply runs can then
+    be the layout rather than its words (:func:`_reply_layout`)."""
+    record = getattr(operation, "deep_vision", None)
+    if record is None:
+        return False
+    import mc_llm_deep_vision as deep
+
+    return getattr(record, "recipe", "") == deep.LAYOUT
 
 
 def _layout_chosen(operation: Operation, plan: dict) -> str:

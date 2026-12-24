@@ -10102,3 +10102,41 @@ with thinking off, and so with another first line. Those end on the assistant's 
 b13608 does with a prefill while thinking is on has not been checked.
 
 `tests/test_llm_thinking_room.py`. **Not run:** a real llama-server, or Qwen4 itself.
+
+## 98. Side by side, measured (2026-12-24)
+
+"The side by side mode was very slow." The same message twice on the 3090, Qwen4 at 16,384 tokens:
+
+| From Send | Switch | Side by side |
+|---|---|---|
+| deep vision's question read | 6,144 new tokens at 2,529/s | 8,338 at 78/s, 107 s |
+| the reply's prompt | 576 at 706/s | 744 at 27/s, 27 s |
+| writing | 111/s | 31/s |
+| reply | 78 s | 394 s |
+| first picture | 121 s | 439 s |
+| pictures | 7 in 231 s | 6 in 609 s |
+
+- **No early picture.** `_EarlyCalls._allowed` refused after any deep look. Only `.layout` can make
+  the saved reply run something but its words (`_looks_for_a_layout`).
+- **A load that was none.** `_Gpu` marks every request that has the turn as about to load, until the
+  runtime says otherwise; a cache update asks `warm_client`, which says nothing. Reading ahead is not
+  marked any more unless its server is not up (`_blocked_by_a_picture` marks that). 55 s.
+- **Counted twice.** At the start the card's reading saw nothing of llama-server's 4.7 GB
+  (`note_unseen`). With 12.7 GB of the picture model there it saw 2.8 of them: free and held came to
+  15.2 GB where there were 18.0, and the model was moved to system RAM for a picture that fitted. An
+  entry keeps what other processes held on the card then (`mc_memory.vram_others_bytes`: the total,
+  less free, less PyTorch's own); what they hold more is taken off the unseen (`_seen_since`), from a
+  third of it on, so that a browser is not taken for it. `Runtime._counted` adds the same back.
+- **Reading.** `ggml-cuda` works out a step of 32 tokens or more on the card wherever its weights
+  are, and copies the experts there for it: 5.6 s for 512 tokens and 3 to 4.5 s for 48 to 180, about
+  3 GB a second. `_negotiate_beside` places the model once as before and, where half its experts or
+  more are in system RAM, again with the room a longer step takes held back (`READ_STEPS`: 133 MiB
+  each 512 tokens and context, from that card's compute buffers with every expert on it). It may cost
+  experts, never a layer, the context or the draft. `Placement.read_step` reaches `--ubatch-size`,
+  and with it goes `GGML_OP_OFFLOAD_MIN_BATCH=256`. Its calibration is filed apart: the step's room
+  is held back, not priced.
+
+What is left is the writing, 229 of the 394 s. On this card Switch stays the faster for a long reply.
+
+`tests/test_side_by_side_speed.py`. **Not run:** a GPU. The gain in reading is worked out from the
+log's steps, not measured.
