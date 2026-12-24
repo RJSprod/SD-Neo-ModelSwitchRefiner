@@ -918,6 +918,13 @@ class ChatRequest:
     laid over the client's own off fields for this request alone. Empty is a
     reply without thinking, and a client is then called exactly as it always
     was; a reply that thinks streams its reasoning as :data:`THINKING` events."""
+    answer: int = 0
+    """A reply that thinks: the most its answer may be, apart from its thinking, where
+    ``max_tokens`` holds the two. With it the thinking is held to what the context has
+    left (:func:`_making_room`); 0 leaves the request as it was built."""
+    answer_room: int = 0
+    """What the thread's window kept for the reply (``mc_llm_window.reserve``): the
+    room its thinking leaves the answer, at least."""
     fields: dict = field(default_factory=dict)
     """Fields of this request alone, laid over its thinking's: Conversation+'s
     check asks for its answer in a schema (``response_format``,
@@ -1072,6 +1079,46 @@ def _thinks(fields: dict) -> bool:
     return bool(fields) and mc_llm_thinking.thinks(fields.get("reasoning_effort"))
 
 
+PROMPT_SLACK = 128
+"""Tokens left between what a thinking reply's prompt was counted at and what it may
+hold: a picture is charged at its detail's price, not measured."""
+
+
+def _making_room(request: ChatRequest, client) -> ChatRequest:
+    """``request`` with its thinking held to what the context has left beside its
+    answer (:func:`mc_llm_thinking.share`), its prompt counted by the server it goes to.
+    A request that does not think, or that says nothing of its answer, is returned as it
+    is; so is one whose context cannot be read. Never raises."""
+    asked = int((request.thinking or {}).get("reasoning_budget_tokens") or 0)
+    if asked <= 0 or request.answer <= 0 or not _thinks(request.thinking):
+        return request
+    try:
+        import dataclasses
+
+        import mc_llm_thinking
+        import mc_llm_tokens
+
+        context = int(_runtime_for("").runtime.context_for(int(request.context or 0)))
+        if context <= 0:
+            return request
+        counter = mc_llm_tokens.for_client(client)
+        counter.thinking = dict(request.thinking)
+        prompt, _exact = counter.prompt(request.messages)
+        budget = mc_llm_thinking.share(context - prompt - PROMPT_SLACK, asked,
+                                       request.answer, request.answer_room)
+        if budget < asked:
+            logger.info("Model Chain: this reply may think for %s tokens, not %s: its prompt "
+                        "is %s of the %s-token context, and the rest is kept for its answer",
+                        f"{budget:,}", f"{asked:,}", f"{prompt:,}", f"{context:,}")
+        return dataclasses.replace(
+            request, thinking=dict(request.thinking, reasoning_budget_tokens=budget),
+            max_tokens=max(min(request.answer + budget, context), 1))
+    except Exception:
+        logger.warning("Model Chain: could not work out how long this reply may think; its "
+                       "own thinking length is used", exc_info=True)
+        return request
+
+
 def _reasoning_to(heard: dict, on_text) -> dict:
     """``{"on_reasoning": ...}`` putting each piece of reasoning on the reply's
     own queue, marked (:class:`_Thought`), for a reply that thinks; ``{}``
@@ -1198,6 +1245,7 @@ def _conversation(request: ChatRequest, cancel: Cancellation, retried: bool = Fa
         for event in _placement_notes():
             yield event
         yield Event(STATUS, "Replying…")
+        request = _making_room(request, client)
 
         text = ""
         # The thread's own sampler fields, asked of the client only when there

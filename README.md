@@ -4969,7 +4969,7 @@ bar under the card says which, with two buttons:
 
 | Thinking (Qwen4) | |
 | --- | --- |
-| **Thinking length** | The most it may think before the answer starts, 4,096 to 262,144 tokens (262,144 by default). The answer has its own Reply length. |
+| **Thinking length** | The most it may think before the answer starts, 4,096 to 262,144 tokens (262,144 by default). The answer has its own Reply length, and its own room in the context: see *Its room*, below. |
 | **Keep earlier thinking** | On by default. Earlier replies are sent back with their thinking, so the next prompt is the one the server's cache already holds. |
 
 | Repetition | |
@@ -5072,6 +5072,17 @@ the box's alone: it never opens the message's row of actions.
   more is generated, sent or read, so no reply is slower. (How much of earlier
   replies' thinking goes back to the model is **Keep earlier thinking**'s,
   above, unchanged.)
+- **Its room.** The prompt, the thinking and the answer share one context. So
+  each reply's thinking is held to what its prompt leaves, less room for the
+  answer: what the thread's last replies needed, or half of what is left where
+  that is more, up to Reply length. In a small context that can be very little,
+  or none; the log says how long a reply may think when it is less than Thinking
+  length. For longer thinking, raise the context in LLM Studio → Setup. (From
+  2026-12-24: at 16,384 tokens the thinking had used up the room for the picture
+  calls after it.)
+- **Notes are not thought about.** A picture's note, what deep vision's looks
+  showed, a video's description and a note of what a macro made are written at
+  once after a reply that thought, so its pictures do not wait for them.
 
 The thinking is kept with the reply in the thread. It is never part of the
 answer: copying a reply, Send to Voice Box and Voice Chat's speech read only the

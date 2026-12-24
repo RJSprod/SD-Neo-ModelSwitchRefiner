@@ -74,7 +74,7 @@ You have no macros. The banner offers **Macros…**.
 
 ### Settings
 
-**⚙** opens **Settings** for the character you are talking to. Its first part, How <character> writes, has **Temperature**, **Top-k**, **Top-p** and **Reply length**, and **Thinking** for a model that thinks (Qwen4: Off, Low, High, Extra high). No penalties: those are LLM Studio's.
+**⚙** opens **Settings** for the character you are talking to. Its first part, How <character> writes, has **Temperature**, **Top-k**, **Top-p** and **Reply length**, and **Thinking** for a model that thinks (Qwen4: Off, Low, High, Extra high). No penalties: those are LLM Studio's. Thinking gets what the model's context has left once the reply has its room: in a small context, little or none.
 
 - They are the character's: the same in every Conversation+ thread with them, and in their Learn conversation. LLM Studio's Conversation keeps its own, and neither changes the other. Deleting a thread forgets none of them.
 - A setting not changed is the model's default, and the sheet says so:

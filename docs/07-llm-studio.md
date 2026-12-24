@@ -10060,3 +10060,38 @@ which reads the stored value again whenever the Setup is drawn.
 `tests/test_card_queue.py`. **Not run:** a GPU, Windows, a real Forge or llama-server, or the
 user's machine; how fast a Qwen4 with its experts in system RAM writes beside a picture is the
 user's to measure.
+
+## 97. Thinking held to the room its answer leaves (2026-12-24)
+
+"thinking mode failed to render images." Three replies on Qwen4 at a 16,384-token context, the
+thinking length at its 262,144:
+
+| Prompt | Left | Thought, about | Its calls |
+|---|---|---|---|
+| 11,025 | 5,359 | 1,000 | six ran, the seventh cut off |
+| 9,006 | 7,378 | 6,800 | the only one cut off |
+| 9,315 | 7,069 | 5,600 | one ran, the second cut off |
+
+The thinking and the answer are one `max_tokens` and one context to llama-server, and the budget
+sent was the thread's own length whatever was left.
+
+- **The share** (`mc_llm_thinking.share`). Of what the context has after the prompt, the answer
+  keeps what the window set aside for the reply (`mc_llm_window.reserve`), or half where that is
+  more, up to Reply length. The thinking gets the rest, up to its own length, and none under
+  `LEAST_THINKING` tokens. Half, because a message can ask for more pictures than the last ones.
+- **Where** (`mc_llm_sessions._making_room`). As the request is sent: the server is up by then, so
+  its prompt is counted exactly, deep vision's looks included (`PROMPT_SLACK` for pictures, which
+  are priced). A request says its `answer` and `answer_room`; one that says neither is left alone.
+  `max_tokens` is written again with it, so a reply its own length ended is not said to have
+  filled the context. The window is not moved for the thinking's sake.
+- **Notes** (`mc_llm_thinking.silent`): a picture's, deep vision's looks', a video's, and what a
+  macro made. The effort stays and the budget is 0. Turned off instead, the effort's line at the
+  prompt's front would be another, and the conversation read again from its first token. b13608
+  reads the budget from the request and ends the thinking at its first token
+  (`common/reasoning-budget.cpp`), as it does for every request with thinking off.
+- **A compaction** shares its room the same way.
+
+Left as it was: deep vision's question before a reply and the check after one ask with thinking
+off, so a thread that thinks is read whole for each.
+
+`tests/test_llm_thinking_room.py`. **Not run:** a real llama-server, or Qwen4 itself.
