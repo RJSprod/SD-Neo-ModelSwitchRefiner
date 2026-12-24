@@ -1860,15 +1860,21 @@
             .split("\u0000");
         const tokens = attachmentsOf(draft).filter((one) => one.state === "ready" && one.token)
             .map((one) => one.token);
+        // The same message sent again after a name was found taken replaces that macro.
+        const asked = [parts.join("\u0000"), String(draft.text || ""), tokens.join()].join("\u0000");
+        const replace = this.replaceAsked === asked;
+        this.replaceAsked = "";
         return this.request("/plus/save", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({character: parts[0] || "", thread: parts.slice(1).join("\u0000"),
-                                  text: String(draft.text || ""), tokens}),
+            body: JSON.stringify(Object.assign({character: parts[0] || "", thread: parts.slice(1).join("\u0000"),
+                                                text: String(draft.text || ""), tokens},
+                                               replace ? {replace: true} : {})),
         }).then((answer) => ({ok: true, kind: "info", used: (answer && answer.used) || [],
                               said: String((answer && answer.said) || "Saved.")}),
         (error) => {
             if (error && error.code === "unknown_macro") return {ok: false, unknown: true};
+            if (error && error.code === "taken") this.replaceAsked = asked;
             return {ok: false, kind: "warn", used: [],
                     said: (error && error.message) || "That macro could not be saved."};
         });

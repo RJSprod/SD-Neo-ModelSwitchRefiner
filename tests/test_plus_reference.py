@@ -141,8 +141,9 @@ def test_it_stays_within_its_words():
     own progress, the same day; 25,100 until MOSS Ref macros, 2026-12-22; 25,400 until how
     one is prompted and its BBox, the same day; 25,600 until ``@lora.compare`` and the Lora
     Viewer in a conversation, the same day; 26,200 until a reference to video, 2026-12-23; 26,900
-    until a card said a full context as one, 2026-12-24.)"""
-    assert len(text().split()) <= 27_100
+    until a card said a full context as one, 2026-12-24; 27,100 until a LoRA's strengths by
+    phase and step, and saving over a macro, the same day.)"""
+    assert len(text().split()) <= 27_700
 
 
 def test_it_names_nothing_of_the_code():

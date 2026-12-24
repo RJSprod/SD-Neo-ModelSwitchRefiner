@@ -112,7 +112,7 @@ class TestTheMacros:
         record = macro("krea.cat")
         macro("krea.dog")
         status, found = api.macro_update(record["id"], {"name": "krea.dog"})
-        assert status == 400 and found["ok"] is False and found["error"]["code"] == "invalid_input"
+        assert status == 409 and found["ok"] is False and found["error"]["code"] == "taken"
         status, found = api.macro_update("mnothing", {"label": "x"})
         assert status == 409 and found["error"]["message"] == "That macro is gone."
 

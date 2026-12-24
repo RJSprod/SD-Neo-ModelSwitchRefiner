@@ -217,7 +217,7 @@ MAX_FIXED = 24000
 LITERAL_SIDES = ("positive", "negative")
 MAX_LITERAL = 2000
 MAX_LORA_NAME = 200
-MAX_MULTIPLIER = 400
+MAX_MULTIPLIER = 1000
 _NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
 MULTIPLIER_RE = re.compile(rf"^{_NUMBER}(?:[,;:]{_NUMBER})*$")
 """WanGP's multiplier token for one LoRA: numbers joined by ``,`` (a step each) and
@@ -234,6 +234,11 @@ its new form from then on, and the write is not tried at every read of this run.
 
 class Refused(ValueError):
     """A macro that cannot be saved or changed, in a sentence for the screen."""
+
+
+class Taken(Refused):
+    """A name another macro of yours has: the page asks whether to replace that one, and
+    saves again with ``replace`` (docs/28 §109)."""
 
 
 def path() -> Path:
@@ -539,6 +544,44 @@ def _snapshot_settings(record: dict) -> dict:
     snapshot = settings.get("snapshot") if isinstance(settings.get("snapshot"), dict) else {}
     held = snapshot.get("settings")
     return held if isinstance(held, dict) else {}
+
+
+LTX_STEPS = (8, 3)
+"""The steps the two passes of LTX 2.3 and 2.5 Distilled run whatever the form's counter
+says: the first, and the refinement after the upscale (Wan2GP's ltx2 pipelines)."""
+H3_PHASE_2_STEPS = 3
+LTX_MATCH = (6, 7, 8)
+"""The first pass's steps whose noise levels the refinement runs again, one each."""
+
+
+def lora_run(record: dict) -> dict | None:
+    """What a WanGP macro's LoRA strengths are spread over, for its editor (docs/28 §109):
+    ``phases`` it runs, ``steps`` of each, ``capacity`` -- the ``;`` parts WanGP takes, which
+    for MiniMax H3 is two in either mode -- and ``match``, the steps of phase 1 that phase 2
+    goes on from, empty where phase 2 goes on from its end. The user's WanGP plugin reads the
+    same (its ``ui_payloads.phase_step_counts``). None for a Forge macro."""
+    if record.get("target") != WANGP:
+        return None
+    settings = dict(_snapshot_settings(record))
+    for row in record.get("sheet") or []:
+        if row.get("key") in (record.get("saved") or {}):
+            settings[row.get("name")] = record["saved"][row["key"]]
+
+    def whole(value) -> int:
+        try:
+            return max(0, int(float(value)))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
+    # Two Phases, "2~" (Two Phases with Tiling) and no word of it are two.
+    phases = 1 if whole(settings.get("guidance_phases", 2)) == 1 else 2
+    if record.get("family") in (LTX23, LTX25):
+        steps, capacity, match = LTX_STEPS, phases, LTX_MATCH
+    else:
+        steps = (whole(settings.get("num_inference_steps")),
+                 whole(settings.get("num_inference_steps2")) or H3_PHASE_2_STEPS)
+        capacity, match = 2, ()
+    return {"phases": phases, "capacity": capacity, "steps": list(steps[:phases]), "match": list(match)}
 
 
 def _adopt_schedules(loras: list, settings: dict) -> list:
@@ -1028,6 +1071,8 @@ def public(record: dict) -> dict:
     shown["size_table"] = mc_plus_size.table(record)
     shown["allowed_sizes"] = mc_plus_size.allowed_words(record)
     shown["size_limits"] = mc_plus_size.limits(record) if record["target"] != WANGP else None
+    # What a WanGP macro's LoRA strengths are spread over, for their editor.
+    shown["lora_run"] = lora_run(record)
     # The sheet as it runs: a value @NAME.update saved shown in its row, marked.
     saved = record.get("saved") or {}
     for row in shown.get("sheet") or []:
@@ -1169,7 +1214,9 @@ def suggest_name(family: str, kind: str) -> str:
 # ----------------------------------------------------------------------- writing --
 
 
-def _check_name(name: str, macros: list, own_id: str = "") -> str:
+def _check_name(name: str, macros: list, own_id: str = "", replace: bool = False) -> str:
+    """``name`` as a macro's, or :class:`Refused`; :class:`Taken` for one another macro has,
+    unless that one is to be replaced."""
     cleaned = str(name or "").strip().lstrip("@").lower()
     if not NAME_RE.match(cleaned):
         raise Refused("A macro's name is lower-case letters, digits, dots, dashes and "
@@ -1177,9 +1224,34 @@ def _check_name(name: str, macros: list, own_id: str = "") -> str:
     if cleaned.split(".", 1)[0] in RESERVED:
         raise Refused(f"@{cleaned.split('.', 1)[0]} names the conversation's pictures and "
                       "videos; choose another name.")
-    if any(record["name"] == cleaned and record["id"] != own_id for record in macros):
-        raise Refused(f"There is already a macro called @{cleaned}.")
+    if not replace and _named(cleaned, macros, own_id) is not None:
+        raise Taken(f"There is already a macro called @{cleaned}.")
     return cleaned
+
+
+def _named(name: str, macros: list, own_id: str = "") -> dict | None:
+    """The macro of ``macros`` called ``name`` that is not ``own_id``'s, or None."""
+    for record in macros:
+        if record["name"] == name and record["id"] != own_id:
+            return record
+    return None
+
+
+def _same_kind_of_run(one: dict, other: dict) -> bool:
+    return one.get("target") == other.get("target") and one.get("family") == other.get("family")
+
+
+def _put(data: dict, record: dict, old: dict | None) -> None:
+    """``record`` among the macros, in the place of ``old`` when it replaces one. Of the
+    same model on the same tab it is that macro from then on, its id and all: the cards of
+    its runs, a thread's fixed seed and the LoRAs chosen for it there stay its own, as they
+    do through an edit. Of another, it is a new macro, and the old one is gone."""
+    if old is None:
+        data["macros"].append(record)
+        return
+    if _same_kind_of_run(record, old):
+        record["id"], record["created"] = old["id"], old["created"]
+    data["macros"] = [record if one["id"] == old["id"] else one for one in data["macros"]]
 
 
 def _edited(record: dict, changes: dict) -> dict:
@@ -1315,8 +1387,12 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
            guide: str | None = None, prompt: dict | None = None, size: dict | None = None,
            loras: list | None = None, stitch: bool = False, sheet: list | None = None,
            editable: list | None = None, literals: dict | None = None,
-           resolutions: dict | None = None, sizes_off: list | None = None) -> dict:
-    """Save a new macro from a snapshot. Raises :class:`Refused` with a sentence.
+           resolutions: dict | None = None, sizes_off: list | None = None,
+           replace: bool = False) -> dict:
+    """Save a new macro from a snapshot. Raises :class:`Refused` with a sentence, and
+    :class:`Taken` where another macro has its name -- which ``replace`` puts it in the place
+    of (:func:`_put`), keeping that one's About where none is given, and its how-to-prompt
+    where none is and both make the same kind of thing with the same model.
     ``editable`` None lets the model change its size and its seed alone
     (:data:`DEFAULT_TICKS`): a new macro runs at its own settings otherwise, until the user
     ticks one. ``literals``: a Forge macro's own Positive and Negative Literal; None leaves
@@ -1340,11 +1416,18 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
         data = _read()
         if data.get("unreadable"):
             raise Refused("The macros file could not be read, so nothing was saved over it.")
-        if len(data["macros"]) >= MAX_MACROS:
+        name = _check_name(name, data["macros"], replace=replace)
+        old = _named(name, data["macros"])
+        if old is None and len(data["macros"]) >= MAX_MACROS:
             raise Refused(f"There are {MAX_MACROS} macros already. Delete one first.")
+        if old is not None:
+            label = label or old["label"]
+            if guide is None and _same_kind_of_run(old, {"target": target, "family": family}) \
+                    and old["kind"] == kind and bool(old["stitch"]) == stitch:
+                guide = old["guide"]
         record = {
             "id": "m" + secrets.token_hex(6),
-            "name": "",
+            "name": name,
             "label": "",
             "kind": kind,
             "family": family,
@@ -1366,7 +1449,6 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
         }
         record["editable"] = (default_ticks(record["sheet"]) if editable is None
                               else _clean_editable(editable, record["sheet"]))
-        record["name"] = _check_name(name, data["macros"])
         changes = {"label": label}
         if guide is not None:
             changes["guide"] = guide
@@ -1381,10 +1463,10 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
         if sizes_off is not None:
             changes["sizes_off"] = sizes_off
         record = _edited(record, changes)
-        data["macros"].append(record)
+        _put(data, record, old)
         _write(data)
-    logger.info("Model Chain: Conversation+ macro @%s saved (%s, %s)", record["name"],
-                FAMILIES[family], KIND_LABELS[kind].lower())
+    logger.info("Model Chain: Conversation+ macro @%s %s (%s, %s)", record["name"],
+                "replaced" if old else "saved", FAMILIES[family], KIND_LABELS[kind].lower())
     return record
 
 
@@ -1394,12 +1476,14 @@ COPIED = ("label", "kind", "family", "target", "stitch", "guide", "prompt", "siz
 """What a macro saved as a new one (:func:`copy_as`) takes of the one it is saved from."""
 
 
-def copy_as(record: dict, name: str = "", changes: dict | None = None) -> dict:
+def copy_as(record: dict, name: str = "", changes: dict | None = None, replace: bool = False) -> dict:
     """A new macro of yours, made of ``record`` -- a macro of yours, or a thread's macro of a
     picture's or a video's settings -- under ``name`` (chosen as Snapshot as macro chooses
     one when it is empty), with ``changes`` put in as an edit puts them: what ``.new`` saves
     (:mod:`mc_plus_new`). Everything else is the one it is saved from, a picture's own prompt
-    included, which is left as it was. Raises :class:`Refused` with a sentence."""
+    included, which is left as it was. Raises :class:`Refused` with a sentence, and
+    :class:`Taken` where another macro has the name, which ``replace`` puts it in the place
+    of (:func:`_put`)."""
     if (not isinstance(record, dict) or record.get("target") not in TARGETS
             or record.get("family") not in FAMILIES):
         raise Refused("That macro cannot be saved as a new one.")
@@ -1407,13 +1491,15 @@ def copy_as(record: dict, name: str = "", changes: dict | None = None) -> dict:
         data = _read()
         if data.get("unreadable"):
             raise Refused("The macros file could not be read, so nothing was saved over it.")
-        if len(data["macros"]) >= MAX_MACROS:
+        name = _check_name(name or suggest_name(record["family"], record["kind"]), data["macros"],
+                           replace=replace)
+        old = _named(name, data["macros"])
+        if old is None and len(data["macros"]) >= MAX_MACROS:
             raise Refused(f"There are {MAX_MACROS} macros already. Delete one first.")
         now = time.time()
         fresh = {field: copy.deepcopy(record.get(field)) for field in COPIED}
         fresh["id"] = "m" + secrets.token_hex(6)
-        fresh["name"] = _check_name(name or suggest_name(record["family"], record["kind"]),
-                                    data["macros"])
+        fresh["name"] = name
         fresh["created"] = now
         fresh["updated"] = now
         fresh["label"] = _clean_line(fresh.get("label"), MAX_LABEL)
@@ -1425,17 +1511,19 @@ def copy_as(record: dict, name: str = "", changes: dict | None = None) -> dict:
         stored = _normalized(fresh)
         if stored is None:
             raise Refused("That macro cannot be saved as a new one.")
-        data["macros"].append(stored)
+        _put(data, stored, old)
         _write(data)
-    logger.info("Model Chain: Conversation+ macro @%s saved (%s, %s)", stored["name"],
-                FAMILIES[stored["family"]], KIND_LABELS[stored["kind"]].lower())
+    logger.info("Model Chain: Conversation+ macro @%s %s (%s, %s)", stored["name"],
+                "replaced" if old else "saved", FAMILIES[stored["family"]], KIND_LABELS[stored["kind"]].lower())
     return stored
 
 
-def update(macro_id: str, changes: dict) -> dict:
+def update(macro_id: str, changes: dict, replace: bool = False) -> dict:
     """Change a macro's editable fields: its name, label, guide, kind (where it may
     be another), prompt, size, LoRAs, a Forge macro's literals and the settings the model
-    may change. Its settings are the snapshot's: :func:`retake` takes them again."""
+    may change. Its settings are the snapshot's: :func:`retake` takes them again. Another
+    macro's name is :class:`Taken`; with ``replace`` that one is deleted and this one has
+    its name."""
     if not isinstance(changes, dict):
         raise Refused("Nothing to change.")
     with _lock:
@@ -1447,10 +1535,16 @@ def update(macro_id: str, changes: dict) -> dict:
                 continue
             changed = _edited(record, changes)
             if "name" in changes:
-                changed["name"] = _check_name(changes.get("name"), data["macros"], record["id"])
+                changed["name"] = _check_name(changes.get("name"), data["macros"], record["id"], replace)
             changed["updated"] = time.time()
             data["macros"][at] = changed
+            old = _named(changed["name"], data["macros"], record["id"])
+            if old is not None:
+                data["macros"] = [one for one in data["macros"] if one["id"] != old["id"]]
             _write(data)
+            if old is not None:
+                logger.info("Model Chain: Conversation+ macro @%s replaced by another renamed to it",
+                            old["name"])
             return changed
     raise Refused("That macro is gone.")
 

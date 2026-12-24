@@ -68,7 +68,10 @@ WRITTEN = "Here are both, side by side: choose what to keep."
 
 
 class CompareRefused(ValueError):
-    """A compare, or a choice of LoRAs, that cannot be had: the page's sentence."""
+    """A compare, or a choice of LoRAs, that cannot be had: the page's sentence. ``code``
+    is ``taken`` for a new macro's name another has, which saving again replaces."""
+
+    code = ""
 
 
 def names_in(text) -> bool:
@@ -576,9 +579,11 @@ def save(key, macro, raw, history, *, compare: str = "", networks=None) -> dict:
             "said": f"@{saved['name']} keeps {_count(chosen)} now, in every conversation."}
 
 
-def save_new(key, macro, raw, history, *, name: str = "", compare: str = "", networks=None) -> dict:
+def save_new(key, macro, raw, history, *, name: str = "", compare: str = "", networks=None,
+             replace: bool = False) -> dict:
     """``macro`` with ``raw`` as its LoRAs saved as a new macro, under ``name`` or one
-    chosen as Snapshot as macro chooses one; the one it is made of left as it is."""
+    chosen as Snapshot as macro chooses one; the one it is made of left as it is.
+    ``replace``: in the place of the macro that has the name."""
     import mc_plus
     import mc_plus_macros
 
@@ -587,7 +592,11 @@ def save_new(key, macro, raw, history, *, name: str = "", compare: str = "", net
     chosen = read(raw, record, _known(key, record, compared, history, networks), networks)
     try:
         made = mc_plus_macros.copy_as(record, str(name or "").strip().lstrip("@").lower(), {
-            "loras": [{"name": one["name"], "weight": one["weight"]} for one in chosen]})
+            "loras": [{"name": one["name"], "weight": one["weight"]} for one in chosen]}, replace=replace)
+    except mc_plus_macros.Taken as said:
+        refused = CompareRefused(f"{said} Save it again to replace that one.")
+        refused.code = "taken"
+        raise refused
     except mc_plus_macros.Refused as said:
         raise CompareRefused(str(said))
     logger.info("Model Chain: Conversation+ saved @%s, a new macro with %d chosen LoRA(s)",

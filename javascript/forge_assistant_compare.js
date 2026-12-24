@@ -640,6 +640,10 @@
         if (this.busy || !target) return Promise.resolve(false);
         this.busy = true;
         this.paint();
+        // A new macro's name that was taken, saved again, replaces the macro that has it.
+        const name = act === "new" && more ? String(more.name || "") : "";
+        if (name && this.taken === name) more = Object.assign({}, more, {replace: true});
+        this.taken = "";
         const where = this.env.selection();
         const loras = this.kept().map((one) => ({name: one.name, file: one.file, weight: one.weight, from: one.from}));
         return this.env.api("/loras/use", {deadline: USE_MS, json: Object.assign({
@@ -660,6 +664,7 @@
             return true;
         }, (error) => {
             this.busy = false;
+            if (error && error.code === "taken") this.taken = name;
             this.paint();
             this.env.tell((error && error.message) || "Those LoRAs could not be kept.", "warn");
             return false;
@@ -723,6 +728,7 @@
         return env.api("/loras/macro", {deadline: USE_MS, json: body}).then((found) => {
             if (opener) opener.disabled = false;
             const word = found.temporary ? "This picture's settings" : "@" + found.macro;
+            let taken = "";
             const use = (act, loras, more) => env.api("/loras/use", {deadline: USE_MS, json: Object.assign({
                 character: where.character, thread: where.thread, macro: found.macro_id, do: act,
                 loras: (loras || []).map((one) => ({name: one.name, weight: one.weight}))}, more || {})})
@@ -734,7 +740,15 @@
             if (!found.temporary) {
                 menu.push({label: "Save into " + word, act: (loras) => use("save", loras)});
             }
-            menu.push({label: "Save as a new macro\u2026", named: true, act: (loras, name) => use("new", loras, {name})});
+            menu.push({label: "Save as a new macro\u2026", named: true, act: (loras, name) => {
+                // As the Panel's: a taken name saved again replaces the macro that has it.
+                const replace = !!name && taken === name;
+                taken = "";
+                return use("new", loras, replace ? {name, replace: true} : {name}).catch((error) => {
+                    if (error && error.code === "taken") taken = name;
+                    throw error;
+                });
+            }});
             if (found.chosen) menu.push({label: "Put its own back", act: () => use("own")});
             const opened = openViewer({
                 line: word + " in this conversation",

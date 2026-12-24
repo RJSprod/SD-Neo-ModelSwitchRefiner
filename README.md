@@ -5890,7 +5890,7 @@ spaces, commas, semicolons and full stops between them; nothing goes to the mode
 status line says what was saved (*Saved @krea.cats, a new macro of cat.png: …*), and the
 picture it read leaves the draft. Everything is checked first, so one refusal saves
 nothing: among other words, a name taken (*There is already a macro called @krea.cats:
-@krea.cats.update saves into it, or give the new one another name.*), a name starting
+send this again to replace it, or give the new one another name.*), a name starting
 with one of the conversation's words, more than 100 macros, more LoRAs than a macro keeps,
 or a picture or file that holds no settings. Typing `@krea.photo.` in the room offers its
 `.new` row beside `.update`, and so does a picture you attached that holds settings, or a
@@ -6520,13 +6520,37 @@ strength as WanGP writes it: one number, a strength a guidance phase (`1;0.5`), 
 step (`1,0.8,0.6`), one a step in each phase (`1,0.8;0.7,0.5`), or branches with `:`
 -- as your Wan2GP plugin writes them (2026-12-10: "need my macro to support step wise
 scheduling"). The macro's editor has a text field for it where a Forge macro has a
-number, and **Macros…** says *2 LoRAs, 1 scheduled*. While a macro's LoRAs are its
+number, with an editor of its strengths under it (below), and **Macros…** says *2 LoRAs, 1 scheduled*. While a macro's LoRAs are its
 snapshot's own, a run hands WanGP none of them, and WanGP runs the multipliers it
 recorded exactly; once you change one, every LoRA goes with its own token. Until
 then every run flattened a schedule to its first strength: a macro taken before has
 its snapshot's schedule back wherever its strength is still that schedule's first
 number. Forge's LoRAs keep one weight, since Forge has no strength a step. Needs
 Mini Paint NEO's update ([docs/28 §23](docs/28-conversation-plus.md)).
+
+**A LoRA's strengths by phase and step** (2026-12-24: "I want to be able to edit the
+schedule the same way I do in our lora plugin in wan2gp, directly editing strength, phase,
+schedule for LTX and minimax lora"). In a WanGP macro's form, new or edited, each LoRA has a
+button a phase under its row, saying its strength or *∿ Per step*. A press opens it: **One
+strength** -- a slider from 0 to 1, − and + by 0.01, a number from -10 to 10 -- or **Per
+step**, a bar for each step that phase runs. In **Tap** a bar pressed is chosen and set
+below; in **Drag** it is pulled up or down, the other steps moving by *Others follow*. **Fill
+from phase 1** has phase 2 go on from the end of phase 1; **Copy** and **Paste** give another
+LoRA the same. The steps are the ones the run has: 8 and 3 on LTX 2.3 and 2.5 Distilled,
+whatever the counter says; on MiniMax H3 the snapshot's step count and its *Phase 2 Steps*.
+The text field holds what is saved and can be typed in as before, and opening an editor
+changes nothing. A list of another length is shown as WanGP spreads it; branches (`:`) are
+the text field's alone. The plugin's groups, its on/off switch and its picture and sound
+strengths are not here ([docs/28 §109](docs/28-conversation-plus.md)).
+
+**Saving over a macro** (2026-12-24: "I should be able to save macro and overwrite an
+existing macro of the same name"). A snapshot saved under a name a macro of yours has asks
+*There is already a macro called @krea.cat. Replace it?*, and **Replace** puts it in that
+one's place; its About stays if yours is empty, and its how-to-prompt if you changed nothing
+in the form's. Of the same model on the same tab it is still the same macro to a
+conversation: its cards, its fixed seed and the LoRAs chosen for it there stay. In **Edit**,
+a macro renamed to another's name asks too, and the other is deleted. `.new` and **Save as a
+new macro…** replace when the same is sent or saved a second time.
 
 **Re-roll prompt** (2026-12-10). A finished card whose prompt the model wrote has
 **Re-roll prompt** beside Again: the same message, the same conversation up to it,
@@ -12112,6 +12136,7 @@ javascript/model_chain_theme.js      the theme's page work: header, split view, 
 javascript/model_chain_night.js      the quieter night mode's one attribute
 javascript/model_chain_lora_details.js  the LoRA dialog's chips, clipboard, cards and preset watcher
 javascript/model_chain_lora_viewer.js   the LoRA viewer: the Lora Viewer button under the Prompt and the dialog
+javascript/forge_assistant_strengths.js A WanGP macro's LoRA strengths, edited by phase and step
 javascript/forge_assistant_compare.js   @lora.compare's panel under a reply, and the viewer on a macro's LoRAs
 javascript/model_chain_settings_manager.js   the settings under the prompts as accordions, and the Settings Manager
 javascript/model_chain_columns.js     Txt2Img's and Img2Img's two columns swapped by a double tap on Forge's divider

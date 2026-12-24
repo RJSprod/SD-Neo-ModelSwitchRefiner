@@ -11046,6 +11046,10 @@
             + "ticked under Settings." + (model.allowed_sizes ? " Allowed: " + model.allowed_sizes : ""), "div");
 
         const loras = docMake("div", "mc-plus-loras");
+        // Each WanGP LoRA's strengths by phase and step, under its row, one open at a time
+        // (forge_assistant_strengths.js). They write in the row's own box, which is read.
+        const strengths = new Map();
+        let loraRun = model.lora_run || null;
         const addRow = (item) => {
             const row = docMake("div", "mc-plus-lora");
             const loraName = docMake("input", "mc-plus-input mc-plus-lora-name");
@@ -11084,6 +11088,15 @@
             row.appendChild(loraName);
             row.appendChild(weight);
             row.appendChild(drop);
+            if (scheduled && NS.loraStrengths) {
+                const editor = NS.loraStrengths.attach({input: weight, run: loraRun, opened: () => {
+                    strengths.forEach((other) => {
+                        if (other !== editor) other.shut();
+                    });
+                }});
+                strengths.set(row, editor);
+                row.appendChild(editor.node);
+            }
             loras.insertBefore(row, addLora);
         };
         const addLora = docButton("mc-plus-lora-add", "Add a LoRA");
@@ -11093,7 +11106,8 @@
             touched();
         });
         (model.loras || []).forEach((item) => addRow(item));
-        field("LoRAs", loras);
+        field("LoRAs", loras, model.target === "wangp" && NS.loraStrengths ? "Press a phase to edit its strength, "
+            + "all the way or step by step. The box is the same in WanGP's notation." : "", "div");
 
         const settings = settingsBlock(options && options.retake);
         settings.draw(model.sheet, model.editable, model.target);
@@ -11222,7 +11236,13 @@
         };
         return {node: form, read, dirty: () => changed, focus: () => name.focus(),
                 setSettings: (sheet, editable) => settings.draw(sheet, editable, model.target),
-                setSizes: (found) => choices.draw(found), setMadeWith: showMadeWith};
+                setSizes: (found) => choices.draw(found), setMadeWith: showMadeWith,
+                // Whether the guide is not the one a new macro of its kind starts with.
+                ownGuide: () => guide.value !== startFor(kind.value),
+                setLoraRun: (found) => {
+                    loraRun = found || null;
+                    strengths.forEach((editor) => editor.setRun(loraRun));
+                }};
     }
 
     /** Where a Forge tab's capture is not on the page, said as the page can be put right. */
@@ -11292,6 +11312,14 @@
         return asked.then((answer) => (answer && answer.macro) || null);
     }
 
+    /** Whether to put what is being saved in the place of the macro that has its name: asked
+     *  in the sheet, on what the server said (2026-12-24: "I should be able to save macro and
+     *  overwrite an existing macro of the same name"). */
+    function askReplace(sheet, name, then) {
+        return sheet.ask("There is already a macro called @" + name + ". Replace it? " + then,
+                         {keep: "Keep editing", discard: "", save: "Replace"}).then((answer) => answer === "save");
+    }
+
     /** Edit one macro, on a sheet over the list. */
     function editMacro(macro, after) {
         const sheets = sheetApi();
@@ -11302,6 +11330,7 @@
             form.setSettings(changed.sheet, changed.editable);
             form.setSizes(changed.size_table);
             form.setMadeWith(changed.made_with);
+            form.setLoraRun(changed.lora_run);
             sheet.say("@" + macro.name + "'s settings were taken again from " + label + " as it is now.");
             return loadCatalog(true).then(() => {
                 if (typeof after === "function") after();
@@ -11314,10 +11343,11 @@
         const form = macroForm(macro, [macro.family_label, macro.target_label
             + (macro.stitch ? " with ImageStitch" : ""), macro.reference].filter(Boolean), {retake});
         let saving = false;
-        const save = () => {
+        const save = (replace) => {
             if (saving) return Promise.resolve(false);
             saving = true;
             const body = form.read();
+            if (replace === true) body.replace = true;
             return api("/macros/" + encodeURIComponent(macro.id), {json: body}).then(() => {
                 saving = false;
                 sheet.close("done");
@@ -11327,13 +11357,17 @@
                 });
             }).catch((error) => {
                 saving = false;
+                if (error && error.code === "taken" && replace !== true) {
+                    return askReplace(sheet, body.name, "The other @" + body.name + " is deleted, and this macro has "
+                        + "its name.").then((yes) => (yes ? save(true) : false));
+                }
                 sheet.say(failure(error, "It could not be saved."), "warn");
                 return false;
             });
         };
         const sheet = sheets.open({
             name: "plus-macro", title: "@" + macro.name, subtitle: "Edit the macro", kind: "plus",
-            submit: save,
+            submit: () => save(),
             request: (reason) => {
                 if (!form.dirty()) return sheet.close(reason);
                 sheet.ask("Save your changes to @" + macro.name + "?").then((answer) => {
@@ -11347,7 +11381,7 @@
         const cancel = docButton("mc-plus-cancel", "Cancel");
         cancel.addEventListener("click", () => sheet.request("cancel"));
         const saveButton = docButton("mc-sheet-save", "Save");
-        saveButton.addEventListener("click", save);
+        saveButton.addEventListener("click", () => save());
         sheet.start.appendChild(cancel);
         sheet.end.appendChild(saveButton);
         return sheet;
@@ -11501,13 +11535,19 @@
                                 sheet: found.sheet || [], editable: found.editable || [],
                                 literals: found.literals || null, target: found.target,
                                 size_table: found.size_table || [], allowed_sizes: found.allowed_sizes || "",
-                                size_limits: found.size_limits || null, made_with: found.made_with || ""}, facts);
+                                size_limits: found.size_limits || null, made_with: found.made_with || "",
+                                lora_run: found.lora_run || null}, facts);
         sheet.body.appendChild(form.node);
         let saving = false;
-        const save = () => {
+        const save = (replace) => {
             if (saving) return Promise.resolve(false);
             saving = true;
             const body = Object.assign({preview: found.preview}, form.read());
+            if (replace === true) {
+                // The one replaced keeps its how-to-prompt while this form's is untouched.
+                body.replace = true;
+                if (!form.ownGuide()) delete body.guide;
+            }
             return api("/macros", {json: body}).then((answer) => {
                 saving = false;
                 const made = answer && answer.macro;
@@ -11523,11 +11563,16 @@
                 });
             }).catch((error) => {
                 saving = false;
+                if (error && error.code === "taken" && replace !== true) {
+                    return askReplace(sheet, body.name, "This snapshot takes its place. Its About stays if yours is "
+                        + "empty, and its how-to-prompt if you changed nothing in yours.")
+                        .then((yes) => (yes ? save(true) : null));
+                }
                 sheet.say(failure(error, "It could not be saved."), "warn");
                 return null;
             });
         };
-        sheet.spec.submit = save;
+        sheet.spec.submit = () => save();
         sheet.spec.request = (reason) => {
             if (reason === "done") return sheet.close(reason);
             sheet.ask("Leave without saving this snapshot?", {keep: "Keep editing", discard: "Leave",
@@ -11538,7 +11583,7 @@
             return false;
         };
         const saveButton = docButton("mc-sheet-save", "Save macro");
-        saveButton.addEventListener("click", save);
+        saveButton.addEventListener("click", () => save());
         sheet.end.appendChild(saveButton);
         window.setTimeout(() => {
             try {

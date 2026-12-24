@@ -16287,6 +16287,106 @@ div.form > div.mc-lv-launch {
     width: 11em;
     font-variant-numeric: tabular-nums;
 }
+/* A WanGP LoRA's strengths by phase and by step, under its row: a chip a phase, and the open
+   one's editor (forge_assistant_strengths.js). Shut, it is the chips' one line. */
+.mc-sheet-plus .mc-plus-strengths {
+    flex: 1 0 100%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.mc-sheet-plus .mc-plus-strength-row,
+.mc-sheet-plus .mc-plus-weight {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+}
+/* Filled as the form's other buttons are: an outline alone is a line of 1.2 to 1 by day. */
+.mc-sheet-plus .mc-plus-strengths button {
+    min-height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--button-secondary-border-color, currentColor);
+    border-radius: var(--radius-md, 6px);
+    background: var(--button-secondary-background-fill, transparent);
+    color: var(--body-text-color, inherit);
+    cursor: pointer;
+}
+.mc-sheet-plus .mc-plus-strengths button:hover { background: var(--button-secondary-background-fill-hover, transparent); }
+.mc-sheet-plus .mc-plus-strengths button:disabled { opacity: 0.5; cursor: default; }
+.mc-sheet-plus .mc-plus-strengths .mc-plus-phase {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.mc-sheet-plus .mc-plus-phase-value { font-weight: 600; font-variant-numeric: tabular-nums; }
+.mc-sheet-plus .mc-plus-strengths .mc-plus-phase[aria-expanded="true"],
+.mc-sheet-plus .mc-plus-strengths .mc-plus-choice [aria-checked="true"] {
+    border-color: var(--color-accent, currentColor);
+    background: var(--button-secondary-background-fill-hover, transparent);
+}
+.mc-sheet-plus .mc-plus-strength {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-radius: var(--radius-md, 6px);
+}
+.mc-sheet-plus .mc-plus-choice { display: inline-flex; gap: 4px; }
+.mc-sheet-plus .mc-plus-weight .mc-plus-nudge { min-width: 40px; padding: 0; font-size: 1.15em; }
+.mc-sheet-plus .mc-plus-weight .mc-plus-weight-range {
+    flex: 1 1 4em;
+    min-width: 0;
+    min-height: 32px;
+    accent-color: var(--color-accent, currentColor);
+}
+.mc-sheet-plus .mc-plus-weight .mc-plus-weight-number { width: 5.5em; }
+.mc-sheet-plus .mc-plus-weight-past { flex-basis: 100%; }
+.mc-sheet-plus .mc-plus-bars {
+    display: flex;
+    align-items: stretch;
+    gap: 3px;
+    touch-action: pan-y;
+    user-select: none;
+}
+.mc-sheet-plus .mc-plus-bars.dragged { touch-action: none; }
+.mc-sheet-plus .mc-plus-strengths .mc-plus-bar {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 2px 0;
+    border-color: transparent;
+    background: transparent;
+    font-size: 11px;
+    line-height: 1.3;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+.mc-sheet-plus .mc-plus-bars.dragged .mc-plus-bar { cursor: ns-resize; }
+.mc-sheet-plus .mc-plus-strengths .mc-plus-bar.picked { border-color: var(--color-accent, currentColor); }
+.mc-sheet-plus .mc-plus-bar-up,
+.mc-sheet-plus .mc-plus-bar-down {
+    display: flex;
+    margin: 0 15%;
+    background: var(--background-fill-secondary, transparent);
+}
+/* 0 to 1 fills the bar above the zero line; under it hangs a strength below 0. */
+.mc-sheet-plus .mc-plus-bar-up { height: 96px; align-items: flex-end; border-bottom: 1px solid currentColor; }
+.mc-sheet-plus .mc-plus-bar-down { height: 20px; background: transparent; }
+.mc-sheet-plus .mc-plus-bar-up i,
+.mc-sheet-plus .mc-plus-bar-down i { width: 100%; background: var(--color-accent, currentColor); }
+.mc-sheet-plus .mc-plus-bar.past i { outline: 1px dashed currentColor; }
+.mc-sheet-plus .mc-plus-bars.dense { gap: 1px; }
+.mc-sheet-plus .mc-plus-bars.dense .mc-plus-bar-value { visibility: hidden; }
+.mc-sheet-plus .mc-plus-bars.dense .mc-plus-bar-step { visibility: hidden; }
+.mc-sheet-plus .mc-plus-bars.dense .mc-plus-bar:first-child .mc-plus-bar-step,
+.mc-sheet-plus .mc-plus-bars.dense .mc-plus-bar:nth-child(5n) .mc-plus-bar-step { visibility: visible; }
+.mc-sheet-plus .mc-plus-follow { display: inline-flex; align-items: center; gap: 6px; }
+.mc-sheet-plus .mc-plus-follow input { width: 7em; accent-color: var(--color-accent, currentColor); }
 .mc-sheet-plus .mc-plus-by { color: var(--body-text-color-subdued, inherit); }
 /* A macro's settings, as PNG Info would show them, each with the model's tick. */
 .mc-sheet-plus .mc-plus-settings {
