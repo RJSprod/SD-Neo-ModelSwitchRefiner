@@ -1104,7 +1104,7 @@ def evict_for_rebake(unet) -> int:
         spilled = spilled_vram_bytes()
         started = time.perf_counter()
         try:
-            memory_management.free_memory(float("inf"), device, keep_loaded=keep)
+            _host_free_memory(memory_management)(float("inf"), device, keep_loaded=keep)
         except TypeError:
             logger.debug("Model Chain: free_memory does not take keep_loaded; the host "
                          "will move Stage 1 for its re-merge itself")
@@ -1815,12 +1815,59 @@ def loaded_size_bytes(sd_model) -> int:
 
 
 def free_vram_bytes() -> int:
+    """What the image side may allocate: the host's reading, less what that reading does
+    not see of our own language model.
+
+    On the user's Windows 3090 the driver never takes llama-server's memory off its free
+    figure (docs/07 §63): 22.7 GB "free" with 18.5 GB of a model there, so every picture was
+    told there was room and ran out of the card into system RAM (2026-12-24). Forge started
+    with ``--pynvml`` counts other processes itself, and on a card whose reading did see them
+    counts them twice and answers below nothing; there the driver is asked instead.
+
+    Never 0 for a card that can be read: every caller takes 0 for "could not be asked".
+    """
     try:
         from backend import memory_management
 
-        return int(memory_management.get_free_memory(memory_management.get_torch_device()))
+        device = memory_management.get_torch_device()
+        found = None
+        if getattr(memory_management, "PYNVML_IS_AVAILABLE", False):
+            found = _torch_free_bytes(device)
+        if found is None:
+            reading = memory_management.get_free_memory
+            found = int(getattr(reading, "_mc_original", reading)(device))
     except Exception:
         return 0
+    if found <= 0:
+        return found
+    try:
+        import mc_broker
+
+        return max(found - mc_broker.unseen_vram_bytes(), 1)
+    except Exception:
+        return found
+
+
+def _torch_free_bytes(device) -> int | None:
+    """The driver's free figure plus what torch holds unused, or None when not on CUDA."""
+    try:
+        import torch
+
+        if getattr(device, "type", "") != "cuda":
+            return None
+        stats = torch.cuda.memory_stats(device)
+        free, _total = torch.cuda.mem_get_info(device)
+        return int(free) + int(stats.get("reserved_bytes.all.current", 0)
+                               - stats.get("active_bytes.all.current", 0))
+    except Exception:
+        return None
+
+
+def _host_free_memory(memory_management):
+    """Forge's own ``free_memory``, without the check :mod:`mc_card_queue` puts after it:
+    what is moved from here asks the language model for room itself, or must not."""
+    freeing = memory_management.free_memory
+    return getattr(freeing, "_mc_original", freeing)
 
 
 # --------------------------------------------------------------------------- #
@@ -4184,18 +4231,19 @@ def make_vram_room(target_name: str, modules=None, width: int = 0, height: int =
         from backend import memory_management
 
         device = memory_management.get_torch_device()
+        freeing = _host_free_memory(memory_management)
         if keep:
             try:
-                evicted = memory_management.free_memory(needed, device, keep_loaded=keep)
+                evicted = freeing(needed, device, keep_loaded=keep)
             except TypeError:
                 # A host without keep_loaded is a reason to lose the exemptions,
                 # never a reason to skip freeing -- falling through to no
                 # eviction at all would be far worse than an unpinned encoder.
                 logger.debug("Model Chain: free_memory does not take keep_loaded")
                 keep, pinned = [], 0
-                evicted = memory_management.free_memory(needed, device)
+                evicted = freeing(needed, device)
         else:
-            evicted = memory_management.free_memory(needed, device)
+            evicted = freeing(needed, device)
     except Exception:
         logger.warning("Model Chain: failed to free VRAM for %s", stage, exc_info=True)
         return 0
@@ -4218,8 +4266,9 @@ def make_vram_room(target_name: str, modules=None, width: int = 0, height: int =
         held = _llm_residency_bytes()
         foreign = _reclaim_foreign(shortfall, f"the {stage} pass")
         if foreign:
-            after = free_vram_bytes()
-        _record_reserve_miss(stage, shortfall, held, evicted=bool(foreign))
+            after = _settled_free(needed)
+        if not _llm_takes_turns():
+            _record_reserve_miss(stage, shortfall, held, evicted=bool(foreign))
     elif after < needed and _llm_residency_bytes() > 0:
         # Not a miss, and deliberately not filed as one: no pass ran, so the
         # plan has not been shown to be wrong about anything. Auto's learned
@@ -4928,12 +4977,12 @@ def release_vram(needed_bytes: int, reason: str = "") -> int:
             device = memory_management.get_torch_device()
             if keep:
                 try:
-                    memory_management.free_memory(needed, device, keep_loaded=keep)
+                    _host_free_memory(memory_management)(needed, device, keep_loaded=keep)
                 except TypeError:
                     keep, pinned = [], 0
-                    memory_management.free_memory(needed, device)
+                    _host_free_memory(memory_management)(needed, device)
             else:
-                memory_management.free_memory(needed, device)
+                _host_free_memory(memory_management)(needed, device)
         except Exception:
             logger.warning("Model Chain: failed to free VRAM for %s", reason or "another workload",
                            exc_info=True)
@@ -4949,6 +4998,55 @@ def release_vram(needed_bytes: int, reason: str = "") -> int:
         f"; kept {pinned / _GB:.1f} GB of pinned encoders resident" if keep else "",
     )
     return freed
+
+
+def _llm_takes_turns() -> bool:
+    """Whether the language model and the image model take turns on one card
+    (:mod:`mc_card_queue`): it then leaves for a picture by plan, which is no miss of the
+    image plan's arithmetic and teaches it no lower ceiling."""
+    try:
+        import mc_card_queue
+
+        return mc_card_queue.shares()
+    except Exception:
+        return False
+
+
+def _settled_free(needed: int) -> int:
+    try:
+        import mc_card_queue
+
+        return mc_card_queue.settle(needed, free_vram_bytes)
+    except Exception:
+        return free_vram_bytes()
+
+
+GIVE_WAY_RAM_MARGIN = 4 * _GB
+"""System RAM left free beside an image model moved there for the language model: short of
+it the model is dropped and read from its own files again, never paged out."""
+
+
+def image_gives_way(needed_free: int, reason: str = "") -> int:
+    """Take the image model off the card for the language model's turn, when ``needed_free``
+    is not free without it. Bytes the driver got back.
+
+    The whole of it, not the shortfall: Forge samples a model it moved out in part with that
+    part in system RAM until it is loaded whole again, and a picture is never to run from
+    there. It comes back in one piece at the next picture (:func:`mc_card_queue.image_starts`).
+    """
+    before = device_free_vram_bytes()
+    if before >= int(needed_free):
+        return 0
+    release_cached_vram()
+    resident = resident_vram_bytes()
+    if device_free_vram_bytes() >= int(needed_free) or resident <= 0:
+        return max(device_free_vram_bytes() - before, 0)
+    ram = free_ram_bytes()
+    if 0 < ram < resident + GIVE_WAY_RAM_MARGIN and can_drop_image_model():
+        drop_image_model(reason)
+    else:
+        park_image_model(reason)
+    return max(device_free_vram_bytes() - before, 0)
 
 
 PARKED_RAM = "ram"
@@ -5000,7 +5098,7 @@ def park_image_model(reason: str = "") -> str:
             if callable(unload):
                 unload()
             else:
-                memory_management.free_memory(1e30, memory_management.get_torch_device())
+                _host_free_memory(memory_management)(1e30, memory_management.get_torch_device())
         except Exception:
             logger.warning("Model Chain: could not move the image model into system RAM "
                            "for %s", reason or "another workload", exc_info=True)

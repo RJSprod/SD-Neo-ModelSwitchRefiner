@@ -38,12 +38,14 @@ import json
 import logging
 import os
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import gradio as gr
 
 import mc_broker
+import mc_card_queue
 import mc_llm_files
 import mc_llm_paths
 import mc_llm_roles
@@ -1382,14 +1384,21 @@ def _refused(refusal, place: Place) -> str:
     return ui.notice(f"{_refusal_title(refusal, place)}. {notes}", "warn")
 
 
+LOADING = "The model is being loaded or moved."
+
+
 def running_line(word: str = "Running") -> str:
     """Running: Qwen4 35B-A3B · UD-IQ4_XS on RTX 3090 · 1,048,576 tokens.
 
     ``word`` is the Quick switch's *Loaded*. Never raises: a line that cannot
     be read says so, and the tab around it is still drawn.
     """
+    import mc_llm_runtime
+
     try:
-        return _running_line(word)
+        with mc_llm_runtime.glancing() as held:
+            said = _running_line(word)
+            return _line("waiting", LOADING) if held() else said
     except Exception:
         logger.debug("Model Chain: the running line could not be read", exc_info=True)
         return _line("idle", "The LLM's state could not be read. The console says why.")
@@ -2510,20 +2519,43 @@ def aside_view() -> dict:
             "residency": mc_llm_studio._residency_html()}
 
 
+BEING_LOADED = ("The model is being loaded or moved. What is here is how it stood; "
+                "press the device again to see it afterwards.")
+SLOW_VIEW_SECONDS = 1.0
+"""A Setup that took longer than this to draw says in the log where the time went."""
+
+
 def full_view(token=None, group_name: str | None = None, notice: str = "",
               status=None) -> dict:
     """Every part of the Setup, as the press that has just landed leaves it."""
-    token = pressed(token)
-    group_name = chosen_group(group_name)
-    found = plan(token, group_name)
-    values = {"notice": notice, "running": running_line()}
-    if status is not None:
-        values["status"] = status
-    values.update(model_view(token, group_name))
-    values.update(run_on_view(token, group_name, found))
-    values.update(context_view(token, group_name, found))
-    values.update(writers_view())
-    values.update(aside_view())
+    import mc_llm_runtime
+
+    began, took = time.monotonic(), []
+
+    def part(name: str, view, *args):
+        since = time.monotonic()
+        answer = view(*args)
+        took.append((time.monotonic() - since, name))
+        return answer
+
+    with mc_llm_runtime.glancing() as held:
+        token = part("devices", pressed, token)
+        group_name = chosen_group(group_name)
+        found = part("price", plan, token, group_name)
+        values = {"running": running_line()}
+        if status is not None:
+            values["status"] = status
+        values.update(part("models", model_view, token, group_name))
+        values.update(part("plan", run_on_view, token, group_name, found))
+        values.update(part("context", context_view, token, group_name, found))
+        values.update(part("writers", writers_view))
+        values.update(part("folders", aside_view))
+        values["notice"] = notice or (ui.notice(BEING_LOADED) if held() else "")
+    spent = time.monotonic() - began
+    if spent >= SLOW_VIEW_SECONDS:
+        logger.info("Model Chain: LLM Studio's Setup took %.1f s to draw: %s", spent,
+                    ", ".join(f"{name} {seconds:.1f} s" for seconds, name in
+                              sorted(took, reverse=True) if seconds >= 0.1))
     return values
 
 
@@ -3223,8 +3255,18 @@ def build() -> dict:
             with gr.Accordion("Sharing the cards", open=False,
                               elem_id=ui.ident("setup", "sharing")):
                 gr.Markdown("##### With image generation")
+                image_card = gr.Radio(
+                    label="The LLM and pictures on one card",
+                    choices=[("Take turns", mc_card_queue.TURNS),
+                             ("Share", mc_card_queue.SHARE)],
+                    value=chosen(mc_card_queue.OPT_MODE, mc_card_queue.MODES,
+                                 mc_card_queue.TURNS),
+                    elem_classes=ui.classes("setup-choice"))
+                gr.Markdown("Taking turns, the LLM runs at full speed and steps off for "
+                            "pictures, then comes back. Sharing, it is made small enough to "
+                            "stay beside the image model.", elem_classes=ui.classes("hint"))
                 priority = gr.Radio(
-                    label="When an image needs the LLM's card",
+                    label="When they share and the LLM needs more room",
                     choices=[("The LLM gives way", "cooperative"),
                              ("The image model gives way", "llm_priority")],
                     value=priority_value(), elem_classes=ui.classes("setup-choice"))
@@ -3488,6 +3530,7 @@ def build() -> dict:
             (parts["slots"], _saver(mc_llm_runtime.OPT_LLM_SLOTS)),
             (processes, _saver(mc_llm_runtime.OPT_ROLE_PROCESSES)),
             (sharing, _saver(mc_llm_runtime.OPT_ROLE_SHARING)),
+            (image_card, _saver(mc_card_queue.OPT_MODE)),
             (priority, remember_priority),
             (residency_mode, _saver(broker.OPT_MODE)),
             (release, _saver(mc_llm_runtime.OPT_RELEASE)),
@@ -3543,7 +3586,7 @@ def build() -> dict:
         "every": every, "detail": detail, "window": window, "marker": marker, "saved": saved,
         "budget": budget, "ram_folder": ram_folder, "use_ram_folder": use_ram_folder,
         "ram_state": ram_state, "processes": processes, "sharing": sharing,
-        "priority": priority, "residency_mode": residency_mode, "release": release,
+        "image_card": image_card, "priority": priority, "residency_mode": residency_mode, "release": release,
         "cap": cap, "cap_gb": cap_gb, "headroom": headroom, "kept_free": kept_free,
         "wangp_mode": wangp_mode, "wangp_reserve": wangp_reserve,
         "wangp_threads": wangp_threads, "writer_editor": writer_editor,
@@ -3599,8 +3642,11 @@ def quick_view(token=None, group_name: str | None = None, notice: str = "") -> d
 
 
 def _quick_safely(*args, **kwargs) -> tuple:
+    import mc_llm_runtime
+
     try:
-        return ordered(quick_view(*args, **kwargs), QUICK_PARTS)
+        with mc_llm_runtime.glancing():
+            return ordered(quick_view(*args, **kwargs), QUICK_PARTS)
     except Exception as exc:
         logger.warning("Model Chain: the Quick switch could not be drawn: %s",
                        type(exc).__name__)

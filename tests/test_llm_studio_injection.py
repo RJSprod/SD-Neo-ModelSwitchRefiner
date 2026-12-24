@@ -22,7 +22,7 @@ import mc_llm_injection as injection
 import mc_llm_paths
 import mc_llm_runtime
 from test_llm_control_vector import Config, model_file
-from test_llm_panels import _built, _by_id
+from test_llm_panels import _built, _by_id, views_after, views_opening
 
 
 @pytest.fixture(autouse=True)
@@ -205,15 +205,12 @@ class TestTheWiring:
             self, store, monkeypatch):
         built = _built(monkeypatch)
         section = _by_id(built, "injection")
-        opened = [kwargs["fn"].__name__ for kind, kwargs
-                  in _by_id(built, "to-conversation")._callbacks if kind == "click"]
+        opened = views_opening(built, "to-conversation")
         assert "_injection_view" in opened
 
         for changed in ("who", "delete-thread", "thread-now", "new-thread"):
             pressed = _by_id(built, changed)
-            redrawn = [chained.kwargs["fn"] for dependency in pressed._dependencies
-                       for chained in dependency.chained
-                       if section in (chained.kwargs.get("outputs") or [])]
+            redrawn = views_after(pressed, section)
             assert redrawn == [chat._injection_view], changed
 
     def test_no_control_of_it_is_restored_from_forges_ui_config(self, store, monkeypatch):

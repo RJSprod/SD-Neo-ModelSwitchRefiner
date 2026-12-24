@@ -4884,7 +4884,8 @@ appear, drag up make is hide ... only appear when i drag down and hold for 1 sec
   away by a finger dragged up, the wheel turned forward, any forward scroll of the reader's
   (`readerScrolling`, never the layout keeping the place) and the newest message. *(Since
   §97.4 a scroll kept going either way for `BAR_HOLD_MS` -- the wheel, the scroll bar, a key
-  held -- shows it too (`barHeld` in `barBack`'s place); a new one forward still puts it away.)*
+  held -- shows it too (`barHeld` in `barBack`'s place); a new one forward still puts it away.
+Since 2026-12-24 `BAR_HOLD_MS` is half a second: "require only 0.5s, 1s is too long!")*
 - **Settings' width**: nothing had changed it. The macro editor's settings list and Settings'
   box share `.mc-plus-settings`, and the list's `align-items: flex-start` shrank every row of
   Settings to its content -- sliders a few centimetres long in a sheet a thousand pixels wide.

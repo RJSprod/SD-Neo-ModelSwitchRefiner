@@ -23,7 +23,7 @@ Conversation+ is a conversation with your character in which the character can m
 
 The room's head and its bar are one top bar over the top of the conversation. The conversation takes the whole room, from Forge's tab bar to the bottom of the window; LLM Studio's own bar is not drawn while Conversation+ shows, and its **☰** and model chip (such as "● Loaded") are at the two ends of the head instead.
 
-- The top bar is put away until you ask for it. Keep scrolling for a second -- a finger pulled down and held, the wheel or the scroll bar either way, an arrow key held down -- and the bar slides down over the conversation; a quick flick or a single turn shows nothing. A key that goes back (Page Up, Home, ↑) shows it at once.
+- The top bar is put away until you ask for it. Keep scrolling for half a second -- a finger pulled down and held, the wheel or the scroll bar either way, an arrow key held down -- and the bar slides down over the conversation; a quick flick or a single turn shows nothing. A key that goes back (Page Up, Home, ↑) shows it at once.
 - A new scroll forward -- a finger dragged up, the wheel, a key -- puts the bar away, and so does coming to the newest message; a bar asked for there stays until you scroll again. Pictures arriving never put it away.
 - It stays while the conversation is too short to scroll, and while one of its controls has the keyboard.
 - The status line and the **Last:** line are never in it: they stay over the box you write in.
@@ -1745,6 +1745,16 @@ The reply was accepted.
 > Waiting for its turn…
 
 Something else holds the language model or the card first.
+
+Before a reply can also stand how many pictures are queued before it. The language model runs on the card Forge generates on, and the two take turns. The pictures that are ready are made first, then the reply is written with the whole card.
+
+> Waiting for the language model to finish on this card
+
+On a picture's card: the same, the other way. The replies and prompts under way are written first, then the language model leaves the card and every picture that is ready is made.
+
+> The pictures are done: bringing the language model back…
+
+The language model left the card for the pictures. It is started again and reads the conversation, so the next message does not wait for that. LLM Studio's Setup has the choice, **The LLM and pictures on one card**: **Take turns** (to start) or **Share**, where the language model fits around the image model and may run slower. Where both fit whole, neither leaves.
 
 > WanGP needed the card: writing the reply again in shared mode…
 

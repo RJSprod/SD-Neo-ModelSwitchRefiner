@@ -621,6 +621,34 @@ def declare(family: str, key: str, label: str, size_bytes: int,
         return entry
 
 
+_unseen: dict = {}
+"""``key -> (card, bytes)``: what a process of ours holds on a card that the card's own free
+reading never took off (docs/07 §63, on the user's Windows 3090). Its own table rather than a
+field of :class:`Residency`, because a server moved off its card has no residency to declare
+and still holds a CUDA context there."""
+
+
+def note_unseen(key: str, size_bytes: int, card=None) -> None:
+    """Record what ``card``'s free reading does not see of ``key``; 0 forgets it."""
+    with _register_lock:
+        if int(size_bytes or 0) > 0:
+            _unseen[key] = (_card_index(card), int(size_bytes))
+        else:
+            _unseen.pop(key, None)
+
+
+def unseen_vram_bytes(card=ANY_CARD) -> int:
+    """What to take off a free reading of ``card`` -- the image side's when none is named.
+    Never waits: Forge asks this whenever it reads the card."""
+    with _register_lock:
+        if not _unseen:
+            return 0
+        entries = list(_unseen.values())
+    named = image_device_index() if isinstance(card, _AnyCard) else _card_index(card)
+    return sum(size for held, size in entries
+               if held is None or named is None or named < 0 or held == named)
+
+
 def _card_index(card) -> int | None:
     """``card`` as a physical index, or None when it is not one."""
     if card is None or isinstance(card, _AnyCard):
@@ -678,6 +706,7 @@ def clear() -> None:
     """Forget everything. For tests and for ``on_script_unloaded``."""
     with _register_lock:
         _register.clear()
+        _unseen.clear()
     with _decision_lock:
         _decisions.clear()
     _said_independence.clear()
@@ -2535,9 +2564,18 @@ def _reclaim_for_image(shortfall_bytes: int, reason: str = "") -> int:
     # untouched -- it is not a candidate, not a last resort, and not a
     # smaller-than-ideal answer. It is simply on the wrong card.
     index = image_device_index()
-    return request_vram(FAMILY_IMAGE, free_vram_bytes() + shortfall, reason=reason,
-                        margin=0, exclusive_sweep=False,
-                        card=index if index >= 0 else ANY_CARD).freed
+    freed = request_vram(FAMILY_IMAGE, free_vram_bytes() + shortfall, reason=reason,
+                         margin=0, exclusive_sweep=False,
+                         card=index if index >= 0 else ANY_CARD).freed
+    if freed > 0:
+        try:
+            import mc_card_queue
+
+            mc_card_queue.put_aside()
+        except Exception:
+            logger.debug("Model Chain: could not note that the language model left the card",
+                         exc_info=True)
+    return freed
 
 
 try:

@@ -47,6 +47,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 import mc_broker
+import mc_card_queue
 import mc_llm_roles
 import mc_llm_runtime
 import mc_log_shown
@@ -371,6 +372,24 @@ class _Gpu:
             if sentence and sentence != said:
                 said = sentence
                 yield Event(STATUS, f"{sentence}…")
+        background = self._reads_ahead()
+        if not background and not mc_broker.inside_host_job():
+            # So that pictures on the same card know somebody waits (mc_card_queue).
+            mc_card_queue.llm_waiting(self)
+        try:
+            return (yield from self._turn(background))
+        finally:
+            mc_card_queue.llm_waiting(self, False)
+
+    def _reads_ahead(self) -> bool:
+        """Whether this is a conversation read ahead rather than anything asked for: it
+        never takes the card from pictures waiting for it."""
+        import mc_llm_cache_update
+
+        return self.label == mc_llm_cache_update.LABEL
+
+    def _turn(self, background: bool):
+        """:meth:`acquire`, once WanGP has given its card back."""
         started = time.monotonic()
         announced = False
         while True:
@@ -397,6 +416,13 @@ class _Gpu:
                 announced = yield from self._announce(started, announced, guest)
                 time.sleep(WAIT_POLL_SECONDS)
                 continue
+            # On the card it shares with the image model, the pictures whose turn it is
+            # are finished first: one swap of the card, not one a picture (mc_card_queue).
+            pictures = mc_card_queue.llm_waits_for(self.role, background)
+            if pictures:
+                announced = yield from self._announce(started, announced, pictures)
+                time.sleep(WAIT_POLL_SECONDS)
+                continue
             self._workload = mc_broker.workload(mc_broker.FAMILY_LLM, self.label,
                                                 timeout=WAIT_POLL_SECONDS, required=False,
                                                 domain=domain)
@@ -414,6 +440,8 @@ class _Gpu:
                     continue
                 if ((ours or not self._blocked_by_the_image_job(again))
                         and not self._blocked_by_a_guest(again, ours)):
+                    if not ours and mc_card_queue.shares(self.role):
+                        mc_card_queue.llm_has_card()
                     return True
                 self.release()
                 continue

@@ -20,7 +20,7 @@ import mc_llm_conversation_service as service
 import mc_llm_conversation_store as store_module
 import mc_llm_paths
 import mc_llm_window as window_module
-from test_llm_panels import _built, _by_id
+from test_llm_panels import _built, _by_id, views_after, views_opening
 
 READING = {"used": 4401, "limit": 8192, "room": 7232, "reserve": 960, "exact": True,
            "front": 12, "sent": 23, "messages": 35, "first": 0, "summary": None,
@@ -176,8 +176,7 @@ class TestTheWiring:
     def test_the_pop_up_draws_it_again_as_it_opens(self, store, monkeypatch):
         built = _built(monkeypatch)
 
-        opened = [kwargs["fn"].__name__ for kind, kwargs
-                  in _by_id(built, "to-conversation")._callbacks if kind == "click"]
+        opened = views_opening(built, "to-conversation")
 
         assert "_context_view" in opened
 
@@ -187,9 +186,7 @@ class TestTheWiring:
 
         for changed in ("who", "delete-thread", "thread-now", "new-thread"):
             pressed = _by_id(built, changed)
-            redrawn = [chained.kwargs["fn"] for dependency in pressed._dependencies
-                       for chained in dependency.chained
-                       if section in (chained.kwargs.get("outputs") or [])]
+            redrawn = views_after(pressed, section)
             assert redrawn == [chat._context_view], changed
 
     def test_the_meters_box_is_hidden_and_its_bridge_is_a_hidden_button(self, store,

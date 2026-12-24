@@ -31,6 +31,7 @@ import mc_arm
 import mc_assistant_settings
 import mc_batch_once
 import mc_broker
+import mc_card_queue
 import mc_gallery_quadrant
 import mc_katex
 import mc_lora_viewer
@@ -756,6 +757,15 @@ _LLM_STORED = {
     ).info(
         "Where LLM Studio keeps its runtime, models, characters and chats. Empty "
         "uses a folder in the WebUI data directory"
+    ),
+    mc_card_queue.OPT_MODE: shared.OptionInfo(
+        mc_card_queue.MODES[0][1],
+        "The LLM and pictures on one card",
+        gr.Radio,
+        {"choices": [label for _, label in mc_card_queue.MODES]},
+    ).info(
+        "Taking turns, each has the whole card when both do not fit, and the work waiting "
+        "for each is done together so the card is swapped as rarely as it can be"
     ),
     mc_llm_paths.OPT_MODELS: shared.OptionInfo(
         "",
@@ -2843,6 +2853,15 @@ class ScriptModelChain(scripts.Script):
             errors.report("Model Chain: the card's turn check failed; generating anyway",
                           exc_info=True)
 
+        # The language model on this card, if one is there: its reply finished and its
+        # room given to this picture before anything below moves a weight onto the card
+        # (mc_card_queue). The gate script asks too, and the second call returns at once.
+        try:
+            mc_card_queue.image_starts(p)
+        except Exception:
+            errors.report("Model Chain: could not clear the card for this picture; "
+                          "generating anyway", exc_info=True)
+
         # The two spans below happen before this hook knows whether the chain is
         # armed, and both are real time the user spends looking at an empty
         # progress bar -- waiting on a preload that is still moving weights, and
@@ -2936,7 +2955,8 @@ class ScriptModelChain(scripts.Script):
             # Silent and free when there is no language model on the card,
             # which is what keeps this off the console of somebody who does not
             # use that half of the extension.
-            if swapped or mc_memory.llm_vram_on_the_image_card() > 0:
+            if swapped or (mc_memory.llm_vram_on_the_image_card() > 0
+                           and not mc_card_queue.writer_first(p)):
                 freed = self._make_room_for_stage_1(p)
             if swapped or enabled:
                 self._report_readiness()
@@ -4507,6 +4527,10 @@ def _on_script_unloaded():
         mc_prompt_padding.uninstall()
     except Exception:
         errors.report("Model Chain: failed to put back Forge's prompt stacking", exc_info=True)
+    try:
+        mc_card_queue.uninstall()
+    except Exception:
+        errors.report("Model Chain: failed to put back Forge's memory reading", exc_info=True)
     # Forge's own model manager back, for the same reason (mc_plus_forge: a macro's run
     # keeps the model it finds loaded when nothing about it changed).
     try:
@@ -4669,6 +4693,10 @@ try:
     # their lengths, which ran a wildcard batch out of memory on Krea 2
     # (mc_prompt_padding). Before any generation can run.
     script_callbacks.on_app_started(mc_prompt_padding.on_app_started)
+    # What Forge reads as free, without what a llama-server the driver does not count holds
+    # there, and the language model's room asked for before Forge would load past the card
+    # (mc_card_queue). Before any generation can run.
+    script_callbacks.on_app_started(mc_card_queue.on_app_started)
     # A Conversation+ macro's run keeps the model it finds loaded, LoRAs and all, when the
     # only thing that changed since the last run is Forge putting the page's checkpoint
     # or VAE/TE back after it (mc_plus_forge.keep_loaded_model). Before any generation.

@@ -190,6 +190,9 @@ another goes first, each until it is opened (:func:`hold_except`, :func:`release
 _screen = {"thread": None}
 """The thread on screen: its queued jobs are taken before any other's (:func:`on_screen`)."""
 HELD_STATUS = "Waiting: a message in another conversation goes first"
+BEHIND_THE_LLM = "Waiting for the language model to finish on this card"
+_behind_the_llm = {"now": False}
+"""Whether the picture lane waits for the language model's turn (:mod:`mc_card_queue`)."""
 
 
 class Refused(ValueError):
@@ -450,6 +453,9 @@ def describe(job: dict) -> dict:
     if job.get("state") == QUEUED and _thread_of(job) in _held:
         shown["status"] = HELD_STATUS
         shown["held"] = True
+    elif job.get("state") == QUEUED and _behind_the_llm["now"] and not shown.get("status") \
+            and _lane_of(job) == FORGE:
+        shown["status"] = BEHIND_THE_LLM
     return shown
 
 
@@ -1898,9 +1904,87 @@ def _ensure_threads() -> None:
                 _ensure_ahead_locked(job)
 
 
+def _waits_for_the_llm(lane: str) -> bool:
+    """Whether this lane's next picture waits for the language model, which has the card
+    they share and work left on it (:mod:`mc_card_queue`). Asked with nothing locked, and
+    only with something queued."""
+    if lane != FORGE:
+        return False
+    with _lock:
+        queued = any(job["state"] == QUEUED and _lane_of(job) == FORGE for job in _jobs.values())
+    import mc_card_queue
+
+    waits = queued and mc_card_queue.image_waits()
+    _behind_the_llm["now"] = waits
+    return waits
+
+
+def _prompt_needed(job: dict) -> bool:
+    return bool(job.get("pass_wait") or job.get("refine") or job.get(AWAITING))
+
+
+def prompts_to_write() -> bool:
+    """Whether a prompt of a queued call is still the language model's to write, or being
+    written: on a shared card every prompt is written before the pictures start."""
+    with _lock:
+        return any(job["state"] == WRITING
+                   or (job["state"] == QUEUED and _prompt_needed(job)
+                       and _thread_of(job) not in _held)
+                   for job in _jobs.values())
+
+
+def pictures_running() -> int:
+    with _lock:
+        return sum(1 for job in _jobs.values()
+                   if job["state"] == RUNNING and _lane_of(job) == FORGE)
+
+
+def pictures_ready() -> int:
+    """The pictures the lane can make without another word from the language model: the one
+    running, and each queued one whose prompt is written and whose earlier calls are over
+    or are such pictures too."""
+    with _lock:
+        ready = set()
+        for job in sorted((job for job in _jobs.values() if _lane_of(job) == FORGE),
+                          key=lambda one: (one["created"], int(one.get("run") or 1),
+                                           int(one.get("step") or 0))):
+            if job["state"] == RUNNING:
+                ready.add(job["id"])
+            elif (job["state"] == QUEUED and not _prompt_needed(job)
+                    and _thread_of(job) not in _held):
+                earlier = [_jobs.get(one)
+                           for one in job["siblings"][:max(int(job["step"]) - 1, 0)]]
+                if all(one is None or one["state"] in OVER or one["id"] in ready
+                       for one in earlier):
+                    ready.add(job["id"])
+        return len(ready)
+
+
+def _write_first_locked(queued: list) -> None:
+    """On a card shared with the language model, the prompts the lane would have written
+    one before each picture are all written ahead of it (:func:`_write_ahead`)."""
+    for job in queued:
+        if job.get("refine") and not (job.get("reroll") or job.get("pass_wait")
+                                      or job.get(AWAITING)):
+            job[AHEAD] = True
+            _ensure_ahead_locked(job)
+
+
 def _lane(lane: str) -> None:
+    import mc_card_queue
+
+    with mc_card_queue.lane_thread():
+        _lane_loop(lane)
+
+
+def _lane_loop(lane: str) -> None:
+    import mc_card_queue
+
     while True:
         try:
+            if _waits_for_the_llm(lane):
+                time.sleep(mc_card_queue.POLL_SECONDS)
+                continue
             job = _next(lane)
         except Exception:
             logger.warning("Model Chain: Conversation+'s %s lane could not choose a job", lane,
@@ -1934,6 +2018,9 @@ def _next(lane: str) -> dict | None:
     pass itself (:func:`_work`). A job whose input was never made ends here."""
     import mc_llm_sessions as sessions
 
+    import mc_card_queue
+
+    shared = lane == FORGE and mc_card_queue.shares()
     with _lock:
         _load()
         # The thread on screen first; a thread whose work waits for another's message
@@ -1944,7 +2031,13 @@ def _next(lane: str) -> dict | None:
                          and _thread_of(job) not in _held),
                         key=lambda job: (_thread_of(job) != screen, job["created"],
                                          int(job.get("run") or 1), job["step"]))
+        if shared:
+            _write_first_locked(queued)
         for job in queued:
+            if shared and job.get(AHEAD) and job.get("refine"):
+                writer = _ahead.get(_root(job))
+                if writer is not None and writer.is_alive():
+                    continue
             if job.get("pass_wait"):
                 roller = _rollers.get(_root(job))
                 if roller is not None and roller.is_alive():
@@ -4191,9 +4284,15 @@ def _read_ahead(key) -> None:
     one a result; a re-roll's giving back that is waiting is not replaced
     (mc_llm_cache_update.schedule)."""
     try:
+        import mc_card_queue
         import mc_llm_conversation_ops as ops
 
-        if ops.rewarm(key):
+        if mc_card_queue.was_put_aside():
+            if pictures_ready() <= 0 and ops.bring_back(key):
+                logger.info("Model Chain: the pictures are done; the language model is started "
+                            "again and reads the conversation, so the next message starts at "
+                            "once")
+        elif ops.rewarm(key):
             logger.info("Model Chain: a Conversation+ reply's results are written; its "
                         "conversation is read again so the next message reads only itself")
     except Exception:

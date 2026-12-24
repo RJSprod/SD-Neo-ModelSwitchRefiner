@@ -37,6 +37,7 @@ reloading it somewhere else.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 import os
@@ -641,6 +642,11 @@ def negotiate(configuration: Config | None = None,
         )
 
     described = gguf if gguf is not None else mc_gguf.describe(configuration.model)
+    if not getattr(_view, "name", "") and image_yields(configuration):
+        return _negotiate_a_turn(configuration, described, reclaim=reclaim,
+                                 already_ours=already_ours, extra_reserve=extra_reserve,
+                                 vision=vision, expert_floor=expert_floor, context=context,
+                                 draft=draft)
     wanted = _requested_placement(configuration, described, already_ours, context=context,
                                   draft=draft)
     notes: list[str] = []
@@ -2027,6 +2033,95 @@ def image_card_reserve(configuration: Config, reserve: int) -> int:
     return reserve if shares_the_image_card(card_of(configuration), configuration) else 0
 
 
+_view = threading.local()
+"""Which card a negotiation on this thread is pricing: ``"turn"`` for the whole of it, with
+the image model out of the way, ``"beside"`` for what the image model leaves."""
+
+
+class _seen_as:
+    """Price every placement on this thread by one view of the image card (:data:`_view`)."""
+
+    def __init__(self, view: str):
+        self.view = view
+
+    def __enter__(self):
+        self.was = getattr(_view, "name", "")
+        _view.name = self.view
+        return self
+
+    def __exit__(self, *exc):
+        _view.name = self.was
+        return False
+
+
+def image_yields(configuration: "Config | None") -> bool:
+    """Whether a request placed now may have the image model's card for its turn
+    (:mod:`mc_card_queue`): the two take turns there, and this is not a prompt the running
+    generation is itself waiting for, which goes on fitting around that generation's plan."""
+    if configuration is None or getattr(_view, "name", "") == "beside":
+        return False
+    try:
+        import mc_card_queue
+
+        return (not mc_broker.inside_host_job() and mc_card_queue.enabled()
+                and mc_card_queue.on_image_card(configuration))
+    except Exception:
+        logger.debug("Model Chain: could not ask whether the image card is shared by turns",
+                     exc_info=True)
+        return False
+
+
+def _image_held(card: int | None) -> int:
+    """VRAM the image model gives back when it leaves ``card`` for the language model."""
+    try:
+        return max(int(mc_broker.held_bytes(
+            mc_broker.FAMILY_IMAGE, card=card if card is not None else mc_broker.ANY_CARD)), 0)
+    except Exception:
+        return 0
+
+
+BESIDE_CONTEXT = 32768
+"""An Automatic context this long, beside the image model, is no reason to move it."""
+
+
+def _as_good(beside: "Negotiation", turn: "Negotiation") -> bool:
+    """Whether the placement beside the image model runs as fast as the one with the card to
+    itself: every block, expert and draft where that one has them, and no short context."""
+    if beside.refusal is not None:
+        return False
+    one, two = beside.placement, turn.placement
+    return (one.on_gpu and one.gpu_layers == two.gpu_layers
+            and one.cpu_expert_layers == two.cpu_expert_layers and one.draft == two.draft
+            and one.context >= min(two.context, BESIDE_CONTEXT))
+
+
+def _negotiate_a_turn(configuration: "Config", gguf, **asked) -> "Negotiation":
+    """The placement for the language model's turn on the image card: beside the image model
+    where that costs no speed, so nothing has to move, else with the card to itself."""
+    with _seen_as("turn"):
+        turn = negotiate(configuration, gguf, **asked)
+    with _seen_as("beside"):
+        beside = negotiate(configuration, gguf, **asked)
+    return beside if _as_good(beside, turn) else turn
+
+
+def _clear_the_image_card(configuration: "Config", negotiated: "Negotiation", vision: bool,
+                          reserve: int) -> int:
+    """Move the image model off the card when this placement needs the room it holds."""
+    if negotiated.estimate is None or not negotiated.placement.on_gpu:
+        return 0
+    needed = (negotiated.estimate.total_bytes + projector_bytes(configuration, vision)
+              + mc_broker.safety_margin_bytes() + max(int(reserve), 0))
+    try:
+        import mc_memory
+
+        return mc_memory.image_gives_way(needed, "the language model's turn on its card")
+    except Exception:
+        logger.warning("Model Chain: the image model could not be moved for the language "
+                       "model", exc_info=True)
+        return 0
+
+
 def _spendable(already_ours: int = 0, card: int | None = None, *,
                image_budget: bool = True, configuration: "Config | None" = None) -> int:
     """What this placement may actually spend, which is not the same as what is free.
@@ -2058,7 +2153,15 @@ def _spendable(already_ours: int = 0, card: int | None = None, *,
     With no plan published -- LLM Studio writing a prompt with no generation
     behind it -- this is exactly :func:`_free_vram`, which is the behaviour
     every path had before plans existed.
+
+    Where the language model and the image model take turns on the card
+    (:func:`image_yields`) it is the whole card: what is free, what this server holds and
+    what the image model holds, which leaves before the start. No plan caps it -- the
+    picture has the card to itself in its own turn.
     """
+    if image_yields(configuration):
+        return max(_wangp_ceiling(_free_vram(already_ours, card) + _image_held(card), card,
+                                  configuration), 0)
     free = _wangp_ceiling(_free_vram(already_ours, card), card, configuration)
     if not image_budget:
         # LLM priority, on the card the user gave it priority on. The plan's
@@ -6090,6 +6193,17 @@ class _Working:
     signature: tuple
 
 
+def _say_up() -> None:
+    """Tell the card's queue the language model is back (:mod:`mc_card_queue`)."""
+    try:
+        import mc_card_queue
+
+        mc_card_queue.llm_is_up()
+    except Exception:
+        logger.debug("Model Chain: could not note that the language model is back",
+                     exc_info=True)
+
+
 @dataclass(frozen=True)
 class _RefusedUpgrade:
     """An upgrade that did not start, and what has to change before it is tried again.
@@ -6151,11 +6265,66 @@ def _unreturned(counted: int, before_stop: int, card) -> int:
     return max(counted - max(now - int(before_stop), 0), 0)
 
 
+_glance = threading.local()
+
+
+@contextlib.contextmanager
+def glancing():
+    """The runtimes read for a page being drawn, on this thread, without waiting for one.
+
+    A model's whole start holds its runtime's lock, up to minutes for a large file, and
+    so did every reading the Setup makes: the tab opened on what it had last shown and
+    nothing in it moved until the load was over (2026-12-24: "the UI chugs in this
+    tab"). Inside this, a reading waits :data:`CLIENT_NOW_SECONDS` for a held lock, once,
+    and is then taken as it stands. Yields the answer to "was anything held", for the
+    page to say so. For drawing only: nothing decided inside may start, stop or place."""
+    outer = getattr(_glance, "missed", None)
+    _glance.missed = missed = set() if outer is None else outer
+    try:
+        yield lambda: bool(missed)
+    finally:
+        _glance.missed = outer
+
+
+class _RuntimeLock:
+    """A runtime's lock: an ``RLock``, but for a page being drawn (:func:`glancing`)."""
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._held = threading.local()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        return self._lock.acquire(blocking, timeout)
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def __enter__(self):
+        missed = getattr(_glance, "missed", None)
+        if missed is None:
+            taken = self._lock.acquire()
+        else:
+            taken = self._lock.acquire(blocking=False) or (
+                id(self) not in missed and self._lock.acquire(timeout=CLIENT_NOW_SECONDS))
+            if not taken:
+                missed.add(id(self))
+        stack = getattr(self._held, "stack", None)
+        if stack is None:
+            stack = self._held.stack = []
+        stack.append(taken)
+        return self
+
+    def __exit__(self, *_exc):
+        if self._held.stack.pop():
+            self._lock.release()
+        return False
+
+
 class Runtime:
     """One managed llama-server, placed by the broker and reclaimable by it."""
 
     def __init__(self, residency_key: str = "", roles: tuple = ()):
-        self._lock = threading.RLock()
+        self._lock = _RuntimeLock()
         self._process = None
         self._signature: tuple | None = None
         self._identity: tuple | None = None
@@ -6515,9 +6684,16 @@ class Runtime:
         sentence while there is no ffmpeg, and a warm server started before
         ffmpeg was installed is started again with it, once (:meth:`_lacks_video`).
         """
-        from prompt_master.inference.device_detection import CPU_DEVICE, NO_OFFLOAD
-        from prompt_master.inference.service import CPU_READY_TIMEOUT, GPU_READY_TIMEOUT
+        if not image_reclaim:
+            # Defined never to displace the image model, whoever's turn it is.
+            with _seen_as("beside"):
+                return self._serve(needs_vision, reserve, cancel, image_reclaim, needs_video,
+                                   context)
+        return self._serve(needs_vision, reserve, cancel, image_reclaim, needs_video, context)
 
+    def _serve(self, needs_vision: bool, reserve: int, cancel, image_reclaim: bool,
+               needs_video: bool, context: int):
+        """:meth:`client`, on the view of the card it chose."""
         if needs_video:
             needs_vision = True
             _require_ffmpeg()
@@ -6647,8 +6823,10 @@ class Runtime:
             # promises to move nothing and is relied on for that by the
             # estimator -- what it does here is find more free VRAM than it
             # would have found a moment ago, and place against that.
-            _make_room_for_the_llm(configuration, counted, vision, reserve,
-                                   allowed=image_reclaim)
+            turn = image_yields(configuration)
+            if not turn:
+                _make_room_for_the_llm(configuration, counted, vision, reserve,
+                                       allowed=image_reclaim)
 
             negotiated = negotiate(configuration, already_ours=counted, vision=vision,
                                    extra_reserve=reserve,
@@ -6736,6 +6914,9 @@ class Runtime:
                 _refuse_uma_shortfall(configuration, negotiated)
                 if negotiated.refusal is not None:
                     raise negotiated.refusal
+                if turn:
+                    # With the old server gone and before the new one measures the card.
+                    _clear_the_image_card(configuration, negotiated, vision, reserve + penalty)
                 try:
                     process, observed, offload, seen = self._launch(configuration, placement,
                                                                     projector, launched)
@@ -6888,6 +7069,8 @@ class Runtime:
             # it is recorded on *this runtime*, so a second server on a second
             # card cannot inherit or overwrite the boundary (section 8.3).
             self._note_placement()
+            self._placed_for_a_turn = turn
+            _say_up()
             # After the declaration, never before it: the watch reads the card
             # and subtracts what is ours, and a server it has not been told
             # about yet would be counted as WanGP growing.
@@ -6895,6 +7078,9 @@ class Runtime:
             prepared = self._client(configuration)
             _prime_prompt_cache(prepared)
             return prepared
+
+    _placed_for_a_turn = False
+    """Whether this server was placed with the image card to itself (:func:`image_yields`)."""
 
     def _refuse_upgrade(self, configuration: Config, identity: tuple | None,
                         placement: mc_llm_context.Placement, room: int,
@@ -7430,10 +7616,16 @@ class Runtime:
         # that should be placed in it -- but it runs inside a host job, so a
         # host-busy check reached first would decline for the whole generation.
         overspending = False
+        turns = image_yields(configuration)
+        if mc_broker.inside_host_job() and self._placed_for_a_turn:
+            # A prompt the running generation waits for: this server writes it and then
+            # leaves for the picture, so a smaller one started for it is only a second load.
+            return False
         try:
             import mc_plan
 
-            if mc_plan.current() is not None and self._plan_applies(configuration):
+            if (mc_plan.current() is not None and self._plan_applies(configuration)
+                    and not turns):
                 overspending = self._overspending(ours)
                 if not self._boundary_moved() and not overspending:
                     return False
@@ -7912,6 +8104,20 @@ class Runtime:
                               card=card)
         else:
             mc_broker.retire(self.residency_key)
+
+        hidden = 0
+        if card is not None and not uma:
+            if int(seen) >= 0:
+                hidden = max(int(observed) - int(seen), 0)
+            elif observed <= 0 and negotiated.placement.on_gpu \
+                    and negotiated.placement.gpu_layers != mc_llm_context.NO_LAYERS:
+                # Neither the reading nor llama.cpp's report said what it holds.
+                hidden = max(int(negotiated.estimate.resident_bytes), 0)
+        mc_broker.note_unseen(self.residency_key, hidden, card)
+        if hidden > 0:
+            logger.info("Model Chain: %sGPU %s's free reading does not see %.1f GB of this "
+                        "llama-server; it is counted as taken for every picture",
+                        self._said_for(), card, hidden / _GB)
 
         said = list(notes)
         if _dropped_the_card:
@@ -8653,6 +8859,8 @@ class Runtime:
         self._saved_caches = None
         self._video_dir = None
         mc_broker.retire(self.residency_key)
+        mc_broker.note_unseen(self.residency_key, 0)
+        self._placed_for_a_turn = False
         self._forget_placement_plan()
         if process is None:
             return
@@ -8877,7 +9085,7 @@ class RuntimeRegistry:
     """
 
     def __init__(self):
-        self._lock = threading.RLock()
+        self._lock = _RuntimeLock()
         self._runtimes: dict[tuple, Runtime] = {}
 
     # -- resolution ------------------------------------------------------- #

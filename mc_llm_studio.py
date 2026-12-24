@@ -46,6 +46,7 @@ the WebUI never knows.
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
@@ -261,28 +262,29 @@ def _build():
         # one in this bar, and the one Conversation draws in its own header.
         chips = [chip, conversation["chip"]]
 
-        mode.change(fn=_switch, inputs=[mode],
-                    outputs=views + [quick["quick_loaded"], shellbar, title] + sheets + chips,
-                    queue=False)
-        # The Setup is drawn again whenever it is shown: what runs, what fits
-        # and what is downloaded all change while another workspace is open.
-        mode.change(fn=mc_llm_setup_panel.on_refresh, inputs=[mode] + settings["where"],
-                    outputs=settings["full"], queue=False)
-        # A second handler on the same event rather than three more values out
-        # of _switch. MiniMax's gate has a component count that depends on
-        # whether the host's Gradio has a Timer, and threading a variable-length
-        # tail through a function that returns a fixed list is how a mode switch
-        # comes to write the runtime line into a banner.
-        mode.change(fn=minimax["on_mode"], inputs=[mode], outputs=minimax["gate"],
-                    queue=False)
-        # A third handler, writing nothing. The Forge Assistant hides its
-        # conversation section while this tab is showing Conversation -- the
-        # same conversation, twice on one screen, is two places to type into
-        # and one of them is wrong -- and the only way it can know is to be
-        # told. Published rather than polled, and it fails open: an event that
-        # cannot be sent leaves the panel showing a conversation it did not
-        # need to, which is a duplicate rather than a defect.
-        mode.change(fn=_publish_mode, inputs=[mode], outputs=[], queue=False)
+        # Shown by the page itself, the moment the choice lands: nothing the server has
+        # to say decides which workspace is on screen. The server's answer says the
+        # same again below, so a page whose script did not run ends up right too.
+        surfaces = mc_llm_overlays.components(SHEETS + mc_llm_overlays.closes(SHEETS))
+        mode.change(fn=None, inputs=[mode], js=_show_workspace_js(len(surfaces)),
+                    outputs=views + [shellbar, title] + surfaces)
+        # And one event for what the server knows, not four (ui.together; docs/07
+        # §95.6): the runtime line and the chips; MiniMax's gate, whose number of
+        # parts depends on whether the host's Gradio has a Timer; the Setup, drawn
+        # again whenever it is shown, because what runs, what fits and what is
+        # downloaded all change while another workspace is open; and the word to every
+        # open page. The Forge Assistant hides its conversation section while this tab
+        # is showing Conversation -- the same conversation, twice on one screen, is two
+        # places to type into and one of them is wrong -- and the only way it can know
+        # is to be told. That fails open: an event that cannot be sent leaves the panel
+        # showing a conversation it did not need to.
+        ui.together(
+            mode.change,
+            (_switch, [mode],
+             views + [quick["quick_loaded"], shellbar, title] + sheets + chips),
+            (minimax["on_mode"], [mode], minimax["gate"]),
+            (_publish_mode, [mode], []),
+            (mc_llm_setup_panel.on_refresh, [mode] + settings["where"], settings["full"]))
 
         # Toggles, not openers. A menu that can only open is a menu you cannot
         # dismiss from the button you opened it with, and on a desktop that
@@ -429,7 +431,10 @@ def _chip_words(label: str | None = None) -> str:
 
     if label:
         return f"\u25cc {label}"
-    state = mc_llm_runtime.runtime.status()
+    with mc_llm_runtime.glancing() as held:
+        state = mc_llm_runtime.runtime.status()
+        if held():
+            return "\u25cc Loading"
     if not state["configured"]:
         return "\u26a0 Not set up"
     return "\u25cf Loaded" if state["running"] else "\u25cb Unloaded"
@@ -462,6 +467,18 @@ def _initial_mode() -> str:
 
     stored = mc_llm_state.preferences().get("mode", "prompt")
     return stored if stored in [value for _, value in MODES] else "prompt"
+
+
+def _show_workspace_js(sheets: int) -> str:
+    """:func:`_switch`'s answer that needs no server, for the page to give itself: which
+    workspace shows, whether the shell bar does, its title, and the sheets closed."""
+    names = json.dumps([value for _, value in MODES])
+    titles = json.dumps({value: _mode_title(value) for _, value in MODES})
+    return ("(chosen) => { const shown = (on) => ({__type__: 'update', visible: on}); "
+            f"const names = {names}; const titles = {titles}; "
+            "return [...names.map((name) => shown(name === chosen)), "
+            "shown(chosen !== 'chat'), titles[chosen] || '', "
+            f"...Array.from({{length: {sheets}}}, () => shown(false))]; }}")
 
 
 def _switch(chosen):

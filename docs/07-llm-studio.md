@@ -9893,3 +9893,90 @@ random-weight model and draft of the same two architectures: the flags were take
 drafted (none accepted, as random weights would have it), a reply came back, and the start with
 the draft given up named no draft file. **Not run:** the real weights, any Windows or CUDA
 build, a picture, the draft's real speed, and IQ3_S on the Intel GPU.
+
+## 95. One card, two models, one queue; and what a press costs the page (24 December 2026)
+
+The user: "I was running LLM on my 3090 and i noticed that if i try to run an image, it is not
+smartly leaving memory! ... it is never acceptable to spill over into system ram for image
+generation! and i want full speed or fastest LLM. I need model switch to work in that
+scenario. Also the UI is super slow!"; then "The goal is for our extension to manage the queue,
+and load / unload vram to allow for my request in best order till queue is empty".
+
+### 95.1 Why a picture spilled
+
+§63's reading, from the other side. The driver on that machine never takes llama-server off the
+card's free figure. The language model's side has allowed for it since 2026-12-08
+(`Runtime.counted_bytes`); `mc_memory.free_vram_bytes`, which is Forge's `get_free_memory`, did
+not. `make_vram_room` read 22.7 GB, said nothing had to leave, and Forge loaded 14 GB beside an
+18.5 GB server. Three more: Img2Img asked for no room at all; after the first picture
+`_spendable` capped the model at what the image plan left, LLM priority or not, so it ran slow;
+and nothing decided an order.
+
+### 95.2 The reading
+
+`_record` files what the reading did not see (`mc_broker.note_unseen`: observed less seen, by
+card), `_stop_locked` forgets it. `free_vram_bytes` takes it off, and answers 1 rather than 0,
+which every caller reads as "could not be asked". `mc_card_queue.install` takes it off Forge's
+own `get_free_memory` for the image card. Forge's `--pynvml` counts other processes itself, and
+twice on a card whose reading saw them: there torch is asked instead. The language model's side
+goes on reading `device_free_vram_bytes`, uncorrected, with `counted_bytes`.
+
+### 95.3 Room, in both directions
+
+`image_starts(p)` runs in `before_process` on both tabs, after the Voice Box's gate and once a
+job (again if the model has had the card since): it waits for a reply on the image card without
+a limit, then asks `make_vram_room` for the whole job at the checkpoint the job runs with, a
+macro's own included. It does so on *Share* too. A generation whose own prompt is written first
+(`writer_first`) leaves that to the net: `free_memory` is wrapped, and what Forge still lacks
+after its own freeing comes from the model (`_forge_needs`), then the reading is waited for
+(`settle`). The extension's own moves use the unwrapped function (`_host_free_memory`), and a
+request over `UNLOADS` is Forge unloading, not loading.
+
+`_negotiate_a_turn` prices the model twice, beside the image model and with the card to itself,
+and takes the first where it is as good: every block, expert and draft the other has, and no
+context under 32,768 where the other's is longer. For the second, `image_gives_way` moves the
+whole image model, since Forge samples a model moved in part from system RAM. A prompt the
+running generation waits for is priced beside it as before, and never restarts a server placed
+for a turn.
+
+### 95.4 The order
+
+`mc_card_queue` keeps whose card it is. `image_waits` holds Conversation+'s next picture while
+it is the model's turn and a request waits, runs or is about to come (`ops.at_work`,
+`prompts_to_write`); `llm_waits_for` holds a request while it is the pictures' turn and one could
+be made now (`pictures_ready`, and Forge's own queue). The side that has the card never waits, so
+the two cannot wait for each other. Announced work counts for `SOFT_SECONDS` (20). The picture
+lane's own prompts never wait for the lane. On a shared card every call's prompt is written ahead
+(`_write_first_locked`). Reading ahead gives way to every picture. A Generate pressed on a tab
+is Forge's own job: it waits for the reply being written and no more.
+
+After the last picture `_read_ahead` starts the model again and reads the thread
+(`ops.bring_back`), if it had left.
+
+### 95.5 Share
+
+Setup's **The LLM and pictures on one card** (`model_chain_llm_image_card`). Share is the old
+placement. The reading, `image_starts` and the net stay.
+
+### 95.6 What a press costs the page
+
+Measured on real Gradio 4.40 with 3,900 components, which is about what Forge has: each update
+goes over every component, about 90 ms, and an event is an update as it goes out and as it lands.
+A change of workspace was four events and the Conversation pop-up eleven.
+
+- `ui.together` joins views drawn from one press into one event. A view that fails leaves its own
+  parts and is in the log. The pop-up is two events, what follows a thread or a character one.
+- A workspace is shown by the page itself (`_show_workspace_js`), and one event brings what the
+  server knows: 410 ms to 195 ms there, and nothing the server waits for delays it.
+- `mc_llm_runtime.glancing`: a model's start holds its runtime's lock to the end, and every
+  reading the Setup makes waited for it. A page being drawn waits 0.25 s, once, and says *The
+  model is being loaded or moved.*
+- The device list is the last one known, asked for again behind it (`_ask_again`): it was
+  nvidia-smi, the OS and a llama.cpp build after every minute elsewhere.
+- A Setup that takes over a second to draw says in the log where the time went.
+
+### 95.7 What was run
+
+`tests/test_card_queue.py` and `tests/test_llm_page_cost.py`; the tests before run under Share,
+which `tests/conftest.py` sets unless a test is marked `card_turns`. **Not run:** a GPU, Windows,
+a real Forge or llama-server, or the user's machine.

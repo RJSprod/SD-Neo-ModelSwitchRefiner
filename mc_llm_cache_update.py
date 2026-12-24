@@ -114,6 +114,10 @@ RESTORE_WAITING = "Waiting for the conversation to come back after the re-rollâ€
 """What a reply waiting for that update says."""
 """The pages' quiet line while the update reads, before how far it has got."""
 
+BACK = "The pictures are done: bringing the language model backâ€¦"
+"""The line of the reading that starts the language model again after it left its card for
+pictures (:mod:`mc_card_queue`)."""
+
 RENDER_TIMEOUT = 15.0
 
 PROBE = "."

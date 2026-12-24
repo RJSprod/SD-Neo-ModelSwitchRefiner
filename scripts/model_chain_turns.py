@@ -35,6 +35,7 @@ and these can run in either order.
 
 from __future__ import annotations
 
+import mc_card_queue
 import mc_lora_ram
 import mc_plus_forge
 import mc_turns
@@ -57,6 +58,13 @@ class ScriptModelChainTurns(scripts.Script):
         except Exception:
             errors.report("Model Chain: the card's turn check failed; generating anyway",
                           exc_info=True)
+        # The language model on this card finishes its reply and leaves room for the
+        # whole picture, before anything of the picture is loaded (mc_card_queue).
+        try:
+            mc_card_queue.image_starts(p)
+        except Exception:
+            errors.report("Model Chain: could not clear the card for this picture; "
+                          "generating anyway", exc_info=True)
         # Before the host reloads the model and parses the prompt's networks
         # (manage_model_and_prompt_cache runs right after this hook): a blob
         # the prompt would change is dropped here, so the host reads the
