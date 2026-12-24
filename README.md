@@ -6318,7 +6318,9 @@ character's Conversation+ threads on the pop-over -- the starred first, then the
 the head's list has them -- each with when it last changed, under a box that finds one by
 the words of its title. Each row shows up to two pictures of what the thread made last
 (2026-12-23): the first of each of its two newest replies that made any, a video's first
-frame marked ▶, never a picture you attached. The list opens at once as the room last read
+frame marked ▶, never a picture you attached. An
+old thread shows its own as long as their files are there, though the records of its cards
+are gone (2026-12-24). The list opens at once as the room last read
 it, pictures included, and is read again behind that
 ([docs/28 §104](docs/28-conversation-plus.md)). A tap on a title or on its pictures opens it
 (*Open now* marks the one you are on); the

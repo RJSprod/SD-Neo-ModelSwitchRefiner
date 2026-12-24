@@ -6859,6 +6859,15 @@ Nothing is saved for it: the conversation's file says which jobs each reply has,
 jobs, which are in memory, say what they made. A saved pair would have to be put right at
 every Again, Retry, delete, branch and version; this cannot be behind.
 
+**An old thread's** (2026-12-24: "my very old threads don't have an image, can we initialize
+it?"). The newest 2,000 jobs keep a record (`MAX_KEPT`); past that a job's pictures are still on
+disk, under its id, and its reply still names it. `samples` read the records alone, so an old
+thread had none. A job with no record is now looked for by name (`_left_of`, `_left`): its
+pictures, or the first frame kept of its video, and `small` serves either. Where the replies
+shown have nothing left at all, the thread's own numbers say what else was made in it
+(`mc_plus.made_in`). Nothing is written, so there is nothing to initialize: the next opening of
+the list has them. A video that never had a first frame kept has none to show.
+
 ### 104.2 At once
 
 - **The server.** The list parsed every conversation of the character whole, twice, at each

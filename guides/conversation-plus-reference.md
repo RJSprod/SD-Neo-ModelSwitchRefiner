@@ -1630,7 +1630,7 @@ The sentences of `@object.info`, `@object.info.attach` and `@forge.lora` apply t
 
 - Starred threads come first, then the newest. A box at the top, "Find a thread by its title", keeps the threads whose title holds every word typed.
 - Each row: a star, the title, when it changed ("Changed today 14:05", "yesterday", "3 Dec", "3 Dec 2025"), **Open now** on the one the room is on, **Rename** and **Delete**.
-- Up to 2 pictures: the first from each of the 2 newest replies that made any, else one's first 2. Videos: their first frame. Never the user's attachments.
+- Up to 2 pictures: the first from each of the 2 newest replies that made any, else one's first 2. Videos: their first frame. Never the user's attachments. An old thread shows its own while their files are still there.
 - Tap a title or the pictures to open that thread in the room.
 - The star keeps a thread at the top. Tap it again to take the star off.
 - **Rename** changes the title in place. Enter, Ctrl+Enter or **Save** saves it. Escape or **Cancel** keeps the old title. Then:

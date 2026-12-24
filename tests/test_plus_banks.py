@@ -346,6 +346,74 @@ class TestAThreadsPictures:
         chats.save(conversation)
         assert self.shown() == ["j%016x/1?small=1" % 0]
 
+    def test_an_old_threads_are_found_with_no_record_of_their_jobs(self, store):
+        """2026-12-24: "my very old threads don't have an image"."""
+        self.replied(store, 1, 3)
+        mc_plus_jobs._jobs.clear()          # what MAX_KEPT does to the oldest
+        assert self.shown() == ["j%016x/1?small=1" % 1, "j%016x/1?small=1" % 0]
+        (mc_plus_jobs.outputs_root() / ("j%016x-1.png" % 0)).unlink()
+        assert self.shown() == ["j%016x/1?small=1" % 1, "j%016x/2?small=1" % 1]
+
+    def test_an_old_picture_is_served_with_no_record(self, store):
+        from PIL import Image
+
+        self.replied(store, 1)
+        mc_plus_jobs._jobs.clear()
+        where = mc_plus_jobs.outputs_root() / ("j%016x-1.png" % 0)
+        Image.new("RGB", (900, 600), "red").save(where)
+        found, kind = api.output("j%016x" % 0, 1, small=True)
+        assert kind == "image/jpeg" and Image.open(found).size[0] < 900
+        assert api.output("j%016x" % 0, 2, small=True) is None
+        (mc_plus_jobs.outputs_root().parent / "other.1.first.jpg").write_bytes(b"not a job's")
+        assert api.output("../other", 1, small=True) is None
+
+    def test_an_old_video_shows_the_first_frame_kept_of_it(self, store):
+        self.replied(store, 1, kind="video", on_disk=False)
+        job_id = "j%016x" % 0
+        first = mc_plus_jobs.outputs_root() / mc_plus_jobs.first_name(job_id, 1)
+        first.parent.mkdir(parents=True, exist_ok=True)
+        first.write_bytes(b"jpeg")
+        mc_plus_jobs._jobs.clear()
+        assert api.threads({"character": "Ada"})[1]["listed"][0]["pictures"] == [
+            {"kind": "video", "number": 0, "url": mc_plus_jobs.output_url(job_id, 1) + "?small=1"}]
+        assert api.output(job_id, 1, small=True) == (first, "image/jpeg")
+
+    def test_replies_with_nothing_left_give_way_to_what_the_thread_ever_made(self, store):
+        """A reply said another way since, or its message taken out."""
+        chats, conversation = self.replied(store, 1, 1, 1)
+        key = store_module.Key(character="Ada", thread_id=conversation.identifier)
+        mc_plus.number_pictures(key, ["ab/mine.jpg", *("plus:j%016x:1" % at for at in range(3))])
+        assert self.shown() == ["j%016x/1?small=1" % 2, "j%016x/1?small=1" % 1]
+        for at in (0, 1):
+            (mc_plus_jobs.outputs_root() / f"j{at:016x}-1.png").rename(
+                mc_plus_jobs.outputs_root() / f"j{at:016x}-2.png")
+        mc_plus.number_pictures(key, ["plus:j%016x:2" % at for at in (0, 1)])
+        # One reply still has its picture: the thread's others are not put beside it.
+        assert self.shown() == ["j%016x/1?small=1" % 2]
+        for at in (0, 1):
+            (mc_plus_jobs.outputs_root() / f"j{at:016x}-2.png").rename(
+                mc_plus_jobs.outputs_root() / f"j{at:016x}-1.png")
+        conversation.extra.pop(mc_plus.JOBS_KEY)
+        chats.save(conversation)
+        assert self.shown() == ["j%016x/1?small=1" % 2, "j%016x/1?small=1" % 1]
+        mc_plus_jobs._jobs.clear()
+        (mc_plus_jobs.outputs_root() / ("j%016x-1.png" % 2)).unlink()
+        assert self.shown() == ["j%016x/1?small=1" % 1, "j%016x/1?small=1" % 0]
+
+    def test_the_threads_numbers_are_read_once_for_a_whole_list(self, store, monkeypatch):
+        _chats, made = threads(store, titles=("one", "two", "three"))
+        for conversation in made:
+            plus("Ada", conversation)
+        read, own = [], mc_plus._read
+        monkeypatch.setattr(mc_plus, "_read", lambda: read.append(1) or own())
+        mc_plus.threads_of("Ada")
+        others = len(read)
+        numbered = {}
+        for conversation in made:
+            mc_plus.made_in(store_module.Key(character="Ada", thread_id=conversation.identifier),
+                            numbered)
+        assert len(read) == others + 1
+
     def test_a_picture_made_since_the_thread_was_read_is_there_at_once(self, store):
         """What a job made reaches no conversation's file: the list is not behind it."""
         self.replied(store, 1, 0)

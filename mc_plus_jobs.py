@@ -562,13 +562,18 @@ SAMPLES = 2
 """How many pictures a thread's row in Threads… shows of it."""
 
 
-def samples(replies, most: int = SAMPLES) -> list:
+def samples(replies, most: int = SAMPLES, made_here=None) -> list:
     """A few of the pictures and videos ``replies`` made -- each a reply's job ids, the
     newest reply first -- for a thread's row (2026-12-23: "the last 2 messages, first
     image on each of the replies"): the first of each of the newest replies that made
     any, then, where fewer did than ``most``, the next ones of those same replies.
     ``[{kind, number, url}]``, ``url`` the small copy; a picture whose file is gone is
-    passed over. Read from the jobs in memory, so it is never behind them."""
+    passed over. Read from the jobs in memory, so it is never behind them.
+
+    A job past :data:`MAX_KEPT` has no record any more, and its pictures are found by name
+    (2026-12-24: "my very old threads don't have an image"). Where the replies shown have
+    nothing left, ``made_here()`` -- the records of all the thread ever numbered, newest
+    first -- says what else was made in it."""
     _load()
     most = max(int(most), 0)
     made = []
@@ -580,9 +585,13 @@ def samples(replies, most: int = SAMPLES) -> list:
         fresh = [job_id for job_id in ids if job_id not in seen]
         seen.update(fresh)
         with _lock:
-            outputs = [(job_id, index, dict(output)) for job_id in fresh if job_id in _jobs
-                       for index, output in enumerate(_jobs[job_id].get("outputs") or [], start=1)
-                       if isinstance(output, dict)]
+            known = {job_id: [dict(output) if isinstance(output, dict) else None
+                              for output in _jobs[job_id].get("outputs") or []]
+                     for job_id in fresh if job_id in _jobs}
+        outputs = [(job_id, index, output) for job_id in fresh
+                   for index, output in (enumerate(known[job_id], start=1) if job_id in known
+                                         else _left_of(job_id, most))
+                   if output is not None]
         shown = []
         for job_id, index, output in outputs:
             if len(shown) >= most:
@@ -594,7 +603,39 @@ def samples(replies, most: int = SAMPLES) -> list:
                           "url": output_url(job_id, index) + "?small=1"})
         if shown:
             made.append(shown)
+    if not made and made_here is not None:
+        for record in made_here():
+            match = OUTPUT_RECORD.match(str(record or ""))
+            if len(made) >= most:
+                break
+            if match is None:
+                continue
+            job_id, index = match.group(1), int(match.group(2))
+            found = _left(job_id, index)
+            if found is not None:
+                made.append([{"kind": found[0], "number": 0,
+                              "url": output_url(job_id, index) + "?small=1"}])
     return ([shown[0] for shown in made] + [item for shown in made for item in shown[1:]])[:most]
+
+
+def _left(job_id: str, index: int):
+    """``(kind, path)`` of what is on disk of a job's output, whether or not the job has a
+    record: its picture, or the first frame kept of its video; None for neither."""
+    record = f"{OUTPUT_PREFIX}{job_id}:{int(index)}"
+    found = output_file(record)
+    if found is not None:
+        return "image", found
+    if OUTPUT_RECORD.match(record):
+        first = outputs_root() / first_name(job_id, index)
+        if first.is_file():
+            return "video", first
+    return None
+
+
+def _left_of(job_id: str, most: int) -> list:
+    """The first ``most`` outputs on disk of a job that has no record: ``[(n, output)]``."""
+    found = [(index, _left(job_id, index)) for index in range(1, max(int(most), 0) + 1)]
+    return [(index, {"kind": left[0]}) for index, left in found if left is not None]
 
 
 def busy(key=None) -> bool:
@@ -3967,8 +4008,17 @@ def small(job_id: str, index: int):
     first time it is asked for, kept beside it and gone with it -- or None. A video's is
     its first frame (:func:`_first_frame`), what its card and the @video list show for it,
     or None when that cannot be read: never the video itself (2026-12-24). A picture that
-    cannot be read, and an animated GIF, are answered whole by :func:`served`."""
+    cannot be read, and an animated GIF, are answered whole by :func:`served`. Where the
+    job has no record any more, or WanGP no longer has the video, what is left on disk of
+    it is answered (:func:`_left`)."""
     found = served(job_id, index)
+    if found is None:
+        left = _left(job_id, index)
+        if left is None:
+            return None
+        if left[0] == "video":
+            return left[1], "image/jpeg"
+        found = (left[1], "image/png")
     if found is not None and found[1] != "image/png":
         first = _first_frame(job_id, index, found[0])
         return first if first is not None or found[1] != "image/gif" else found

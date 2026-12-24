@@ -1046,6 +1046,7 @@ def threads(query: dict) -> tuple:
     ids = mc_plus.threads_of(character)
     mine = set(ids)
     listed = []
+    numbered = {}
     for thread in service.threads(character):
         if thread.get("thread_id") not in mine:
             continue
@@ -1053,7 +1054,8 @@ def threads(query: dict) -> tuple:
         listed.append({"thread_id": thread["thread_id"], "title": thread.get("title") or "",
                        "updated": thread.get("updated") or 0, "pinned": bool(thread.get("pinned")),
                        "revision": revision, "family": thread.get("family") or thread["thread_id"],
-                       "pictures": _samples(replies)})
+                       "pictures": _samples(replies, lambda thread_id=thread["thread_id"]: mc_plus.made_in(
+                           _key(character, thread_id), numbered))})
     return 200, {"ok": True, "threads": ids, "listed": listed}
 
 
@@ -1086,11 +1088,11 @@ def _about(character, thread) -> tuple:
         return None, []
 
 
-def _samples(replies) -> list:
+def _samples(replies, made_here) -> list:
     import mc_plus_jobs
 
     try:
-        return mc_plus_jobs.samples(replies)
+        return mc_plus_jobs.samples(replies, made_here=made_here)
     except Exception:
         logger.debug("Model Chain: a thread's pictures could not be read for its row", exc_info=True)
         return []
