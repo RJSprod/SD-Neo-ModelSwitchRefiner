@@ -7022,3 +7022,34 @@ Tests: `tests/test_plus_versions_page.py` (what is asked for and when, a second 
 comes, full screen, a save, the keyboard, one with no first frame, one gone),
 `tests/test_plus_jobs.py` (kept as it is made, read once, never the video in its place). Not
 run against a real WanGP or on the user's machine.
+
+## 108. A message's guides counted by the window, and a full context said as one (2026-12-24)
+
+The user, with a card that said *The reply reached its length limit before this call was
+finished ... Raise Reply length*: "what happened here?" Their logs: a 16,384-token context (the
+full-speed length on the 3090, chosen that evening), prompts of 16,309 and 16,102 tokens, so 75
+and 282 tokens left to write in. Raising Reply length changed nothing, and the check after two
+of the replies was refused by llama-server as longer than the context.
+
+- **What was not counted.** `ops._capture` worked the window out, then put the guides after the
+  message (`mc_plus.with_guides`): about 2,700 tokens. After a reply, `_look_ahead` counted
+  neither them nor the notes in play, so it left the window where it was.
+- **The window's `carried`** (`mc_llm_window.plan`, `lookahead`; texts, through
+  `ops._windowed`): the guides at Send, read before the window now; `_next_carries` after a
+  reply -- the notes in play, and the longer of the guides the last message had and those of the
+  pinned macro and the macros in use (`mc_plus.next_guides`, which logs nothing); and for the
+  refine pass and a re-roll their question, or the reply's words with their guides
+  (`_reply_guides`). The step is a quarter of what is left beside it: of the whole room, a small
+  context would drop everything but the last exchange.
+- **Which limit it was.** llama-server says `length` for both. What a run may write is the
+  smaller of its `max_tokens` and what its prompt left of the context, so the context ended it
+  when prompt and `max_tokens` together pass it (`mc_llm_sessions._filled`, the event's
+  `filled`, `Operation.filled`). `FILLED_CALL`, `FILLED_PROMPT` and `FILLED_REPLY` say it, the
+  last for a reply that called nothing, which the check is no longer asked about: its question
+  would not fit. The log says the prompt's length and what it left.
+
+Not counted still: the guide of a macro the model chooses in the middle of a reply (§90), which
+nothing knows before it is chosen, and what `@deepvision`'s rounds add.
+
+Tests: `tests/test_plus_context_room.py`. Not run with a real llama-server or on the user's
+machine.

@@ -578,13 +578,19 @@ def _cut(spent: list, front: int, fixed: int, target: float, last: int) -> tuple
 
 
 def plan(history, window: Window, counter, fixed: int, context_size: int,
-         reply_limit: int, every_picture: bool = False, ahead: int = 0) -> Plan:
+         reply_limit: int, every_picture: bool = False, ahead: int = 0,
+         carried: int = 0) -> Plan:
     """Where this request's window starts, and what it costs.
 
     ``fixed`` is what every request in the thread sends besides its messages:
     the system prompt with the summary and the emotion, and an instruction.
     ``ahead`` is room kept for a message that is not in ``history`` yet
-    (:func:`lookahead`). The window starts where it is kept; only when it no
+    (:func:`lookahead`). ``carried`` is what goes with your message for this
+    request alone, besides its words: in a Conversation+ thread the macros'
+    how-to-prompt guides and BBox's rules (2026-12-24: 3,100 tokens of them went
+    uncounted, and a 16,384-token context left a reply 75). It counts, and the
+    step is taken from what is left beside it, or a small context would drop the
+    whole conversation to make a quarter free. The window starts where it is kept; only when it no
     longer fits does it move -- far enough that it fills ``1 - STEP`` of the
     room -- and never past your last message.
     """
@@ -593,10 +599,12 @@ def plan(history, window: Window, counter, fixed: int, context_size: int,
     room = max(context - kept, 1)
     front = start_of(window, history)
     spent = costs(history, counter, every_picture, start=front, sight=window.sight)
-    total = fixed + sum(spent[front:])
+    carried = max(int(carried or 0), 0)
+    total = fixed + carried + sum(spent[front:])
     moved = False
     if total + ahead > room:
-        front, total = _cut(spent, front, fixed + ahead, room * (1 - STEP),
+        front, total = _cut(spent, front, fixed + carried + ahead,
+                            carried + (room - carried) * (1 - STEP),
                             last_kept(history))
         total -= ahead
         moved = front != start_of(window, history)
@@ -605,11 +613,14 @@ def plan(history, window: Window, counter, fixed: int, context_size: int,
 
 
 def lookahead(history, window: Window, counter, fixed: int, context_size: int,
-              reply_limit: int, every_picture: bool = False) -> Plan:
+              reply_limit: int, every_picture: bool = False, carried: int = 0) -> Plan:
     """:func:`plan` after a reply: would your next message still fit? If not, the
-    window moves now -- before you have written it."""
-    return plan(history, window, counter, fixed, context_size, reply_limit, every_picture,
-                ahead=allowance(history, counter))
+    window moves now -- before you have written it. ``carried``: what the next
+    message is expected to bring with it, which the plan's total leaves out."""
+    found = plan(history, window, counter, fixed, context_size, reply_limit, every_picture,
+                 ahead=allowance(history, counter), carried=carried)
+    found.total -= max(int(carried or 0), 0)
+    return found
 
 
 def keep_latest(history, window: Window, counter, keep_tokens: int,

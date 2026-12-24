@@ -1256,12 +1256,21 @@ def _conversation(request: ChatRequest, cancel: Cancellation, retried: bool = Fa
             gpu.release()
             yield Event(CANCELLED, text)
             return
+        ended = {"finish": finish["reason"]} if finish.get("reason") else None
         if finish.get("reason") == LENGTH_FINISH:
-            logger.info("Model Chain: a reply reached its length limit (%s tokens) before it "
-                        "ended", f"{int(request.max_tokens or 0):,}")
+            filled = _filled(request, read)
+            if filled:
+                ended["filled"] = filled
+                logger.info("Model Chain: the conversation filled the model's context (%s "
+                            "tokens) before a reply ended: its prompt was %s of them, which "
+                            "left %s for the reply", f"{filled:,}", f"{int(read['total']):,}",
+                            f"{max(filled - int(read['total']), 0):,}")
+            else:
+                logger.info("Model Chain: a reply reached its length limit (%s tokens) before "
+                            "it ended", f"{int(request.max_tokens or 0):,}")
         gpu.release()
         # ``data["finish"]``: why it ended, where the server said.
-        yield Event(DONE, text, data={"finish": finish["reason"]} if finish.get("reason") else None)
+        yield Event(DONE, text, data=ended)
     except Exception as exc:
         gpu.release()
         if not retried and not cancel.is_set() and _stepped_aside(began):
@@ -1284,6 +1293,32 @@ def finish_of(event) -> str:
     """Why a run ended, as its ``DONE`` event says (:func:`_conversation`), or ``""``."""
     data = getattr(event, "data", None)
     return str(data.get("finish") or "") if isinstance(data, dict) else ""
+
+
+def filled_of(event) -> int:
+    """The model's context, in tokens, for a run that ended because it was full
+    (:func:`_filled`), or 0: one its own limit ended, or that ended by itself."""
+    data = getattr(event, "data", None)
+    try:
+        return int(data.get("filled") or 0) if isinstance(data, dict) else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _filled(request: ChatRequest, read) -> int:
+    """The context a run that ended with ``length`` ran in, when that is what ended it and
+    not its own limit: llama-server gives one word for both, and what a run can write is
+    the smaller of its limit and what its prompt left of the context. 0 when its limit was
+    the smaller, or nothing said how long the prompt was."""
+    try:
+        context = int(_runtime_for("").runtime.context_for(
+            int(getattr(request, "context", 0) or 0)))
+        prompt = int((read or {}).get("total") or 0)
+        limit = int(request.max_tokens or 0)
+    except Exception:
+        logger.debug("Model Chain: could not say which limit ended a reply", exc_info=True)
+        return 0
+    return context if prompt and context and prompt + limit > context else 0
 
 
 def _last_reading(report, before):
