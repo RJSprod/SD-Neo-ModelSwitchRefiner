@@ -4087,6 +4087,7 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
         import mc_llm_deep_vision as deep
         import mc_llm_media
         import mc_llm_sessions as sessions
+        import mc_llm_thinking
         from prompt_master.core.models import draw_seed
 
         # @deepvision is Conversation+'s (2026-12-15): elsewhere it is a word.
@@ -4121,6 +4122,10 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
         if wire and wire[-1].get("role") == "assistant":
             tail = [wire.pop()]
         deadline = time.monotonic() + DEEP_LIMIT_SECONDS
+        # The reply's own effort, not thought about: with thinking off its questions had
+        # another first line, and a thread that thinks was read whole for them and whole
+        # again for its reply (2026-12-24).
+        thinking = mc_llm_thinking.silent(getattr(request, "thinking", None))
 
         def ask(messages, fields):
             fields, tokens = _deep_fields(fields)
@@ -4128,7 +4133,8 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
                 messages=messages, needs_vision=True, needs_video=request.needs_video,
                 max_tokens=tokens, seed=draw_seed(),
                 temperature=CHECK_TEMPERATURE, top_p=CHECK_TOP_P,
-                conversation=request.conversation, prefilled=True, fields=fields)
+                conversation=request.conversation, prefilled=True, thinking=thinking,
+                fields=fields)
             answer, failure, _why = _ask_check(operation, asking, deadline)
             return answer, failure
 
@@ -5369,9 +5375,12 @@ def _short(text) -> str:
 
 def _check_request(operation: Operation, text: str, catalog, schema: bool = True):
     """The check's request: the wire the reply was written from, the reply, and the
-    question -- prefilled, so its slot is not saved over the conversation's."""
+    question -- prefilled, so its slot is not saved over the conversation's, and asked
+    with the reply's own effort and no thinking, so that llama-server reads only what
+    follows the prompt (:func:`mc_llm_thinking.silent`)."""
     import mc_plus
     import mc_llm_sessions as sessions
+    import mc_llm_thinking
     from prompt_master.core.models import draw_seed
 
     request = operation.request
@@ -5386,6 +5395,7 @@ def _check_request(operation: Operation, text: str, catalog, schema: bool = True
         messages=wire, needs_vision=request.needs_vision, needs_video=request.needs_video,
         max_tokens=mc_plus.CHECK_TOKENS, seed=draw_seed(), temperature=CHECK_TEMPERATURE,
         top_p=CHECK_TOP_P, conversation=request.conversation, prefilled=True,
+        thinking=mc_llm_thinking.silent(getattr(request, "thinking", None)),
         fields=mc_plus.check_format(catalog) if schema else {}, purpose="check")
 
 

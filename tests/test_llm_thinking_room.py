@@ -200,6 +200,83 @@ class TestANoteIsNotThoughtAbout:
         assert found.max_tokens == max(notes.NOTE_TOKENS, made_notes.TOKENS_EACH)
 
 
+class TestAQuestionBesideAReplyIsReadOnce:
+    """2026-12-24: deep vision's questions before a reply, and the question after one that
+    called no macro, were asked with thinking off. Qwen4 writes the effort on its prompt's
+    first line, so a thread that thinks was read whole for them, and whole again for what
+    came next. They are asked with the reply's own effort now, and not thought about."""
+
+    SILENT = dict(HIGH, reasoning_budget_tokens=0)
+
+    def deep(self, monkeypatch, own, answers=("{\"looks\": []}", "")):
+        """The requests deep vision asks before the reply to a message, and the reply's."""
+        import mc_llm_deep_vision as deep
+
+        asked = []
+
+        def ask_check(operation, request, deadline):
+            asked.append(request)
+            return (*answers, "")
+
+        def rounds(wire, choices, recipe, ask, **_given):
+            ask([*wire, {"role": "user", "content": "What to look at?"}], {"one": 1})
+            ask([*wire, {"role": "user", "content": "A layout."}], {"max_tokens": 4096})
+            return [*wire, {"role": "user", "content": "Now reply."}], \
+                deep.Record(recipe=recipe, looks=1)
+
+        monkeypatch.setattr(deep, "rounds", rounds)
+        monkeypatch.setattr(deep, "candidates", lambda *given: ["a picture"])
+        monkeypatch.setattr(ops, "_spatial_session", lambda *given: None)
+        monkeypatch.setattr(ops, "_advance", lambda *given, **more: None)
+        monkeypatch.setattr(ops, "_ask_check", ask_check)
+        said = "@deepvision look"
+        found = types.SimpleNamespace(key=("Ada", "one"), deep_vision=None,
+                                      request=sessions.ChatRequest(
+            messages=[{"role": "user", "content": said}], conversation="Ada/one",
+            thinking=own))
+        ops._deep_vision(found, {"plus": {"plus": True}, "history": [
+            types.SimpleNamespace(role="user", text=said)]})
+        return asked, found.request
+
+    def test_deep_visions_questions_keep_the_replys_effort(self, monkeypatch):
+        own = dict(HIGH)
+        asked, reply = self.deep(monkeypatch, own)
+        assert [request.thinking for request in asked] == [self.SILENT, self.SILENT]
+        assert reply.thinking == own == HIGH, "the reply itself still thinks"
+        assert reply.messages[-1]["content"] == "Now reply."
+        # Nothing is added to their lengths, or to the fields each brought.
+        assert [request.max_tokens for request in asked] == [1024, 4096]
+        assert [request.fields for request in asked] == [{"one": 1}, {}]
+
+    def test_a_thread_that_does_not_think_asks_them_as_it_did(self, monkeypatch):
+        asked, _reply = self.deep(monkeypatch, {})
+        assert [request.thinking for request in asked] == [{}, {}]
+
+    @pytest.mark.parametrize("schema", [True, False])
+    def test_so_does_the_question_after_a_reply_that_called_nothing(self, schema):
+        for own, sent in ((dict(HIGH), self.SILENT), ({}, {})):
+            request = sessions.ChatRequest(messages=QUESTION, conversation="Ada/one",
+                                           thinking=own)
+            found = ops._check_request(types.SimpleNamespace(request=request), "On it!", [],
+                                       schema=schema)
+            assert found.thinking == sent
+            assert request.thinking == own
+
+    def test_what_llama_server_is_sent_has_the_replys_first_line(self, serving, placed):
+        """The effort and the template's switch, which are what Qwen4's first line is
+        written from, are the reply's on the wire too."""
+        client = serving(Thinker())
+        question = reply(thinking=dict(self.SILENT), answer=0, max_tokens=1024,
+                         prefilled=True, fields={"response_format": {"type": "json_schema"}})
+        events_of(question)
+        events_of(reply())
+        first, second = (call["fields"] for call in client.calls)
+        for key in ("reasoning_effort", "chat_template_kwargs"):
+            assert first[key] == second[key] == HIGH[key]
+        assert first["reasoning_budget_tokens"] == 0 < second["reasoning_budget_tokens"]
+        assert first["response_format"] == {"type": "json_schema"}
+
+
 class TestASummaryKeepsItsRoom:
     def test_the_thinking_before_it_leaves_it_its_own_length(self, serving, monkeypatch):
         seen = {}

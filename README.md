@@ -5083,6 +5083,12 @@ the box's alone: it never opens the message's row of actions.
 - **Notes are not thought about.** A picture's note, what deep vision's looks
   showed, a video's description and a note of what a macro made are written at
   once after a reply that thought, so its pictures do not wait for them.
+- **Nor are the questions beside a reply.** What **@deepvision** asks before a
+  reply, and the question whether something was to be made after a reply that
+  called no macro, are asked at the thread's own Thinking level and answered at
+  once. The conversation is read once for them and the reply. (Until 2026-12-24
+  they were asked with Thinking off, which starts the prompt differently, so a
+  thread that thinks was read whole for them and whole again for what followed.)
 
 The thinking is kept with the reply in the thread. It is never part of the
 answer: copying a reply, Send to Voice Box and Voice Chat's speech read only the
