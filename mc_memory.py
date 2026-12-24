@@ -1131,6 +1131,26 @@ def evict_for_rebake(unet) -> int:
     return max(after - before, 0)
 
 
+def image_held_bytes() -> int:
+    """What the image model's leaving gives the card back: its weights, and the blocks
+    PyTorch keeps around them, which are nobody else's until they are released.
+
+    The weights alone were 1.6 GB short on the user's 3090 (2026-12-24: 15.5 GB resident,
+    17.1 GB back), so the language model was placed with the experts of five blocks in system
+    RAM and stopped for a larger placement by the next message. 0 with nothing resident: what
+    is still held then does not leave with the model."""
+    resident = resident_vram_bytes()
+    if resident <= 0:
+        return 0
+    try:
+        import torch
+        from backend import memory_management
+
+        return max(resident, int(torch.cuda.memory_reserved(memory_management.get_torch_device())))
+    except Exception:
+        return resident
+
+
 def spilled_vram_bytes() -> int:
     """PyTorch allocations the driver has placed outside the card's own memory, or 0.
 
@@ -3981,6 +4001,24 @@ def _pass_requirement(target_name: str, modules, width: int, height: int, patche
     return size + _attainable_headroom(size, width, height, batch)
 
 
+def picture_bytes(name: str, modules=None, width: int = 0, height: int = 0,
+                  batch: int = 1) -> int:
+    """VRAM one pass on ``name`` needs in all, as :func:`make_vram_room` prices it: weights as
+    measured where they are loaded or were, else read off the files, and its activations."""
+    patchers = _loaded_target_patchers(name)
+    if patchers:
+        return _pass_requirement(name, modules, width, height, patchers, batch)
+    try:
+        import mc_plan
+
+        weights = int(mc_plan.measured_weights(name, modules))
+    except Exception:
+        weights = 0
+    if weights > 0:
+        return pass_bytes_from_weights(weights, width, height, batch)
+    return vram_required_bytes(name, modules, width, height, batch)
+
+
 def _remember_measured_weights(name: str, modules, size: int) -> None:
     """Tell the plan what this checkpoint really weighs. Never raises."""
     try:
@@ -4200,6 +4238,12 @@ def make_vram_room(target_name: str, modules=None, width: int = 0, height: int =
 
     if free <= 0:
         return 0  # cannot query VRAM; leave the host's own management alone
+
+    if free + FIT_TOLERANCE_BYTES < needed and _llm_stays_beside():
+        # The language model is staying, so the blocks PyTorch has finished with are the
+        # first room there is.
+        release_cached_vram()
+        free = free_vram_bytes()
 
     if free + FIT_TOLERANCE_BYTES >= needed:
         if moving is None:
@@ -5001,13 +5045,22 @@ def release_vram(needed_bytes: int, reason: str = "") -> int:
 
 
 def _llm_takes_turns() -> bool:
-    """Whether the language model and the image model take turns on one card
-    (:mod:`mc_card_queue`): it then leaves for a picture by plan, which is no miss of the
-    image plan's arithmetic and teaches it no lower ceiling."""
+    """Whether the language model's room on the image card is :mod:`mc_card_queue`'s to
+    give, by turns or side by side: it then leaves for a picture by plan, which is no miss
+    of the image plan's arithmetic and teaches it no lower ceiling."""
     try:
         import mc_card_queue
 
-        return mc_card_queue.shares()
+        return mc_card_queue.shares() or mc_card_queue.beside()
+    except Exception:
+        return False
+
+
+def _llm_stays_beside() -> bool:
+    try:
+        import mc_card_queue
+
+        return mc_card_queue.side_by_side() and mc_card_queue.llm_bytes() > 0
     except Exception:
         return False
 

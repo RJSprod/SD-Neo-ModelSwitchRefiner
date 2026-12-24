@@ -298,6 +298,30 @@ class _Gpu:
             return False
         return domain.conflicts_with(mc_broker.image_execution_domain())
 
+    def _blocked_by_a_picture(self, domain, ours: bool) -> bool:
+        """:meth:`_blocked_by_the_image_job`, but for a language model that works beside the
+        image model on their card (*Side by side*, :mod:`mc_card_queue`): it waits for no
+        picture, except to be loaded -- then for the one being made, and the next waits for it.
+        """
+        if ours:
+            return False
+        if not mc_card_queue.beside(self.role):
+            return self._blocked_by_the_image_job(domain)
+        if self._is_loaded():
+            mc_card_queue.loads(self, False)
+            return False
+        mc_card_queue.loads(self)
+        return mc_card_queue.picture_inside()
+
+    def _is_loaded(self) -> bool:
+        """Whether this request finds its server up as it is to be, with nothing to load."""
+        try:
+            return bool(_runtime_for(self.role).runtime.settled(self.context))
+        except Exception:
+            logger.debug("Model Chain: could not ask whether the model is loaded",
+                         exc_info=True)
+            return False
+
     @staticmethod
     def _blocked_by_a_guest(domain, ours: bool) -> str:
         """What speech guest this turn waits for on its card, or ``""``.
@@ -376,10 +400,14 @@ class _Gpu:
         if not background and not mc_broker.inside_host_job():
             # So that pictures on the same card know somebody waits (mc_card_queue).
             mc_card_queue.llm_waiting(self)
+        taken = False
         try:
-            return (yield from self._turn(background))
+            taken = yield from self._turn(background)
+            return taken
         finally:
             mc_card_queue.llm_waiting(self, False)
+            if not taken:
+                mc_card_queue.loads(self, False)
 
     def _reads_ahead(self) -> bool:
         """Whether this is a conversation read ahead rather than anything asked for: it
@@ -397,7 +425,7 @@ class _Gpu:
                 return False
             ours = mc_broker.inside_host_job()
             domain = self._domain()
-            if not ours and self._blocked_by_the_image_job(domain):
+            if self._blocked_by_a_picture(domain, ours):
                 # Named only when the name adds something. On the ordinary
                 # single-card machine "image generation" is the whole truth and
                 # "image generation on an unidentified GPU" is alarming prose
@@ -438,10 +466,13 @@ class _Gpu:
                 if again != domain:
                     self.release()
                     continue
-                if ((ours or not self._blocked_by_the_image_job(again))
+                if (not self._blocked_by_a_picture(again, ours)
                         and not self._blocked_by_a_guest(again, ours)):
                     if not ours and mc_card_queue.shares(self.role):
                         mc_card_queue.llm_has_card()
+                    elif not ours and mc_card_queue.beside(self.role):
+                        # Until the runtime has said there is nothing to load, or loaded it.
+                        mc_card_queue.loads(self)
                     return True
                 self.release()
                 continue
@@ -507,6 +538,7 @@ class _Gpu:
         with self._releasing:
             workload, self._workload = self._workload, None
             self._held = None
+        mc_card_queue.loads(self, False)
         if workload is not None:
             workload.__exit__(None, None, None)
 
@@ -2006,8 +2038,11 @@ def apart_from_images(role: str = "") -> bool:
     card, the Intel GPU or the processor -- so a picture can be drawn while a reply is
     written (``mc_llm_conversation_ops._EarlyCalls``): the image plan says nothing about
     it (:meth:`mc_llm_runtime.Runtime._plan_applies`). False when that cannot be read,
-    as a card that cannot be told apart is the image card there. Never raises."""
+    as a card that cannot be told apart is the image card there. True too where the two
+    work side by side on one card (:func:`mc_card_queue.beside`). Never raises."""
     try:
+        if mc_card_queue.beside(role):
+            return True
         runtime = _runtime_for(role).runtime
         applies = getattr(runtime, "_plan_applies", None)
         if not callable(applies):

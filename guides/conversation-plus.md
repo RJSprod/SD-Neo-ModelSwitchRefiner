@@ -293,17 +293,24 @@ its macros make, left to right.
 
 ## One card for the chat and the pictures
 
-- If your language model runs on the same card as Forge, the two take turns.
-  Each has the whole card, so pictures never spill into system RAM and the chat
-  runs at full speed. If both fit, both stay.
+- Your language model and Forge can run on the same card. **⚙** Settings has two
+  ways, under **The LLM and pictures on one card**. LLM Studio's Setup has the
+  same choice. Pictures never spill into system RAM with either.
+- **Switch** is what you start with. The model has the whole card and writes at
+  full speed. It leaves for the pictures and comes back. If both fit, both stay.
+- **Side by side** keeps both on the card at once. The model writes more slowly,
+  and nothing waits. Each picture starts while the reply is still being written.
+- Side by side, a picture that needs more room waits for the reply. Then the
+  model leaves for it and comes back smaller.
+
+With **Switch**:
+
 - All the prompts are written first. Then all the pictures are made. Then
   messages you sent meanwhile are answered.
 - A picture waiting says *Waiting for the language model to finish on this
   card*. A message waiting says how many pictures are queued before it.
 - When the pictures are done, the model comes back by itself: *The pictures are
   done: bringing the language model back…*.
-- To change this, open LLM Studio's Setup and choose **Share** under **The LLM
-  and pictures on one card**.
 
 ## Another thread waits for yours
 

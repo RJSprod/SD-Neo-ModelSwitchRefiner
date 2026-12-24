@@ -2074,10 +2074,42 @@ def image_yields(configuration: "Config | None") -> bool:
 def _image_held(card: int | None) -> int:
     """VRAM the image model gives back when it leaves ``card`` for the language model."""
     try:
-        return max(int(mc_broker.held_bytes(
+        held = max(int(mc_broker.held_bytes(
             mc_broker.FAMILY_IMAGE, card=card if card is not None else mc_broker.ANY_CARD)), 0)
+        if held <= 0:
+            return 0
+        import mc_memory
+
+        return max(held, int(mc_memory.image_held_bytes()))
     except Exception:
         return 0
+
+
+def beside_image(configuration: "Config | None") -> bool:
+    """Whether this placement stays beside the image model on its card, both working at the
+    same time (*Side by side*, :mod:`mc_card_queue`)."""
+    if configuration is None:
+        return False
+    try:
+        import mc_card_queue
+
+        return mc_card_queue.side_by_side() and mc_card_queue.on_image_card(configuration)
+    except Exception:
+        logger.debug("Model Chain: could not ask whether the image card is worked on side by "
+                     "side", exc_info=True)
+        return False
+
+
+def _beside_room(already_ours: int, card: int | None) -> int:
+    """What the card has for the language model beside pictures, whether one is being made or
+    not: all of it that is ours to share out, less what a picture needs
+    (:func:`mc_card_queue.picture_room`). A ceiling the user typed holds here too."""
+    import mc_card_queue
+    import mc_plan
+
+    room = _free_vram(already_ours, card) + _image_held(card) - mc_card_queue.picture_room()
+    ceiling = mc_plan.custom_cap_bytes()
+    return min(room, ceiling) if ceiling > 0 else room
 
 
 BESIDE_CONTEXT = 32768
@@ -2106,12 +2138,22 @@ def _negotiate_a_turn(configuration: "Config", gguf, **asked) -> "Negotiation":
 
 
 def _clear_the_image_card(configuration: "Config", negotiated: "Negotiation", vision: bool,
-                          reserve: int) -> int:
-    """Move the image model off the card when this placement needs the room it holds."""
+                          reserve: int, beside: bool = False) -> int:
+    """Move the image model off the card when this placement needs the room it holds.
+
+    ``beside``: working side by side, which it needs only when Forge holds more than one
+    picture does -- a second checkpoint, or encoders kept from the last. The next picture
+    loads what it needs again; one being made is never touched."""
     if negotiated.estimate is None or not negotiated.placement.on_gpu:
         return 0
     needed = (negotiated.estimate.total_bytes + projector_bytes(configuration, vision)
               + mc_broker.safety_margin_bytes() + max(int(reserve), 0))
+    if beside:
+        import mc_card_queue
+
+        if mc_card_queue.picture_inside():
+            return 0
+        needed += mc_card_queue.SPARE - mc_broker.safety_margin_bytes()
     try:
         import mc_memory
 
@@ -2158,7 +2200,16 @@ def _spendable(already_ours: int = 0, card: int | None = None, *,
     (:func:`image_yields`) it is the whole card: what is free, what this server holds and
     what the image model holds, which leaves before the start. No plan caps it -- the
     picture has the card to itself in its own turn.
+
+    Where they work side by side (:func:`beside_image`) it is what pictures leave, whatever
+    is loaded at this instant. A picture's price holds the global margin already, so the one
+    the negotiation takes off is given back here, but for :data:`mc_card_queue.SPARE`.
     """
+    if beside_image(configuration):
+        import mc_card_queue
+
+        room = _beside_room(already_ours, card) + mc_broker.safety_margin_bytes()
+        return max(_wangp_ceiling(room - mc_card_queue.SPARE, card, configuration), 0)
     if image_yields(configuration):
         return max(_wangp_ceiling(_free_vram(already_ours, card) + _image_held(card), card,
                                   configuration), 0)
@@ -5010,6 +5061,11 @@ are not worth ten seconds of anybody's time.
 MINIMUM_LAYER_GAIN = 4
 """Blocks a restart must move regardless of how few the model has in total."""
 
+MINIMUM_EXPERT_GAIN = 2
+"""Blocks whose experts a restart must bring back to the card. One is what a few hundred
+megabytes of drift in the card's free reading comes to, and the restart is fifteen seconds
+and the conversation read again."""
+
 CONTEXT_UPGRADE_FRACTION = 0.25
 """How much more context has to be available before a running server is replaced.
 
@@ -5673,7 +5729,7 @@ def _worth_restarting(current: mc_llm_context.Placement, wanted: mc_llm_context.
     spilled_here = _spilled_experts(current, total_layers)
     spilled_there = _spilled_experts(wanted, total_layers)
     if spilled_there != spilled_here:
-        return spilled_there < spilled_here
+        return spilled_here - spilled_there >= MINIMUM_EXPERT_GAIN
     if (wanted.draft and wanted.draft_model is not None and not current.draft
             and int(wanted.context) >= int(current.context)):
         # The draft model a fuller card had no room for, at no cost in context.
@@ -6116,6 +6172,10 @@ def _calibration_reading(observed: int, offload: "Offload | None", projector: in
         return measured
     return max(measured, reported + max(int(observed) - free, 0))
 
+
+CUDA_CONTEXT_BYTES = 3 * _GB // 4
+"""What a process's own CUDA context takes on a card, in no report of its buffers (0.74 GB on
+the user's 5090, 2026-12-06)."""
 
 OVERSPEND_TOLERANCE = 256 * 1024 * 1024
 """How far above its allowance a running server may sit before it is re-placed.
@@ -6735,6 +6795,10 @@ class Runtime:
             # Room for an image generation is room on the image card, and a
             # server anywhere else takes none of it -- see image_card_reserve.
             reserve = image_card_reserve(configuration, reserve)
+            beside = beside_image(configuration)
+            if beside:
+                # The room pictures need is out of what may be spent already.
+                reserve = 0
 
             # Which mechanism this request can use, before anything is measured
             # and before anything is stopped. A forced accelerator that is
@@ -6824,7 +6888,7 @@ class Runtime:
             # estimator -- what it does here is find more free VRAM than it
             # would have found a moment ago, and place against that.
             turn = image_yields(configuration)
-            if not turn:
+            if not turn and not beside:
                 _make_room_for_the_llm(configuration, counted, vision, reserve,
                                        allowed=image_reclaim)
 
@@ -6910,13 +6974,29 @@ class Runtime:
                     placement = negotiated.placement
                     launched = _plan_for(plan, negotiated)
                     signature = _signature_of(configuration, projector, placement, launched)
-                going_back = False
+                returning, going_back = going_back, False
                 _refuse_uma_shortfall(configuration, negotiated)
                 if negotiated.refusal is not None:
                     raise negotiated.refusal
-                if turn:
+                if turn or beside:
                     # With the old server gone and before the new one measures the card.
-                    _clear_the_image_card(configuration, negotiated, vision, reserve + penalty)
+                    cleared = _clear_the_image_card(configuration, negotiated, vision,
+                                                    reserve + penalty, beside)
+                    if turn and cleared > 0 and not returning:
+                        # The card as it is now, not as it was reckoned to be with the image
+                        # model gone: placed on the reckoning, a server came up with a few
+                        # blocks' experts in system RAM and the next message stopped it.
+                        larger = negotiate(configuration,
+                                           already_ours=_unreturned(counted, before_stop, here),
+                                           extra_reserve=reserve + penalty, vision=vision,
+                                           expert_floor=expert_floor,
+                                           draft=_decodes_with_a_draft(plan))
+                        if larger.refusal is None and _covers(larger.placement, placement,
+                                                              _blocks_of(configuration)):
+                            negotiated, placement = larger, larger.placement
+                            launched = _plan_for(plan, negotiated)
+                            signature = _signature_of(configuration, projector, placement,
+                                                      launched)
                 try:
                     process, observed, offload, seen = self._launch(configuration, placement,
                                                                     projector, launched)
@@ -7616,6 +7696,22 @@ class Runtime:
         # that should be placed in it -- but it runs inside a host job, so a
         # host-busy check reached first would decline for the whole generation.
         overspending = False
+        beside = beside_image(configuration)
+        if beside:
+            import mc_card_queue
+
+            if mc_broker.inside_host_job() or mc_card_queue.picture_inside():
+                # Nothing is loaded beside a picture being made.
+                return False
+            counted = self._counted(ours)
+            room = (_beside_room(counted, card_of(configuration))
+                    - projector_bytes(configuration, vision))
+            if current.on_gpu and ours > room + OVERSPEND_TOLERANCE:
+                logger.info("Model Chain: re-placing llama-server — side by side, it holds "
+                            "%.1f GB where pictures leave it %.1f GB", ours / _GB,
+                            max(room, 0) / _GB)
+                self._why_outgrown = OUTGROWN_OVERSPEND
+                return True
         turns = image_yields(configuration)
         if mc_broker.inside_host_job() and self._placed_for_a_turn:
             # A prompt the running generation waits for: this server writes it and then
@@ -7624,7 +7720,9 @@ class Runtime:
         try:
             import mc_plan
 
-            if (mc_plan.current() is not None and self._plan_applies(configuration)
+            if beside:
+                pass  # What pictures leave does not change with the plan in force.
+            elif (mc_plan.current() is not None and self._plan_applies(configuration)
                     and not turns):
                 overspending = self._overspending(ours)
                 if not self._boundary_moved() and not overspending:
@@ -7876,6 +7974,12 @@ class Runtime:
         put bytes in the register that nothing is holding, and the image side
         would come looking for them.
         """
+        try:
+            import mc_card_queue
+
+            mc_card_queue.nothing_to_load()
+        except Exception:
+            logger.debug("Model Chain: could not say that nothing is loaded", exc_info=True)
         placement = self._placement
         if placement is not None and (not placement.on_gpu
                                       or getattr(placement, "uma", False)
@@ -7902,6 +8006,18 @@ class Runtime:
     def running(self) -> bool:
         with self._lock:
             return self._running
+
+    def settled(self, context: int = 0) -> bool:
+        """Whether a request finds this server up as it is to be, with nothing to load: what
+        decides, side by side, whether it waits for the picture being made
+        (:mod:`mc_card_queue`). A server moved to system RAM for a picture is not."""
+        with self._lock:
+            if (not self.running() or self._placement is None
+                    or not self._placement.on_gpu):
+                return False
+            configuration = sized(self.configuration(), context)
+            return self._identity == _identity(
+                configuration, self._wanted_projector(configuration, False))
 
     def serves(self, context: int = 0) -> bool:
         """Whether the running server is the start a request asking for ``context`` of
@@ -8109,6 +8225,14 @@ class Runtime:
         if card is not None and not uma:
             if int(seen) >= 0:
                 hidden = max(int(observed) - int(seen), 0)
+                if hidden > 0:
+                    # The report stood in for the reading, and it names the weights and the
+                    # cache. The rest is on the card as well: with it left out, Forge was
+                    # told of 1.9 GB more than there was beside a model that stays.
+                    hidden += (max(int(getattr(offload, "device_footprint_bytes", 0) or 0)
+                                   - int(observed), 0)
+                               + projector_bytes(configuration, self._projector is not None)
+                               + CUDA_CONTEXT_BYTES)
             elif observed <= 0 and negotiated.placement.on_gpu \
                     and negotiated.placement.gpu_layers != mc_llm_context.NO_LAYERS:
                 # Neither the reading nor llama.cpp's report said what it holds.

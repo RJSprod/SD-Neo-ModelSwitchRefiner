@@ -16938,6 +16938,28 @@ div.form > div.mc-lv-launch {
 }
 .mc-sheet-plus .mc-plus-spatial-row { min-height: 40px; }
 /* Note what macros make: one switch (docs/28 §83). */
+.mc-sheet-plus .mc-plus-card-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.mc-sheet-plus .mc-plus-card-choice {
+    flex: 1 1 9em;
+    min-height: 40px;
+    padding: 6px 14px;
+    font: inherit;
+    font-weight: 600;
+    color: inherit;
+    background: transparent;
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-radius: 8px;
+    cursor: pointer;
+}
+.mc-sheet-plus .mc-plus-card-choice[aria-checked="true"] {
+    color: var(--color-accent, inherit);
+    border-color: var(--color-accent, currentColor);
+    box-shadow: inset 0 0 0 1px var(--color-accent, currentColor);
+}
 .mc-sheet-plus .mc-plus-made-notes-row {
     display: flex;
     align-items: center;

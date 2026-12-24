@@ -88,8 +88,11 @@ class TestWhatTheCardReallyHasFree:
         with caplog.at_level(logging.INFO, logger="model_chain"):
             managed.client()
 
-        assert round(mc_broker.unseen_vram_bytes() / _GB, 1) == 17.5
-        assert "free reading does not see 17.5 GB" in caplog.text
+        named = max(managed.report.observed_bytes,
+                    managed.report.offload.device_footprint_bytes)
+        hidden = named + runtime.CUDA_CONTEXT_BYTES
+        assert round(named / _GB, 1) == 17.5 and mc_broker.unseen_vram_bytes() == hidden
+        assert f"free reading does not see {hidden / _GB:.1f} GB" in caplog.text
         managed.stop()
         assert mc_broker.unseen_vram_bytes() == 0
 
@@ -103,7 +106,10 @@ class TestWhatTheCardReallyHasFree:
         _writing_the_report(managed, monkeypatch, _log(tmp_path))
         managed.client()
         assert managed.report.seen_bytes == int(0.01 * _GB)
-        assert mc_broker.unseen_vram_bytes() == managed.report.observed_bytes - int(0.01 * _GB)
+        named = max(managed.report.observed_bytes,
+                    managed.report.offload.device_footprint_bytes)
+        assert mc_broker.unseen_vram_bytes() == (named - int(0.01 * _GB)
+                                                 + runtime.CUDA_CONTEXT_BYTES)
 
     def test_a_start_the_reading_saw_leaves_it_alone(self, one_card, placed, server, tmp_path,
                                                      monkeypatch):
@@ -238,13 +244,6 @@ class TestAPictureStarts:
         assert len(starting["room"]) == 1 and starting["room"][0][2] == 2
         assert queue.side() == queue.IMAGE
 
-    def test_on_share_too(self, starting):
-        """The fixture's default: how large the model may be is a choice, a picture in
-        system RAM is not."""
-        assert not queue.enabled()
-        queue.image_starts(job()[0])
-        assert starting["room"]
-
     def test_once_a_job(self, starting):
         p, _ = job()
         queue.image_starts(p)
@@ -352,7 +351,7 @@ class TestTheLanguageModelsTurn:
             assert runtime.negotiate(configuration).placement.context < runtime.BESIDE_CONTEXT
         assert runtime.negotiate(configuration).placement.context > runtime.BESIDE_CONTEXT
 
-    def test_on_share_it_fits_around_the_image_model(self, turn, monkeypatch):
+    def test_without_turns_it_fits_around_the_image_model(self, turn, monkeypatch):
         configuration, _ = turn
         monkeypatch.setattr(queue, "enabled", lambda: False)
         assert runtime.negotiate(configuration).placement.gpu_layers != ctx.ALL_LAYERS
@@ -696,8 +695,19 @@ class TestTheChoice:
         assert queue.enabled()
 
     @pytest.mark.card_turns
-    def test_share_is_kept(self, host, monkeypatch):
+    @pytest.mark.parametrize("stored", ["Share — the LLM fits around the image model", "share",
+                                        "Take turns — each has the card to itself when both "
+                                        "do not fit", ""])
+    def test_what_an_older_build_stored_is_switch(self, host, monkeypatch, stored):
+        """"share was no good": there is none, and nobody is left on it."""
         monkeypatch.setattr(mc_broker, "option",
-                            lambda name, default=None: dict(queue.MODES)[queue.SHARE]
+                            lambda name, default=None: stored
                             if name == queue.OPT_MODE else default)
-        assert not queue.enabled()
+        assert queue.enabled() and not queue.side_by_side()
+
+    @pytest.mark.parametrize("half", [0, 1])
+    def test_side_by_side_by_its_value_or_its_label(self, host, monkeypatch, half):
+        monkeypatch.setattr(mc_broker, "option",
+                            lambda name, default=None: queue.MODES[1][half]
+                            if name == queue.OPT_MODE else default)
+        assert queue.side_by_side() and not queue.enabled()

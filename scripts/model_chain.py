@@ -764,8 +764,8 @@ _LLM_STORED = {
         gr.Radio,
         {"choices": [label for _, label in mc_card_queue.MODES]},
     ).info(
-        "Taking turns, each has the whole card when both do not fit, and the work waiting "
-        "for each is done together so the card is swapped as rarely as it can be"
+        "Switch: each has the whole card for its turn, swapped as rarely as it can be. Side "
+        "by side: the LLM stays in the room pictures leave, slower, and nothing waits"
     ),
     mc_llm_paths.OPT_MODELS: shared.OptionInfo(
         "",
@@ -2913,7 +2913,11 @@ class ScriptModelChain(scripts.Script):
                 errors.report("Model Chain: could not warm up before generating",
                               exc_info=True)
 
-        mc_broker.await_idle(domain=image_domain)
+        # Side by side, the two work at the same time: what had to be waited for was, above
+        # (mc_card_queue.image_starts).
+        beside = mc_card_queue.side_by_side()
+        if not beside:
+            mc_broker.await_idle(domain=image_domain)
         # Claim VRAM ownership for the image family, on the image card. The
         # number is zero on purpose: in Hybrid mode a generation starting is
         # not a reason to move anything, so this does nothing at all, and the
@@ -2927,6 +2931,7 @@ class ScriptModelChain(scripts.Script):
         # this generation cannot reach (section 9.2).
         mc_broker.request_vram(mc_broker.FAMILY_IMAGE, 0,
                                reason="an image generation started", margin=0,
+                               exclusive_sweep=not beside,
                                card=image_card if image_card >= 0 else mc_broker.ANY_CARD)
 
         # Always reinstate a checkpoint we ourselves left swapped out, even when

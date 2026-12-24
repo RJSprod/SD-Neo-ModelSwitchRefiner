@@ -1402,8 +1402,8 @@ class TestTheValues:
         for name, option, value, written in (
                 ("residency_mode", mc_broker.OPT_MODE, mc_broker.MODE_EXCLUSIVE,
                  mc_broker.MODE_EXCLUSIVE),
-                ("image_card", mc_card_queue.OPT_MODE, mc_card_queue.SHARE,
-                 mc_card_queue.SHARE),
+                ("image_card", mc_card_queue.OPT_MODE, mc_card_queue.SIDE,
+                 mc_card_queue.SIDE),
                 ("release", mc_llm_runtime.OPT_RELEASE, mc_llm_runtime.RELEASE_SYSTEM_RAM,
                  mc_llm_runtime.RELEASE_SYSTEM_RAM),
                 ("wangp_mode", mc_wangp.OPT_MODE, mc_wangp.MODE_OFF, mc_wangp.MODE_OFF),
