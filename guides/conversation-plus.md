@@ -199,7 +199,7 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 - The conversation fills the room. Its buttons, switches, LLM Studio's **☰** and
   model chip sit in one top bar.
-- To show it, keep scrolling for a second: a finger held after a pull down,
+- To show it, keep scrolling for half a second: a finger held after a pull down,
   the wheel either way, or an arrow key. A flick shows nothing.
 - A new scroll forward hides it. Shown at the newest message, it stays until
   you scroll again.
@@ -290,6 +290,20 @@ its macros make, left to right.
 - Cards show in Conversation+, the Forge Assistant's panel and the WanGP studio.
 - A picture is set up as soon as the model names its macro. It starts as the
   call closes.
+
+## One card for the chat and the pictures
+
+- If your language model runs on the same card as Forge, the two take turns.
+  Each has the whole card, so pictures never spill into system RAM and the chat
+  runs at full speed. If both fit, both stay.
+- All the prompts are written first. Then all the pictures are made. Then
+  messages you sent meanwhile are answered.
+- A picture waiting says *Waiting for the language model to finish on this
+  card*. A message waiting says how many pictures are queued before it.
+- When the pictures are done, the model comes back by itself: *The pictures are
+  done: bringing the language model back…*.
+- To change this, open LLM Studio's Setup and choose **Share** under **The LLM
+  and pictures on one card**.
 
 ## Another thread waits for yours
 

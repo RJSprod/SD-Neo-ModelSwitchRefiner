@@ -373,6 +373,37 @@ def replying(besides: str = "") -> bool:
     return any(service.conversation_name(key) != str(besides or "") for key in keys)
 
 
+def at_work() -> bool:
+    """Whether the language model has conversation work under way or about to be asked for:
+    a reply not yet over, a Count between two of its replies, or what follows a reply
+    shown. What Conversation+'s pictures wait for on a card the two share
+    (:mod:`mc_card_queue`), so every swap of the card is worth making."""
+    if replying():
+        return True
+    with _guard:
+        if _counting[0] > 0:
+            return True
+    with _ready_guard:
+        return any(not found.done.is_set() for found in _ready.values())
+
+
+def bring_back(key: Key) -> bool:
+    """Start the language model again for ``key``'s thread and read it in, in the
+    background, after it left its card for the pictures that are done now
+    (:mod:`mc_card_queue`). A picture queued meanwhile goes first, and a message sent
+    meanwhile starts the model itself. Never raises."""
+    try:
+        import mc_llm_cache_update
+
+        ahead = {"ahead": lambda: _ahead_request(key)} if _plus_key(key) and not _learn(key) \
+            else {}
+        return mc_llm_cache_update.schedule(key, lambda: _thread_request(key),
+                                            said=mc_llm_cache_update.BACK, start=True, **ahead)
+    except Exception:
+        logger.debug("Model Chain: could not bring the language model back", exc_info=True)
+        return False
+
+
 def last_failure(key: Key, revision) -> dict | None:
     """The thread's newest reply, when it failed and the thread is as it left it.
 

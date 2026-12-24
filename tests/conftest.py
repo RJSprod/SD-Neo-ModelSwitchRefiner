@@ -897,6 +897,21 @@ def _forget_external_jobs():
 
 
 @pytest.fixture(autouse=True)
+def _the_card_as_the_older_tests_knew_it(request, monkeypatch):
+    """The language model and the image model take turns on one card since 2026-12-24
+    (``mc_card_queue``, docs/07 §95). The tests before it hold the sharing it replaced as
+    the default and is still a choice, so they run under that; one marked ``card_turns``
+    runs as shipped."""
+    import mc_card_queue
+
+    mc_card_queue.reset()
+    if request.node.get_closest_marker("card_turns") is None:
+        monkeypatch.setattr(mc_card_queue, "enabled", lambda: False)
+    yield
+    mc_card_queue.reset()
+
+
+@pytest.fixture(autouse=True)
 def _forget_conversation_plus_notes():
     """No Conversation+ note read in one test, and no reading waiting to follow a change
     of the macros or BBox (``mc_llm_conversation_ops.system_changed``), outlives it: the
@@ -1411,6 +1426,9 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "voice(**plan): how the fake Voice Worker should behave for this test.")
+    config.addinivalue_line(
+        "markers", "card_turns: the language model and the image model take turns on one "
+                   "card, as shipped (mc_card_queue)")
     config.addinivalue_line(
         "markers",
         "pictures_as_shipped: run under the picture defaults as shipped (a picture only "

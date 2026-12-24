@@ -1160,7 +1160,7 @@ def build() -> dict:
     conversation_back.click(fn=_close_screens, outputs=screens, queue=False)
 
     # The one button opens the one pop-up, and each part of it is drawn again
-    # from what is stored by a handler of its own on the same press -- the
+    # from what is stored by a view of its own on the same press -- the
     # cards and lists, the generation settings and the model's defaults, More's
     # sections, Voice's switches, you -- so what it shows is what is in force,
     # whatever the other window, Setup or Settings changed meanwhile.
@@ -1170,24 +1170,21 @@ def build() -> dict:
     persona_drawn = [persona_name, persona_description, persona_face, persona_row]
     to_conversation.click(fn=_open_conversation, inputs=[character, thread_state, search],
                           outputs=screens + [threads, favourites, character], queue=False)
-    to_conversation.click(fn=_conversation_cards, inputs=[character, thread_state],
-                          outputs=cards, queue=False)
-    to_conversation.click(fn=_generation_view, inputs=[character, thread_state],
-                          outputs=generation_drawn, queue=False)
-    to_conversation.click(fn=_defaults_view, outputs=defaults_drawn, queue=False)
-    to_conversation.click(fn=_context_view, inputs=[character, thread_state],
-                          outputs=context_drawn, queue=False)
-    to_conversation.click(fn=_injection_view, inputs=[character, thread_state],
-                          outputs=injection_drawn, queue=False)
-    to_conversation.click(fn=_emotion_view, inputs=[character, thread_state],
-                          outputs=emotions_drawn, queue=False)
-    to_conversation.click(fn=_start_view, inputs=[character, thread_state],
-                          outputs=starts_drawn, queue=False)
-    to_conversation.click(fn=mc_voice_ui.section_values, outputs=voice_drawn, queue=False)
-    # Voice is a screen of its own now: its section open on it.
-    to_conversation.click(fn=lambda: gr.update(open=True), outputs=[voice["section"]],
-                          queue=False)
-    to_conversation.click(fn=_persona_view, outputs=persona_drawn, queue=False)
+    # Two events and not eleven: the pop-up opens on the first, and everything in it is
+    # drawn by the second (ui.together; docs/07 §95.6).
+    ui.together(
+        to_conversation.click,
+        (_conversation_cards, [character, thread_state], cards),
+        (_generation_view, [character, thread_state], generation_drawn),
+        (_defaults_view, [], defaults_drawn),
+        (_context_view, [character, thread_state], context_drawn),
+        (_injection_view, [character, thread_state], injection_drawn),
+        (_emotion_view, [character, thread_state], emotions_drawn),
+        (_start_view, [character, thread_state], starts_drawn),
+        (mc_voice_ui.section_values, [], voice_drawn),
+        # Voice is a screen of its own now: its section open on it.
+        (_voice_section_open, [], [voice["section"]]),
+        (_persona_view, [], persona_drawn))
     # A step back to the top or to More draws them again: what a screen below
     # changed -- a star, a rename, an emotion, a character saved -- shows there.
     screen_now.click(fn=_conversation_cards, inputs=[character, thread_state],
@@ -1382,45 +1379,36 @@ def build() -> dict:
                                inputs=[character, thread_at, search, message, thread_state],
                                outputs=([threads, favourites, character, thread_state, message]
                                         + view + screens), queue=False)
-    pressed.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
-                 queue=False)
-    pressed.then(fn=_generation_view, inputs=[character, thread_state],
-                 outputs=generation_drawn, queue=False)
-    pressed.then(fn=_context_view, inputs=[character, thread_state], outputs=context_drawn,
-                 queue=False)
-    pressed.then(fn=_injection_view, inputs=[character, thread_state],
-                 outputs=injection_drawn, queue=False)
+    ui.together(
+        pressed.then,
+        (_conversation_cards, [character, thread_state], cards),
+        (_generation_view, [character, thread_state], generation_drawn),
+        (_context_view, [character, thread_state], context_drawn),
+        (_injection_view, [character, thread_state], injection_drawn))
     search.change(fn=_thread_rows, inputs=[character, search, thread_state],
                   outputs=[threads], queue=False)
     made = new_thread.click(fn=_new_thread, inputs=[character, search],
                             outputs=[threads, thread_state] + view + screens, queue=False)
-    made.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
-              queue=False)
-    made.then(fn=_generation_view, inputs=[character, thread_state], outputs=generation_drawn,
-              queue=False)
-    made.then(fn=_context_view, inputs=[character, thread_state], outputs=context_drawn,
-              queue=False)
-    made.then(fn=_injection_view, inputs=[character, thread_state], outputs=injection_drawn,
-              queue=False)
+    ui.together(
+        made.then,
+        (_conversation_cards, [character, thread_state], cards),
+        (_generation_view, [character, thread_state], generation_drawn),
+        (_context_view, [character, thread_state], context_drawn),
+        (_injection_view, [character, thread_state], injection_drawn))
     removed = delete.click(fn=_delete_thread,
                            inputs=[character, thread_state, search, revision_state],
                            outputs=[threads, thread_state] + view, queue=False)
     # The pop-up stays open over a delete: what it shows of the thread that is
     # open now -- its card, a star, its emotion, its start -- is drawn again.
-    removed.then(fn=_favourite_rows, inputs=[character, thread_state], outputs=[favourites],
-                 queue=False)
-    removed.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
-                 queue=False)
-    removed.then(fn=_generation_view, inputs=[character, thread_state],
-                 outputs=generation_drawn, queue=False)
-    removed.then(fn=_context_view, inputs=[character, thread_state], outputs=context_drawn,
-                 queue=False)
-    removed.then(fn=_injection_view, inputs=[character, thread_state],
-                 outputs=injection_drawn, queue=False)
-    removed.then(fn=_emotion_view, inputs=[character, thread_state], outputs=emotions_drawn,
-                 queue=False)
-    removed.then(fn=_start_view, inputs=[character, thread_state], outputs=starts_drawn,
-                 queue=False)
+    ui.together(
+        removed.then,
+        (_favourite_rows, [character, thread_state], [favourites]),
+        (_conversation_cards, [character, thread_state], cards),
+        (_generation_view, [character, thread_state], generation_drawn),
+        (_context_view, [character, thread_state], context_drawn),
+        (_injection_view, [character, thread_state], injection_drawn),
+        (_emotion_view, [character, thread_state], emotions_drawn),
+        (_start_view, [character, thread_state], starts_drawn))
 
     rename.click(fn=_start_rename, inputs=[character, thread_state],
                  outputs=[rename_box, rename_row], queue=False)
@@ -1430,10 +1418,10 @@ def build() -> dict:
         renamed = control(fn=_rename_thread,
                           inputs=[character, thread_state, rename_box, search, revision_state],
                           outputs=[threads, rename_box, rename_row, status, header], queue=False)
-        renamed.then(fn=_favourite_rows, inputs=[character, thread_state],
-                     outputs=[favourites], queue=False)
-        renamed.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
-                     queue=False)
+        ui.together(
+            renamed.then,
+            (_favourite_rows, [character, thread_state], [favourites]),
+            (_conversation_cards, [character, thread_state], cards))
 
     # -- the character and the persona ------------------------------------ #
 
@@ -1457,23 +1445,18 @@ def build() -> dict:
     switched = character.change(fn=_select_character, inputs=[character, search, message],
                                 outputs=[threads, thread_state, message] + view + editor_core,
                                 queue=False)
-    switched.then(fn=_faces_update, inputs=[character], outputs=[transcript], queue=False)
     # Chosen in the pop-up, which stays open: its lists, its cards, and the
     # sections of the thread the change opened are drawn again.
-    switched.then(fn=_favourite_rows, inputs=[character, thread_state], outputs=[favourites],
-                  queue=False)
-    switched.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
-                  queue=False)
-    switched.then(fn=_emotion_view, inputs=[character, thread_state], outputs=emotions_drawn,
-                  queue=False)
-    switched.then(fn=_start_view, inputs=[character, thread_state], outputs=starts_drawn,
-                  queue=False)
-    switched.then(fn=_generation_view, inputs=[character, thread_state],
-                  outputs=generation_drawn, queue=False)
-    switched.then(fn=_context_view, inputs=[character, thread_state], outputs=context_drawn,
-                  queue=False)
-    switched.then(fn=_injection_view, inputs=[character, thread_state],
-                  outputs=injection_drawn, queue=False)
+    ui.together(
+        switched.then,
+        (_faces_update, [character], [transcript]),
+        (_favourite_rows, [character, thread_state], [favourites]),
+        (_conversation_cards, [character, thread_state], cards),
+        (_emotion_view, [character, thread_state], emotions_drawn),
+        (_start_view, [character, thread_state], starts_drawn),
+        (_generation_view, [character, thread_state], generation_drawn),
+        (_context_view, [character, thread_state], context_drawn),
+        (_injection_view, [character, thread_state], injection_drawn))
     edit_character.click(fn=_open_character, inputs=[character], outputs=editor, queue=False)
     for button in (new_character, new_character_too):
         button.click(fn=_new_character, outputs=editor, queue=False)
@@ -1493,9 +1476,10 @@ def build() -> dict:
                 + [character_voice["chosen"], character_voice["custom"]]
                 + character_voice["sliders"]),
         outputs=[character, editing, status, conversation_nav], queue=False)
-    saving.then(fn=_faces_update, inputs=[character], outputs=[transcript], queue=False)
-    saving.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
-                queue=False)
+    ui.together(
+        saving.then,
+        (_faces_update, [character], [transcript]),
+        (_conversation_cards, [character, thread_state], cards))
     # Shown and hidden by the checkbox above it, on ``change`` rather than
     # ``input`` so that loading a character which has its own delivery reveals
     # the sliders holding it -- a group left shut over four values that are in
@@ -1515,17 +1499,18 @@ def build() -> dict:
     # A ``.png`` card carries its own picture, and importing one writes it
     # beside the character. The transcript is told, because the character it
     # has just landed on is the one being talked to.
-    imported.then(fn=_faces_update, inputs=[character], outputs=[transcript], queue=False)
-    imported.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
-                  queue=False)
+    ui.together(
+        imported.then,
+        (_faces_update, [character], [transcript]),
+        (_conversation_cards, [character, thread_state], cards))
 
     persona_saved = save_persona.click(
         fn=_save_persona, inputs=[persona_name, persona_description, persona_face],
         outputs=[status], queue=False)
-    persona_saved.then(fn=_faces_update, inputs=[character], outputs=[transcript],
-                       queue=False)
-    persona_saved.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
-                       queue=False)
+    ui.together(
+        persona_saved.then,
+        (_faces_update, [character], [transcript]),
+        (_conversation_cards, [character, thread_state], cards))
     persona_description.change(fn=_about_row, inputs=[persona_description],
                                outputs=[persona_row], queue=False, show_progress="hidden")
 
@@ -4841,6 +4826,10 @@ def _open_conversation(who, identifier, filter_text="") -> list:
     return (_screens("conversation")
             + [_thread_rows(who, filter_text, identifier), _favourite_rows(who, identifier),
                gr.update(choices=_character_choices(), value=who or None)])
+
+
+def _voice_section_open():
+    return gr.update(open=True)
 
 
 def _persona_view() -> list:

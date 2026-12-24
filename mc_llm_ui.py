@@ -56,6 +56,65 @@ _GB = 1024**3
 _MB = 1024**2
 
 
+def _changes_nothing(answer) -> bool:
+    """Whether ``answer`` is an update that says nothing: ``gr.update()``."""
+    return isinstance(answer, dict) and not (set(answer) - {"__type__"})
+
+
+def together(event, *steps, **options):
+    """One event of Gradio's for several parts of the page drawn from one press.
+
+    ``steps`` are ``(fn, inputs, outputs)``, run in turn and answered at once. Every
+    event costs the whole page, not the parts it writes: Gradio 4.40 goes over every
+    component there is as an event goes out and again as it lands, about 90 ms each
+    time on a page of 3,900 components, which is what Forge's is with this extension
+    in it. The Conversation pop-up drew itself with eleven events a press and a change
+    of workspace with four (2026-12-24: "the UI chugs in this tab"; docs/07 §95.6), so
+    parts drawn from the same press go through here.
+
+    A step that fails leaves its own parts as they were and says so in the log; the
+    others are drawn. A part two steps write takes the later one's answer, unless that
+    changes nothing.
+    """
+    inputs, outputs, placed = [], [], []
+
+    def place(held: list, part) -> int:
+        for position, one in enumerate(held):
+            if one is part:
+                return position
+        held.append(part)
+        return len(held) - 1
+
+    for fn, reads, writes in steps:
+        placed.append((fn, [place(inputs, one) for one in reads],
+                       [place(outputs, one) for one in writes]))
+
+    def drawn(*values):
+        import gradio as gr
+
+        answers = [gr.update() for _ in outputs]
+        for fn, reads, writes in placed:
+            try:
+                answer = fn(*(values[position] for position in reads))
+                found = [answer] if len(writes) == 1 else list(answer) if writes else []
+                if len(found) != len(writes):
+                    raise ValueError(f"{len(found)} parts answered for {len(writes)}")
+            except Exception:
+                logger.error("Model Chain: a part of LLM Studio could not be drawn (%s)",
+                             getattr(fn, "__name__", "a view"), exc_info=True)
+                continue
+            for position, one in zip(writes, found):
+                if not _changes_nothing(one):
+                    answers[position] = one
+        return answers[0] if len(answers) == 1 else tuple(answers) if answers else None
+
+    drawn.steps = tuple(steps)
+    drawn.__name__ = "together_" + "_".join(
+        getattr(fn, "__name__", "view").strip("_<>") for fn, _, _ in steps)
+    options.setdefault("queue", False)
+    return event(fn=drawn, inputs=inputs, outputs=outputs, **options)
+
+
 def ident(*parts: str) -> str:
     """A stable, extension-owned element id: ``mc-llm-<part>-<part>``."""
     return "-".join((PREFIX,) + tuple(str(part).strip("-") for part in parts if part))

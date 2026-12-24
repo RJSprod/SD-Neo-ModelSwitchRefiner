@@ -6751,8 +6751,9 @@ head and its bar are one top bar laid over the top of the conversation, which ta
 whole room from Forge's tab bar to the bottom of the window: LLM Studio's own bar is not
 drawn while Conversation+ shows, and its **☰** and model chip are at the two ends of the
 head. The top bar is put away until it is asked for: a finger dragging the conversation
-down and held for a second, a wheel or the scroll bar kept going either way for a second,
-a key held down, or a key that goes back (2026-12-17: "Drag down makes it appear, drag up
+down and held for half a second, a wheel or the scroll bar kept going either way for half a
+second, a key held down, or a key that goes back (2026-12-24: "require only 0.5s, 1s is too
+long!"; a second until then. 2026-12-17: "Drag down makes it appear, drag up
 make is hide ... only appear when i drag down and hold for 1 second"; 2026-12-21: "Any
 scroll down that continues input for 1 second"). A new scroll forward puts it away again,
 and so does the newest message unless it was asked for there -- never the room keeping their
@@ -8462,9 +8463,47 @@ nothing), or the model's settings change. A start tried again after the stop
 counts the stopped server only while the card's reading has not yet given its
 memory back.
 
+### Taking turns on one card
+
+Where the LLM runs on the card Forge generates on, the extension runs one queue for the two
+(2026-12-24: "it is never acceptable to spill over into system ram for image generation! and
+i want full speed or fastest LLM"; "manage the queue, and load / unload vram to allow for my
+request in best order till queue is empty"). It is Setup's **The LLM and pictures on one
+card**, under *Sharing the cards → With image generation*, on **Take turns** unless you
+change it.
+
+- **Both stay when both fit whole.** Nothing is moved.
+- **A picture has the whole card.** Every Generate on Txt2Img and Img2Img, and every
+  Conversation+ picture, waits for a reply being written on that card to finish. Then the LLM
+  leaves before any of the image model is loaded. Forge's own loader asks once more, for
+  whatever it is about to load, so no script or tab goes round it.
+- **The LLM has the whole card in its turn**, at the size and speed it has alone. The image
+  model is parked in system RAM until its next picture, or dropped and read from its file
+  again where system RAM is short. It never runs from there.
+- **The order is the one with the fewest swaps.** Whoever has the card finishes the work that
+  is ready, then the other goes: every prompt is written, then every picture is made, then
+  the messages sent meanwhile are answered. A card waiting says *Waiting for the language
+  model to finish on this card*; a message waiting says *Waiting for 3 pictures queued before
+  it…*. Work that was only announced holds the other side for 20 seconds at most.
+- **When the pictures are done** the LLM is started again and reads the conversation, so your
+  next message does not wait for the load: *The pictures are done: bringing the language model
+  back…*.
+- **A prompt a picture is waiting for** (Creative Mode, a Smart layout, Neutralize Prompt)
+  is written first, and the LLM leaves as Forge begins to load.
+
+**What the card really has free.** On some Windows machines the driver's free figure never
+counts llama-server: it says 22.7 GB free with an 18.5 GB model there. The LLM's side has
+allowed for that since 2026-12-08; pictures did not, and were loaded past the card into
+system RAM. What a reading does not see is now taken off it everywhere, Forge's own reading
+included, whichever choice is on. A start says so in the log: *GPU 0's free reading does not
+see 18.5 GB of this llama-server*.
+
+An LLM on another card, the Intel GPU or the processor is not part of any of this.
+
 ### Sharing the card
 
-One rule, and it is not a setting:
+With **Share** chosen in the Setup, and for a prompt the running picture is itself waiting
+for, one rule:
 
 > **The image model keeps its VRAM. The LLM uses what is left over.**
 
@@ -8493,8 +8532,8 @@ idle LLM.** Ordinary txt2img has to keep working, so a background llama-server
 that could starve a generation you are watching would be a bug rather than a
 setting.
 
-What *is* a setting is what happens to a warm llama-server when a generation
-starts:
+With **Share**, what happens to a warm llama-server when a generation starts is a
+setting:
 
 | Setting | Behaviour |
 | --- | --- |

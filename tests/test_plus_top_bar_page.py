@@ -65,9 +65,9 @@ def middle(page):
                          " return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }")
 
 
-def wheel_up(page, by=300, steps=11):
-    """The wheel kept turning back for over a second, which is what shows the bar
-    (2026-12-17: "only appear when i drag down and hold for 1 second")."""
+def wheel_up(page, by=300, steps=7):
+    """The wheel kept turning back for over half a second and less than one, which is what
+    shows the bar (2026-12-24: "require only 0.5s, 1s is too long!"; a second before)."""
     box = middle(page)
     page.mouse.move(box["x"], box["y"])
     for _ in range(steps):
@@ -205,7 +205,7 @@ def test_the_chip_says_what_llm_studio_s_says_when_the_bar_shows(page):
     assert page.evaluate("$('.llm-chip').textContent") == "○ Unloaded"
 
 
-# -- shown by a pull held for a second, put away by anything forward (2026-12-17) ------ #
+# -- shown by a pull held for half a second, put away by anything forward (2026-12-17) ------ #
 
 def test_one_quick_turn_of_the_wheel_back_does_not_show_the_bar(page):
     opened(page)
@@ -219,20 +219,20 @@ def test_one_quick_turn_of_the_wheel_back_does_not_show_the_bar(page):
     assert shown["end"] > 100 and shown["open"] == "0"
 
 
-def test_a_finger_dragged_down_and_held_shows_the_bar_after_a_second(page):
+def test_a_finger_dragged_down_and_held_shows_the_bar_after_half_a_second(page):
     opened(page)
     box, touch = finger(page)
     touch("touchStart", box["y"])
     touch("touchMove", box["y"] + 10)
     touch("touchMove", box["y"] + 40)
-    settle(page, 600)
+    settle(page, 250)
     assert page.evaluate(BAR)["open"] == "0"
-    settle(page, 600)
+    settle(page, 400)
     assert page.evaluate(BAR)["open"] == "1"
     touch("touchEnd", 0)
 
 
-def test_a_pull_let_go_before_the_second_shows_nothing(page):
+def test_a_pull_let_go_before_the_half_second_shows_nothing(page):
     opened(page)
     box, touch = finger(page)
     touch("touchStart", box["y"])
@@ -289,7 +289,7 @@ def test_the_layout_moving_the_place_forward_leaves_the_bar(page):
     assert page.evaluate(BAR)["open"] == "1"
 
 
-def test_a_pull_turned_back_up_before_the_second_shows_nothing(page):
+def test_a_pull_turned_back_up_before_the_half_second_shows_nothing(page):
     opened(page)
     box, touch = finger(page)
     touch("touchStart", box["y"])
@@ -301,11 +301,11 @@ def test_a_pull_turned_back_up_before_the_second_shows_nothing(page):
     touch("touchEnd", 0)
 
 
-# -- a scroll held for a second shows it too, forward included (2026-12-21) ------------ #
+# -- a scroll held for half a second shows it too, forward included (2026-12-21) ------------ #
 
-def wheel_down(page, by=300, steps=11):
-    """The wheel kept turning forward for over a second (2026-12-21: "lets also add
-    scrolling down for one second. Any scroll down that continues input for 1 second")."""
+def wheel_down(page, by=300, steps=7):
+    """The wheel kept turning forward for over half a second (2026-12-21: "lets also add
+    scrolling down"; 2026-12-24: "require only 0.5s")."""
     box = middle(page)
     page.mouse.move(box["x"], box["y"])
     for _ in range(steps):
@@ -376,7 +376,7 @@ def test_a_sideways_wheel_never_counts(page):
     assert page.evaluate(BAR)["open"] == "0"
 
 
-def test_a_key_held_down_shows_the_bar_after_a_second(page):
+def test_a_key_held_down_shows_the_bar_after_half_a_second(page):
     opened(page)
     page.evaluate("$('.transcript').focus()")
     page.keyboard.down("ArrowDown")

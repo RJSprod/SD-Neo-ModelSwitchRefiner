@@ -1372,11 +1372,13 @@ class TestTheValues:
         """A label written where a value belongs is a setting the runtime reads
         as its default, which is a setting that silently does nothing."""
         import mc_broker
+        import mc_card_queue
         import mc_llm_vision
         import mc_plan
         import mc_wangp
 
         for name, table in (("residency_mode", mc_broker.MODES),
+                            ("image_card", mc_card_queue.MODES),
                             ("release", mc_llm_runtime.RELEASE_MODES),
                             ("wangp_mode", mc_wangp.MODES),
                             ("projector", mc_llm_vision.PROJECTOR_MODES),
@@ -1390,6 +1392,7 @@ class TestTheValues:
 
     def test_each_choice_writes_its_option(self, built, host):
         import mc_broker
+        import mc_card_queue
         import mc_llm_slot_cache
         import mc_llm_template
         import mc_llm_vision
@@ -1399,6 +1402,8 @@ class TestTheValues:
         for name, option, value, written in (
                 ("residency_mode", mc_broker.OPT_MODE, mc_broker.MODE_EXCLUSIVE,
                  mc_broker.MODE_EXCLUSIVE),
+                ("image_card", mc_card_queue.OPT_MODE, mc_card_queue.SHARE,
+                 mc_card_queue.SHARE),
                 ("release", mc_llm_runtime.OPT_RELEASE, mc_llm_runtime.RELEASE_SYSTEM_RAM,
                  mc_llm_runtime.RELEASE_SYSTEM_RAM),
                 ("wangp_mode", mc_wangp.OPT_MODE, mc_wangp.MODE_OFF, mc_wangp.MODE_OFF),

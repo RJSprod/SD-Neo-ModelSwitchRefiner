@@ -21,7 +21,7 @@ import pytest
 import mc_llm_chat_panel as chat
 import mc_llm_paths
 import mc_llm_ui as ui
-from test_llm_panels import _built, _by_id
+from test_llm_panels import _built, _by_id, views_in
 
 SCRIPT = Path(chat.__file__).resolve().parent / "javascript" / "llm_studio.js"
 STYLE = Path(chat.__file__).resolve().parent / "style.css"
@@ -344,12 +344,13 @@ class TestWhatThePagePresses:
         """A star, a rename, a character saved a screen below shows on top."""
         built = _built(monkeypatch)
         (redraw,) = bound(built, "screen-now")
-        chip = [dependency for dependency in bound(built, "to-conversation")
-                if dependency.kwargs["fn"] is chat._conversation_cards]
+        chip = [outputs for dependency in bound(built, "to-conversation")
+                for fn, _, outputs in views_in(dependency.kwargs)
+                if fn is chat._conversation_cards]
 
         assert redraw.kwargs["fn"] is chat._conversation_cards
         assert len(chip) == 1
-        assert ids_of(redraw.kwargs["outputs"]) == ids_of(chip[0].kwargs["outputs"])
+        assert ids_of(redraw.kwargs["outputs"]) == ids_of(chip[0])
         assert len(redraw.kwargs["outputs"]) == len(chat._conversation_cards("", ""))
 
     def test_the_editor_s_save_draws_the_card_and_the_rows_again(self, monkeypatch):

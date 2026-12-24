@@ -38,6 +38,7 @@ the second case works only as long as those system libraries stay installed.
 
 from __future__ import annotations
 
+import threading
 import dataclasses
 import logging
 import os
@@ -770,8 +771,34 @@ because on the rare occasion it does, a minute is not long to wait.
 """
 
 
+_devices_asking = threading.Lock()
+
+
+def _ask_again() -> None:
+    """:func:`devices` asked afresh in the background, one at a time."""
+    if not _devices_asking.acquire(blocking=False):
+        return
+
+    def ask():
+        try:
+            devices(refresh=True)
+        except Exception:
+            logger.debug("Model Chain: the devices could not be listed again", exc_info=True)
+        finally:
+            _devices_asking.release()
+
+    try:
+        threading.Thread(target=ask, name="mc-llm-devices", daemon=True).start()
+    except RuntimeError:
+        _devices_asking.release()
+
+
 def devices(refresh: bool = False) -> list:
-    """Devices the LLM can run on, for the panel's dropdown. Never raises."""
+    """Devices the LLM can run on, for the panel's dropdown. Never raises.
+
+    A list past :data:`DEVICE_CACHE_SECONDS` is still the answer, and is asked for again
+    in the background: the Setup opened after a minute elsewhere waited for nvidia-smi,
+    the OS's adapters and a llama.cpp build to name the same cards again."""
     global _devices_cache
 
     import time
@@ -781,8 +808,9 @@ def devices(refresh: bool = False) -> list:
 
     if not refresh and _devices_cache is not None:
         cached_at, cached = _devices_cache
-        if time.monotonic() - cached_at < DEVICE_CACHE_SECONDS:
-            return list(cached)
+        if time.monotonic() - cached_at >= DEVICE_CACHE_SECONDS:
+            _ask_again()
+        return list(cached)
 
     try:
         found = list(detect_devices())

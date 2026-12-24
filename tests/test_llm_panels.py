@@ -1721,6 +1721,25 @@ def _built(monkeypatch):
     return built
 
 
+def views_in(kwargs) -> list:
+    """``(fn, inputs, outputs)`` for each view one event draws: the one it names, or
+    every one of a joined event's (``ui.together``)."""
+    return list(getattr(kwargs.get("fn"), "steps", None)
+                or [(kwargs.get("fn"), kwargs.get("inputs") or [], kwargs.get("outputs") or [])])
+
+
+def views_opening(built, name) -> list:
+    """The names of every view a click on ``name`` draws."""
+    return [fn.__name__ for kind, kwargs in _by_id(built, name)._callbacks if kind == "click"
+            for fn, _, _ in views_in(kwargs)]
+
+
+def views_after(pressed, part) -> list:
+    """Every view chained after ``pressed`` that draws ``part``."""
+    return [fn for dependency in pressed._dependencies for chained in dependency.chained
+            for fn, _, writes in views_in(chained.kwargs) if any(one is part for one in writes)]
+
+
 def _by_id(built, name):
     import mc_llm_ui as ui
 
@@ -1801,8 +1820,7 @@ class TestTheGenerationSection:
     def test_the_pop_up_draws_it_again_as_it_opens(self, store, monkeypatch):
         built = _built(monkeypatch)
 
-        opened = [kwargs["fn"].__name__ for kind, kwargs
-                  in _by_id(built, "to-conversation")._callbacks if kind == "click"]
+        opened = views_opening(built, "to-conversation")
 
         # The thread's settings, the model's defaults, and the cards on top.
         assert {"_generation_view", "_defaults_view", "_conversation_cards"} <= set(opened)
@@ -1816,9 +1834,7 @@ class TestTheGenerationSection:
 
         for changed in ("who", "delete-thread", "thread-now", "new-thread"):
             pressed = _by_id(built, changed)
-            redrawn = [chained.kwargs["fn"] for dependency in pressed._dependencies
-                       for chained in dependency.chained
-                       if section in (chained.kwargs.get("outputs") or [])]
+            redrawn = views_after(pressed, section)
             assert redrawn == [mc_llm_chat_panel._generation_view], changed
 
     def test_a_control_moved_is_kept_and_drawn_back(self, store, characters):
@@ -1963,9 +1979,7 @@ class TestTheThreadListsAreFolded:
         section = _by_id(built, "favourites-section")
 
         for pressed in (_by_id(built, "thread-now"), _by_id(built, "delete-thread")):
-            redrawn = [chained.kwargs["fn"] for dependency in pressed._dependencies
-                       for chained in dependency.chained
-                       if section in (chained.kwargs.get("outputs") or [])]
+            redrawn = views_after(pressed, section)
             assert redrawn == [mc_llm_chat_panel._conversation_cards], pressed
 
 

@@ -45,13 +45,13 @@
     // The room's top bar (`wireBar`): the slack at the conversation's end, and the
     // attribute that hides LLM Studio's own bar.
     const BAR_SLACK_PX = 4;
-    // The bar comes when the reader pulls the conversation back and holds it there for a
-    // second (2026-12-17: "only appear when i drag down and hold for 1 second"): a finger
+    // The bar comes when the reader pulls the conversation back and holds it there for
+    // half a second (2026-12-24: "make the scroll to make setting appear require only
+    // 0.5s, 1s is too long"): a finger
     // moved down this far and still on the glass; or when they keep scrolling either way
-    // for that long (2026-12-21: "lets also add scrolling down for one second. Any scroll
-    // down that continues input for 1 second") -- a wheel, the scroll bar or a key held,
+    // for that long (2026-12-21: "lets also add scrolling down") -- a wheel, the scroll bar or a key held,
     // with no gap longer than this. A new scroll forward puts it away.
-    const BAR_HOLD_MS = 1000;
+    const BAR_HOLD_MS = 500;
     const BAR_DRAG_PX = 12;
     const BAR_WHEEL_GAP_MS = 300;
     // Keys that take the conversation back show the bar at once; these go forward.
