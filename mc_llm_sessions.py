@@ -1397,6 +1397,12 @@ LENGTH_FINISH = "length"
 (``prompt_master.inference.llama_client.LENGTH_FINISH``)."""
 
 
+def overfull(event) -> bool:
+    """Whether a ``FAILED`` run was refused because its prompt is longer than the model's
+    context (``llama_client.PromptRefused``): asking the same again cannot work."""
+    return type(getattr(event, "error", None)).__name__ == "PromptRefused"
+
+
 def finish_of(event) -> str:
     """Why a run ended, as its ``DONE`` event says (:func:`_conversation`), or ``""``."""
     data = getattr(event, "data", None)

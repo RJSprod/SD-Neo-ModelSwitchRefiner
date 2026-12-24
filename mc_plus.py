@@ -1224,6 +1224,62 @@ def calls(text) -> list:
     return found
 
 
+ESCAPED_CALL = re.compile(r"""<macro\b[^<>]*?=\s*\\["']""", re.IGNORECASE)
+"""A call whose quotes are escaped, as one written inside a JSON string has them."""
+_JSON_STRING = re.compile(r'"((?:[^"\\]|\\.)*)(?:"|\\?\Z)', re.DOTALL)
+_JSON_OPENS = re.compile(r"^[ \t]*(?:```(?:json)?[ \t]*\n[ \t]*)?(?=[\[{\"])", re.IGNORECASE | re.MULTILINE)
+_ESCAPES = {"n": "\n", "r": "", "t": "\t"}
+
+
+def _unescaped(text: str) -> str:
+    """``text`` with one level of a JSON string's escapes taken off."""
+    plain = re.sub(r"\\(?:u([0-9a-fA-F]{4})|([\"'\\/nrt]))",
+                   lambda found: chr(int(found.group(1), 16)) if found.group(1)
+                   else _ESCAPES.get(found.group(2), found.group(2)), text)
+    # A character JSON writes as two halves is one again.
+    return plain.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def unwrapped(text) -> str:
+    """A reply written inside JSON -- ``{"reply": "Here is one.\\n\\n<macro
+    name=\\"NAME\\">..."}`` -- as the reply it holds: the words and the calls its strings
+    carry, their escapes taken off, one whose end was cut off included. Any other reply
+    is answered as it was.
+
+    2026-12-24: after deep vision's questions, answered in JSON, the model went on in
+    JSON for the reply. Nine calls with layouts were read as calls of a macro named
+    ``\\``, none ran, and your message ran as a prompt instead: one picture made of
+    pictures."""
+    text = str(text or "")
+    escaped = ESCAPED_CALL.search(text)
+    if escaped is None:
+        return text
+    opens = list(_JSON_OPENS.finditer(text, 0, escaped.start()))
+    if opens:
+        found = opens[0]
+        held = []
+        for string in _JSON_STRING.finditer(text, found.end()):
+            # The words and the calls: a key or a tool's name is one word.
+            words = _unescaped(string.group(1))
+            if "<macro" in words.lower() or len(words.split()) > 2:
+                held.append(words.strip())
+        inside = "\n\n".join(held)
+        # Every call there was, or it was no JSON: words that open with a quotation mark.
+        if len(TAG.findall(inside)) == len(re.findall(r"<macro\b", text, re.IGNORECASE)):
+            return "\n\n".join(part for part in (text[:found.start()].rstrip(), inside) if part)
+    # No JSON around it that reads: its escapes alone come off.
+    before, after = text[:escaped.start()], text[escaped.start():]
+    if re.search(r"\{\s*\"", after):
+        # A layout with its quotes as they should be, in a call whose own are escaped:
+        # only the tags and the line breaks between the calls are read.
+        after = re.sub(r"<macro\b[^<>]*>", lambda tag: _unescaped(tag.group(0)), after,
+                       flags=re.IGNORECASE)
+        after = re.sub(r"(?<=</macro>)(?:\\n|\s)+", lambda gap: _unescaped(gap.group(0)), after,
+                       flags=re.IGNORECASE)
+        return re.sub(r"(?:\\n)+\Z", lambda gap: _unescaped(gap.group(0)), before) + after
+    return (_unescaped(before) if "\\n" in before else before) + _unescaped(after)
+
+
 def _attribute(value) -> str:
     return " ".join(str(value).replace('"', "'").replace("<", "‹").replace(">", "›").split())[:200]
 

@@ -1641,7 +1641,7 @@ def client(base_url: str, api_key: str, sampling, server: Server, request_fields
 
 def _define_client():
     import httpx
-    from prompt_master.inference.llama_client import (LlamaClient, assistant_parts,
+    from prompt_master.inference.llama_client import (LlamaClient, answered, assistant_parts,
                                                       finishing, request_bias,
                                                       request_sampling)
     from prompt_master.inference.local_only import check_messages
@@ -1763,7 +1763,7 @@ def _define_client():
                               headers={"Authorization": f"Bearer {self.api_key}"}) as http:
                 with http.stream("POST", f"{self.base_url}/v1/chat/completions",
                                  json=payload) as response:
-                    response.raise_for_status()
+                    answered(response)
                     lines = watching(response.iter_lines(), found)
                     if on_finish is not None:
                         lines = finishing(lines, on_finish)

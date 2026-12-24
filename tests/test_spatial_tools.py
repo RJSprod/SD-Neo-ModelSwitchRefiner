@@ -631,7 +631,8 @@ class TestRounds:
         assert messages[:len(asked[0][0])] == asked[0][0], "nothing is read again"
         assert "Body: back to the camera." in messages[-1]["content"]
         assert "The new pose above is the one to use." in messages[-1]["content"]
-        assert messages[-1]["content"].endswith("with this pose in it."), "the message, done"
+        assert messages[-1]["content"].endswith(
+            "with this pose in it. " + deep.AS_A_REPLY), "the message, done"
 
     def test_rotate_beside_a_layout_comes_first_and_the_layout_has_it(self, sidecar, tmp_path):
         made = session(tmp_path)

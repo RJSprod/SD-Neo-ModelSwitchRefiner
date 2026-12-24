@@ -2338,7 +2338,7 @@ def _plus_plan(key: Key, history, target_kind: str) -> dict:
 
 
 def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", prefill=None,
-                 draws=None, calling=()):
+                 draws=None, calling=(), before: bool = False):
     """The thread as it stands, and one more message of yours: what Conversation+'s
     refine pass asks (:mod:`mc_plus_jobs`) -- the final prompt for a macro the model
     chose, written with its guide. ``None`` for a thread with nothing in it.
@@ -2362,6 +2362,9 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
     and words, instead of words alone: the notes of what a reply's macros made
     (:mod:`mc_plus_made_notes`).
 
+    ``before``: the thread ends before the reply ``upto`` names, at the message it
+    answered: for a refine pass whose reply filled the context by itself.
+
     With ``prefill`` the request carries the guides the reply was written with
     (2026-12-20): those of the macros the message named, after it, and each chosen
     macro's before its first call in the reply's words (:func:`mc_plus.guided_prefill`;
@@ -2384,7 +2387,7 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
         history = _cut_at(history, upto)
         if not history:
             return None
-        if prefill is not None:
+        if prefill is not None or before:
             history = history[:-1]
             if not history:
                 return None
@@ -5215,6 +5218,11 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
         import mc_plus_jobs
 
         said = []
+        plain = mc_plus.unwrapped(whole)
+        if plain != whole:
+            logger.info("Model Chain: Conversation+: the reply was written inside JSON, its "
+                        "quotes escaped; it was read out of it")
+            whole = plain
         # A reply its length limit ended mid-call: that call was cut off, and is never run.
         cut = operation.finish == sessions_length()
         settled, found, notes = mc_plus.settle(whole, mentioned=plus.get("mentioned") or (),
@@ -5317,7 +5325,8 @@ def _plus_check(operation: Operation, plan: dict, text: str) -> tuple:
         logger.info("Model Chain: Conversation+: the check was stopped; nothing was made")
         return text, [], ""
     if failure:
-        reason = "it took too long" if failure == "slow" else "the model failed"
+        reason = ("it took too long" if failure == "slow" else _short(why)
+                  if failure == "full" else "the model failed")
         logger.warning("Model Chain: Conversation+ could not ask the model whether your "
                        "message asked for something to be made (%s); nothing was made",
                        reason if failure == "slow" else _short(why))
@@ -5401,8 +5410,9 @@ def _check_request(operation: Operation, text: str, catalog, schema: bool = True
 
 def _ask_check(operation: Operation, request, deadline: float) -> tuple:
     """``(answer, failure, why)``: the check's answer, or why there is none --
-    ``"stopped"`` (Stop was pressed), ``"slow"`` (the deadline passed) or ``"failed"``
-    (the server's words in ``why``)."""
+    ``"stopped"`` (Stop was pressed), ``"slow"`` (the deadline passed), ``"full"`` (it is
+    longer than the model's context, so it is not asked again) or ``"failed"`` (the
+    server's words in ``why``)."""
     import mc_llm_sessions as sessions
 
     token = sessions.Cancellation()
@@ -5421,7 +5431,8 @@ def _ask_check(operation: Operation, request, deadline: float) -> tuple:
             if event.kind == sessions.DONE:
                 answer = event.text or ""
             elif event.kind == sessions.FAILED:
-                failure, why = "failed", event.text or ""
+                failure, why = ("full" if sessions.overfull(event) else "failed",
+                                event.text or "")
             elif event.kind == sessions.CANCELLED:
                 failure = "stopped" if _stopping(operation) else "slow"
     except Exception as exc:
