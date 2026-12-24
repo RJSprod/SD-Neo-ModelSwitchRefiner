@@ -235,6 +235,55 @@ def test_nothing_is_wider_than_the_sheet_on_a_phone(page):
         return body.scrollWidth - body.clientWidth; }""") <= 0
 
 
+CONTRAST = """() => {
+    const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+    const rgba = (colour) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = colour; ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data]; };
+    const light = (c) => c.slice(0, 3).map((v) => v / 255)
+        .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, v, at) => sum + v * [0.2126, 0.7152, 0.0722][at], 0);
+    const ground = (node) => { for (; node; node = node.parentElement) {
+        const found = rgba(getComputedStyle(node).backgroundColor);
+        if (found[3] > 250) return found; } return [255, 255, 255, 255]; };
+    const ratio = (one, other) => { const [a, b] = [light(one), light(other)].sort((x, y) => y - x);
+        return (a + 0.05) / (b + 0.05); };
+    const found = [];
+    document.querySelectorAll('.mc-plus-strengths *').forEach((node) => {
+        if (!node.checkVisibility()) return;
+        const words = node.tagName === 'INPUT' && node.type === 'number' ? node.value
+            : [...node.childNodes].filter((one) => one.nodeType === 3).map((one) => one.data).join('').trim();
+        const style = getComputedStyle(node);
+        if (words) found.push([words, ratio(rgba(style.color), ground(node))]);
+        if (node.tagName === 'I') found.push(['a bar', ratio(rgba(style.backgroundColor), ground(node.parentElement))]);
+        if (node.getAttribute('aria-checked') === 'true') found.push(['the choice on: ' + words,
+            ratio(rgba(style.borderTopColor), ground(node.parentElement))]);
+    });
+    return found; }"""
+
+
+@pytest.mark.parametrize("accent", ["", "geekblue"])
+@pytest.mark.parametrize("night", [True, False])
+def test_every_word_and_bar_can_be_read_by_day_and_by_night(page, night, accent):
+    """In the Model Chain theme's own colours (2026-12-24: "You contrast in the screenshots is
+    bad"): 4.5 to 1 for words, 3 to 1 for a bar and for the edge of the choice that is on."""
+    import mc_theme
+
+    every = mc_theme.palette(accent)
+    colours = {name.removesuffix("_dark"): value for name, value in every.items()
+               if name.endswith("_dark") == night and name != "color_accent"}
+    colours["color_accent"] = mc_theme.accents(accent)[1 if night else 0]
+    page.add_style_tag(content="body { %s }" % " ".join(
+        f"--{name.replace('_', '-')}: {value};" for name, value in colours.items()))
+    edit(page, "0.8,0.8,0.9,1,1,2,0.25,-0.5;0.5", "0.75")
+    chip(page, "Phase 1")
+    page.locator(".mc-plus-copy").click()
+    found = page.evaluate(CONTRAST)
+    assert len(found) > 30
+    faint = [(what, round(ratio, 2)) for what, ratio in found
+             if ratio < (3 if what.startswith(("a bar", "the choice on")) else 4.5)]
+    assert faint == []
+
+
 # -- a macro saved over the one that has its name ------------------------------------------ #
 
 TAKEN = """(path) => { const serve = window.serve;

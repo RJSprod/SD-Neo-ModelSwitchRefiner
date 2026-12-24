@@ -16303,28 +16303,28 @@ div.form > div.mc-lv-launch {
     align-items: center;
     gap: 6px 8px;
 }
+/* Filled as the form's other buttons are: an outline alone is a line of 1.2 to 1 by day. */
 .mc-sheet-plus .mc-plus-strengths button {
     min-height: 32px;
     padding: 0 10px;
-    border: 1px solid var(--border-color-primary, currentColor);
+    border: 1px solid var(--button-secondary-border-color, currentColor);
     border-radius: var(--radius-md, 6px);
-    background: transparent;
-    color: inherit;
+    background: var(--button-secondary-background-fill, transparent);
+    color: var(--body-text-color, inherit);
     cursor: pointer;
 }
-.mc-sheet-plus .mc-plus-strengths button:hover { background: var(--background-fill-secondary, transparent); }
+.mc-sheet-plus .mc-plus-strengths button:hover { background: var(--button-secondary-background-fill-hover, transparent); }
 .mc-sheet-plus .mc-plus-strengths button:disabled { opacity: 0.5; cursor: default; }
 .mc-sheet-plus .mc-plus-strengths .mc-plus-phase {
     display: inline-flex;
     align-items: center;
     gap: 6px;
 }
-.mc-sheet-plus .mc-plus-phase > :first-child { color: var(--body-text-color-subdued, inherit); }
 .mc-sheet-plus .mc-plus-phase-value { font-weight: 600; font-variant-numeric: tabular-nums; }
 .mc-sheet-plus .mc-plus-strengths .mc-plus-phase[aria-expanded="true"],
 .mc-sheet-plus .mc-plus-strengths .mc-plus-choice [aria-checked="true"] {
     border-color: var(--color-accent, currentColor);
-    background: var(--background-fill-secondary, transparent);
+    background: var(--button-secondary-background-fill-hover, transparent);
 }
 .mc-sheet-plus .mc-plus-strength {
     display: flex;
@@ -16360,6 +16360,7 @@ div.form > div.mc-lv-launch {
     align-items: stretch;
     padding: 2px 0;
     border-color: transparent;
+    background: transparent;
     font-size: 11px;
     line-height: 1.3;
     text-align: center;
