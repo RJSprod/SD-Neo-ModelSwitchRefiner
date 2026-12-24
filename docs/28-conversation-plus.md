@@ -7053,3 +7053,40 @@ nothing knows before it is chosen, and what `@deepvision`'s rounds add.
 
 Tests: `tests/test_plus_context_room.py`. Not run with a real llama-server or on the user's
 machine.
+
+## 109. A WanGP LoRA's strengths by phase and step, and a macro saved over another (2026-12-24)
+
+> "I should be able to save macro and overwrite an existing macro of the same name.
+> Additionally, I want to be able to edit the schedule the same way I do in our lora plugin in
+> wan2gp, directly editing strength, phase, schedule for LTX and minimax lora."
+
+**The strengths** (`javascript/forge_assistant_strengths.js`, `NS.loraStrengths`). The form's
+one text box (§23) is still what is saved, and `read()` reads it as it did. The editor under
+each row draws what the box holds and writes in it only on a change made there, so opening one
+is no change. Written here from what the plugin does (Wan2GP_lora's README, *Step schedules*):
+one strength or per step for each phase, the bars, Tap and Drag, Others follow, Copy and Paste,
+Fill from phase 1.
+
+- **What they are spread over** is the server's to say (`mc_plus_macros.lora_run`, on a macro
+  and on a snapshot's answer): LTX 2.3 and 2.5 Distilled run 8 steps and 3 whatever the counter
+  says; MiniMax H3 its `num_inference_steps` and `num_inference_steps2`, and takes two `;` parts
+  in either mode. A setting `.update` saved is read over the snapshot's.
+- **A list is spread as WanGP spreads it** (`slist[i * len // n]`), so one of another length is
+  shown as it plays, and written one value a step once it is changed. With no `;` it plays in
+  both phases: changing one writes the other as it was.
+- **Left to the box**: `:` branches, more phases than the run has (WanGP refuses those), and
+  more than 120 steps.
+- **Not taken over**: the plugin's groups and bakes, its on/off switch, picture and sound
+  strengths, and full screen, the form being a sheet already.
+- A schedule may be 1,000 characters, Mini Paint's own limit (400 until now: a value a step of a
+  long H3 run passed it).
+
+**Saving over a macro.** The server refuses a taken name with the code `taken` (`Taken`), and
+does it when asked again with `replace`; nothing is overwritten unasked. `_put` keeps the old
+one's id while model and tab are the same -- an overwrite is then an edit, to its cards, its
+fixed seeds and the LoRAs chosen for it -- and gives it a new one otherwise, so that Again on an
+old card is refused rather than run on another model. The form asks in its sheet; a message
+(`.new`) and the compare have nowhere to ask, so the same thing sent again replaces.
+
+Tests: `tests/test_plus_replace.py`, `tests/test_plus_strengths_page.py` (Chromium). Not run
+against a real WanGP or on the user's machine.

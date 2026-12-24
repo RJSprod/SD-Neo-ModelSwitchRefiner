@@ -304,7 +304,7 @@ The same form is used for a new snapshot and for **Edit**.
 - **Made with**: after **Prompt** and its literals, the prompt the snapshot was taken with, to read and never to change: what WanGP's form held, or what the tab's Prompt box held without its LoRA tags, a wildcard in it as it was typed. A macro saved with `.new` from a picture's settings shows the picture's own prompt. It is folded to its first line; open it for the whole. **Retake snapshot** brings the new one, and `@NAME.update` leaves it. The hint says: "The prompt its snapshot was taken with. The model sees it only when you ask it to look at this macro or to edit it." A macro made with no prompt shows no **Made with**.
 - **Size**: tick **Set a size** to give a width and a height. The boxes take what the macro's generator takes: a Forge macro's tab's Width and Height sliders, a WanGP macro's 64 to 4096 in steps of 16 and one of the sizes WanGP offers for its model (see *Sizes*). A size the generator would not take is refused, with the nearest one it would. Unset, the macro runs at the snapshot's size. For Image edit, Reference to image, First frame to video and Reference to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area, moved each run to the nearest size the generator takes.
 - **Sizes it may choose**: the macro's recommended sizes, each with a tick, a row an area (1 MP, 1.5 MP, 2 MP) or one of WanGP's groups (such as 720p). All are ticked at first. The line above them says how many are ticked, such as "27 of 27 recommended sizes ticked". A WanGP macro whose sizes WanGP has not said shows "None: a call cannot change its size." The hint ends with what the generator allows, such as "What Forge's sliders take: 64 to 4096 a side, in steps of 64."
-- **LoRAs**: one row per LoRA: its name as its tag writes it, and its strength. **Add a LoRA** adds a row, **Remove** takes one out, as many as you like. A Forge LoRA's weight is from -10 to 10, in steps of 0.05. A WanGP LoRA takes one strength or a schedule (see *LoRA schedules*).
+- **LoRAs**: one row per LoRA: its name as its tag writes it, and its strength. **Add a LoRA** adds a row, **Remove** takes one out, as many as you like. A Forge LoRA's weight is from -10 to 10, in steps of 0.05. A WanGP LoRA takes one strength or a schedule, typed in its box or set phase by phase and step by step under it (see *LoRA schedules*).
 - **Settings**: every setting the snapshot holds, as PNG Info (or WanGP's Load Settings) would show it, each with a tick. The line above says how many are kept and which the model may change, such as "12 settings kept · the model may change none of them". **Show them** opens the list. The Settings page's settings still at their defaults are folded under "N more at the Settings page's defaults". The model and the VAE/TE have no tick: "The macro's own: it never changes". The seed reads "a new one each run", or the seed the macro keeps, with "(fixed)" after it. A value `@NAME.update` saved is shown with "(saved)" after it. **Retake snapshot** is here, in **Edit**.
 - **How to prompt it**: the guide, up to 6,000 characters. It is sent to the model only with a request that uses this macro. The guide is this macro's own: no other macro sees it.
 - Every model and kind has a system guide, which never changes. New image, Image edit and Reference to image each have their own. You can also save your own default for a model and kind. A new macro copies your default when you have one, else the system's, once, when it is made. While you make it, its guide follows **Makes** until you edit the guide by hand.
@@ -326,7 +326,21 @@ The default guides:
 - A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision`, `token` or `lora` as its first part. These words name the conversation's own things.
 - In a message, a name is read after an `@` that does not stand inside a word or after a dot. Case is ignored, and a full stop after it is not part of it.
 - A name matches a macro of that exact name. It also matches when exactly one macro's name starts with it and a dot: `@moss` means `moss.image` when that is the only macro starting with `moss.`.
-- Two macros may not share a name.
+- Two macros may not share a name. Saving under a name you have replaces that macro, once you say so (see *Saving over a macro*).
+
+### Saving over a macro
+
+Save a snapshot, or rename a macro in **Edit**, under the name of another macro, and the sheet asks:
+
+> There is already a macro called @<NAME>. Replace it?
+
+**Keep editing** or **Replace**.
+
+- A snapshot takes the old macro's place, with everything in the form. The old one's About stays if yours is empty. Its how-to-prompt stays if you changed nothing in yours and both make the same thing with the same model.
+- When both are of the same model on the same tab, it is still the same macro: its earlier cards, the seed fixed for it in a thread and the LoRAs chosen for it there stay.
+- A macro renamed onto another's name keeps everything of its own, and the other is deleted.
+- With `.new`, send the same message again to replace the macro. **Save as a new macro…** in the Lora Viewer or a compare says so too: save it again.
+- **Retake snapshot** is the way to change a macro's settings alone.
 
 ### A prompt the model writes, or a fixed prompt
 
@@ -358,7 +372,20 @@ A WanGP macro's LoRA strength can change during a run. It is written the way Wan
 - `1,0.8;0.7,0.5`: one for each step, in each phase;
 - a `:` branch is kept as written.
 
-Each number is from -10 to 10. A schedule is up to 400 characters. While a WanGP macro's LoRAs are exactly the snapshot's own, WanGP runs its recorded multipliers untouched, schedules included. **Macros…** says how many LoRAs a macro has and how many are scheduled, such as "2 LoRAs, 1 scheduled". Forge LoRAs keep one weight.
+Under each WanGP LoRA in the form is a button a phase, with its strength, or "∿ Per step". They write in the box, and the box typed in draws them again. Looking changes nothing.
+
+- Press a phase to open it, and again to close it. One LoRA is open at a time.
+- **One strength**: a slider from 0 to 1 in steps of 0.05, − and + by 0.01, and a number from -10 to 10.
+- **Per step**: a bar for each step the phase runs. It starts with the strength the phase had. Going back to **One strength** puts the steps aside, and **Per step** brings them back while the form is open.
+- **Tap**: tap a bar to choose that step, then set it below. **Drag**: pull a bar up or down, and **Others follow** says how much the other steps move with it: 0% none, 100% all by as much, and between them the nearer a step the more. The browser remembers both.
+- With a keyboard, Left and Right choose the step beside, and Up and Down change it by 0.01, or 0.1 with Shift.
+- **Fill from phase 1** is there while phase 1 runs per step. On LTX, phase 2 takes the strengths of steps 6, 7 and 8. On MiniMax H3 it holds the strength phase 1 ends at.
+- **Copy** takes a LoRA's strengths, and **Paste** gives them to another.
+- LTX 2.3 and LTX 2.5 run 8 steps in phase 1 and 3 in phase 2, whatever the step count says. MiniMax H3 runs its step count, then its phase 2 steps. A snapshot taken in one phase shows one button, named Strength.
+- A list written for another number of steps is shown as WanGP spreads it. Changing it writes one value a step.
+- A strength with branches, or with more phases than the macro runs, can be changed only in the box, and the form says so.
+
+Each number is from -10 to 10. A schedule is up to 1,000 characters. While a WanGP macro's LoRAs are exactly the snapshot's own, WanGP runs its recorded multipliers untouched, schedules included. **Macros…** says how many LoRAs a macro has and how many are scheduled, such as "2 LoRAs, 1 scheduled". Forge LoRAs keep one weight.
 
 ### Settings the model may change
 
@@ -518,7 +545,7 @@ Press it once on a macro whose settings line says:
 | LoRAs in a macro | No limit |
 | A LoRA's name | 200 characters |
 | A LoRA's strength | -10 to 10 |
-| A WanGP schedule | 400 characters |
+| A WanGP schedule | 1,000 characters |
 | Size, each side | 64 to 4096 |
 | Recommended sizes unticked | 200 |
 | Settings an update saves | 40 |
@@ -534,6 +561,8 @@ Press it once on a macro whose settings line says:
 The name starts with a reserved word such as `image` or `media`.
 
 > There is already a macro called @<NAME>.
+
+It is replaced only when you say so (see *Saving over a macro*).
 
 > This macro cannot make that kind of thing.
 
@@ -1579,7 +1608,11 @@ The same for a WanGP macro ends "has not run in this conversation, so there is n
 
 > <WRITTEN> saves a new macro and sends nothing to the model: send it alone in its message -- with @forge.lora, if the new macro is to have a LoRA.
 
-> There is already a macro called @<NAME>: @<NAME>.update saves into it, or give the new one another name.
+> There is already a macro called @<NAME>: send this again to replace it, or give the new one another name.
+
+Send the same message once more and the new macro takes that one's place: "Replaced @krea.cats with cat.png."
+
+> This message saves @<NAME> twice: give the new one another name.
 
 > There are <N> macros, and you can keep <MOST>: delete one first.
 

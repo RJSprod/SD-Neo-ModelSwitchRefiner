@@ -257,13 +257,15 @@ def _of(record: dict, ref: New) -> str:
 
 
 def save_message(key, text, history, *, uploads=(), last_run=None, networks=None,
-                 catalog=None) -> dict:
+                 catalog=None, replace: bool = False) -> dict:
     """A message of ``.new``, ``@NAME.update`` and ``@forge.lora`` alone, saved: each
     ``.new`` a new macro of what its macro runs now in ``key``'s thread, each ``.update``
     its macro's last run, the message's LoRAs put into every macro it saves. Answers
     ``{saved, said, used}`` -- the names saved, the status line's sentence and the tokens
     of this message's uploads it read. Raises :class:`NewRefused` with the sentence: code
-    ``unknown_macro`` for a message that saves nothing, which the page sends as words.
+    ``unknown_macro`` for a message that saves nothing, which the page sends as words, and
+    ``taken`` for a name a macro of yours has -- which ``replace``, the same message sent
+    again, puts the new one in the place of.
     Everything is read and checked first: a refusal saves nothing."""
     import mc_plus
     import mc_plus_attached
@@ -317,7 +319,9 @@ def save_message(key, text, history, *, uploads=(), last_run=None, networks=None
     # Every name the new macros take, and their room, checked before anything is saved.
     every = macros.catalog()
     taken = {record["name"] for record in every}
-    if len(every) + len(news) > macros.MAX_MACROS:
+    replaced = {ref.name for ref, _record in sources if ref.name in taken} if replace else set()
+    here = {record["name"] for record in updated}
+    if len(every) + len(news) - len(replaced) > macros.MAX_MACROS:
         raise NewRefused(f"There are {len(every)} macros, and you can keep {macros.MAX_MACROS}: "
                          "delete one first.")
     for ref, _record in sources:
@@ -327,10 +331,12 @@ def save_message(key, text, history, *, uploads=(), last_run=None, networks=None
         if ref.name.split(".", 1)[0] in macros.RESERVED:
             raise NewRefused(f"@{ref.name.split('.', 1)[0]} names the conversation's pictures and "
                              "videos; choose another name.")
-        if ref.name in taken:
-            raise NewRefused(f"There is already a macro called @{ref.name}: @{ref.name}.update "
-                             "saves into it, or give the new one another name.")
-        taken.add(ref.name)
+        if ref.name in here:
+            raise NewRefused(f"This message saves @{ref.name} twice: give the new one another name.")
+        if ref.name in taken and ref.name not in replaced:
+            raise NewRefused(f"There is already a macro called @{ref.name}: send this again to "
+                             "replace it, or give the new one another name.", "taken")
+        here.add(ref.name)
     setups = []
     for ref, record in sources:
         try:
@@ -358,7 +364,7 @@ def save_message(key, text, history, *, uploads=(), last_run=None, networks=None
         saved.append(found["name"])
     for ref, record, setup in setups:
         try:
-            made = macros.copy_as(record, ref.name, setup["changes"])
+            made = macros.copy_as(record, ref.name, setup["changes"], replace=ref.name in replaced)
         except macros.Refused as refused:
             raise NewRefused(" ".join(said + [str(refused)]))
         saved.append(made["name"])
@@ -368,7 +374,8 @@ def save_message(key, text, history, *, uploads=(), last_run=None, networks=None
             parts.append(f"{len(kept)} LoRA{'' if len(kept) == 1 else 's'}" if kept else "no LoRAs")
         joined = parts[0] if len(parts) == 1 else (", ".join(parts[:-1]) + " and " + parts[-1]
                                                     if parts else "")
-        sentence = f"Saved @{made['name']}, a new macro of {_of(record, ref)}"
+        sentence = (f"Replaced @{made['name']} with {_of(record, ref)}" if ref.name in replaced
+                    else f"Saved @{made['name']}, a new macro of {_of(record, ref)}")
         if joined:
             sentence += f": {joined}"
             if setup["loras"] is not None and kept:

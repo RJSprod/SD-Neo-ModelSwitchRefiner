@@ -240,7 +240,9 @@ def macro_update(macro_id: str, body: dict) -> tuple:
     changes = {key: body[key] for key in ("name", "label", "guide", "kind", "prompt", "size", "loras",
                                           "editable", "literals", "sizes_off") if key in body}
     try:
-        record = macros.update(str(macro_id or ""), changes)
+        record = macros.update(str(macro_id or ""), changes, replace=body.get("replace") is True)
+    except macros.Taken as said:
+        return _error(str(said), 409, "taken")
     except macros.Refused as said:
         return _error(str(said), 409 if "gone" in str(said) else 400)
     return 200, {"ok": True, "macro": macros.public(record)}
@@ -342,6 +344,7 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
     answer["size_table"] = mc_plus_size.table(as_macro)
     answer["allowed_sizes"] = mc_plus_size.allowed_words(as_macro)
     answer["size_limits"] = mc_plus_size.limits(as_macro) if target != macros.WANGP else None
+    answer["lora_run"] = macros.lora_run({"target": target, "family": family, "settings": hold.get("settings")})
     # The prompt the snapshot was taken with, as the saved macro's editor will show it.
     answer["made_with"] = macros.made_with({"target": target, "settings": hold.get("settings") or {}})
     answer.update(shown)
@@ -557,7 +560,11 @@ def macro_save(body: dict) -> tuple:
             editable=body.get("editable") if isinstance(body.get("editable"), list) else None,
             literals=body.get("literals") if isinstance(body.get("literals"), dict) else None,
             resolutions=hold.get("resolutions"),
-            sizes_off=body.get("sizes_off") if isinstance(body.get("sizes_off"), list) else None)
+            sizes_off=body.get("sizes_off") if isinstance(body.get("sizes_off"), list) else None,
+            replace=body.get("replace") is True)
+    except macros.Taken as said:
+        # The snapshot is still held: the page asks, and saves again with ``replace``.
+        return _error(str(said), 409, "taken")
     except macros.Refused as said:
         return _error(str(said))
     with _lock:
@@ -903,11 +910,11 @@ def lora_use(body: dict) -> tuple:
             found = compare.save(key, macro, loras, history, compare=asked)
         elif do == "new":
             found = compare.save_new(key, macro, loras, history, name=str(body.get("name") or ""),
-                                     compare=asked)
+                                     compare=asked, replace=body.get("replace") is True)
         else:
             found = compare.apply(key, macro, loras, history, compare=asked)
     except (Refused, compare.CompareRefused) as said:
-        return _error(str(said), 409)
+        return _error(str(said), 409, getattr(said, "code", "") or "invalid_input")
     except Exception:
         logger.warning("Model Chain: chosen LoRAs could not be kept", exc_info=True)
         return _error("Those LoRAs could not be kept; the log says why.")
@@ -932,7 +939,9 @@ def save_message(body: dict) -> tuple:
     nowhere (:func:`mc_plus_new.save_message`): ``text``, and ``tokens`` -- its uploads, a
     picture of which ``@object.info.attach.NAME.new`` may name. Answers ``said``, the status
     line's words, ``saved``, the macros' names, and ``used``, the uploads it read; 404
-    ``unknown_macro`` for a message that saves nothing, which the page sends as words."""
+    ``unknown_macro`` for a message that saves nothing, which the page sends as words; 409
+    ``taken`` for a name a macro of yours has, which the same message sent again replaces
+    (``replace``)."""
     import mc_llm_conversation_service as service
     import mc_llm_conversation_store as store_module
     import mc_plus_jobs
@@ -955,11 +964,10 @@ def save_message(body: dict) -> tuple:
     try:
         found = mc_plus_new.save_message(
             key, text, history, uploads=_staged_uploads(body.get("tokens")),
-            last_run=lambda macro_id: mc_plus_jobs.last_run(key, macro_id))
+            last_run=lambda macro_id: mc_plus_jobs.last_run(key, macro_id),
+            replace=body.get("replace") is True)
     except mc_plus_new.NewRefused as said:
-        if said.code == "unknown_macro":
-            return _error(str(said), 404, said.code)
-        return _error(str(said), 409)
+        return _error(str(said), 404 if said.code == "unknown_macro" else 409, said.code)
     try:
         import mc_plus_history
 

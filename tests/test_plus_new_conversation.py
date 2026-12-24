@@ -155,8 +155,9 @@ class TestWhatTheRouteAnswers:
         status, answer = save(plus, "@krea.photo.new.krea.photo")
         assert status == 409
         assert answer["error"]["message"] == (
-            "There is already a macro called @krea.photo: @krea.photo.update saves into it, or "
+            "There is already a macro called @krea.photo: send this again to replace it, or "
             "give the new one another name.")
+        assert answer["error"]["code"] == "taken"
 
     def test_with_more_words_the_route_refuses_it_too(self, plus, forge):
         macro("krea.photo")

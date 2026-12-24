@@ -338,12 +338,17 @@ class TestSavingAMacroAsANewOne:
 
 
 class TestWhatIsRefused:
-    def test_a_name_already_taken_points_to_update(self, key):
+    def test_a_name_already_taken_is_replaced_by_sending_it_again(self, key):
         macro("krea.photo")
         macro("krea.cats")
         said = refused(key, "@krea.photo.new.krea.cats")
-        assert str(said) == ("There is already a macro called @krea.cats: @krea.cats.update saves "
-                             "into it, or give the new one another name.")
+        assert str(said) == ("There is already a macro called @krea.cats: send this again to "
+                             "replace it, or give the new one another name.")
+        assert said.code == "taken"
+        before = macros.get("krea.cats")
+        found = new.save_message(key, "@krea.photo.new.krea.cats", [], replace=True)
+        assert found["said"].startswith("Replaced @krea.cats with @krea.photo")
+        assert macros.get("krea.cats")["id"] == before["id"] and len(macros.catalog()) == 2
 
     def test_a_name_starting_with_a_word_of_the_conversations(self, key):
         macro("krea.photo")
@@ -371,8 +376,17 @@ class TestWhatIsRefused:
     def test_the_same_name_twice_in_one_message(self, key):
         macro("krea.photo")
         said = refused(key, "@krea.photo.new.twin @krea.photo.new.twin")
-        assert "There is already a macro called @twin" in str(said)
+        assert str(said) == "This message saves @twin twice: give the new one another name."
+        with pytest.raises(new.NewRefused):
+            new.save_message(key, "@krea.photo.new.twin @krea.photo.new.twin", [], replace=True)
         assert macros.get("twin") is None
+
+    def test_one_replaced_needs_no_room(self, key, monkeypatch):
+        macro("krea.photo")
+        macro("krea.cats")
+        monkeypatch.setattr(macros, "MAX_MACROS", 2)
+        new.save_message(key, "@krea.photo.new.krea.cats", [], replace=True)
+        assert len(macros.catalog()) == 2
 
     def test_more_than_a_hundred(self, key, monkeypatch):
         macro("krea.photo")

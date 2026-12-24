@@ -35,7 +35,7 @@ class TestTheToken:
         assert macros.clean_multiplier(token) == token
 
     @pytest.mark.parametrize("token", ["", None, "1;", ";1", "a", "1 2", "11", "1,-10.5",
-                                       "1e3", "1,,2", "nan", "1;" * 200 + "1"])
+                                       "1e3", "1,,2", "nan", "1;" * 500 + "1"])
     def test_anything_else_is_none(self, token):
         assert macros.clean_multiplier(token) is None
 

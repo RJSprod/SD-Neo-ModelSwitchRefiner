@@ -37,6 +37,7 @@ SOURCES = {
     "jobs": ROOT / "mc_plus_jobs.py",
     "chat": ROOT / "mc_llm_chat_panel.py",
     "compare": ROOT / "javascript" / "forge_assistant_compare.js",
+    "strengths": ROOT / "javascript" / "forge_assistant_strengths.js",
 }
 
 LABELS = (
@@ -88,6 +89,10 @@ LABELS = (
     # @lora.compare (docs/28 §103).
     ("compare", "LoRA compare"), ("compare", "Add another LoRA…"), ("compare", "Apply & run"),
     ("compare", "Apply"), ("compare", "Use them in"), ("compare", "Put its own back"),
+    # A macro saved over another, and a WanGP LoRA's strengths (docs/28 §109).
+    ("room", "Replace"), ("strengths", "One strength"), ("strengths", "∿ Per step"), ("strengths", "Drag"),
+    ("strengths", "Others follow"), ("strengths", "Fill from phase 1"), ("strengths", "Copy"),
+    ("strengths", "Paste"),
 )
 """Every label the guide names, and the file that draws it."""
 
@@ -266,7 +271,7 @@ class TestWhatTheGuideSays:
         # And for MOSS Ref macros, and @lora.compare (2026-12-22). And for the pictures in
         # Threads… and a video of someone in a picture (2026-12-23). And for a card that
         # says the conversation filled the model's context (2026-12-24).
-        assert len(GUIDE.split()) < 7200
+        assert len(GUIDE.split()) < 7300
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

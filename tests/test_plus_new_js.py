@@ -209,6 +209,19 @@ class TestSavingIt:
                                      "said": "There is already a macro called @krea.cats."},
                          "text": "@object.info.attach.cat.png.new.krea.cats", "kept": True}
 
+    def test_the_same_message_sent_again_after_a_taken_name_replaces_it(self):
+        found = store_scene("""
+            answers["/plus/save"] = {status: 409, code: "taken", message: "There is already a macro called @krea.cats."};
+            store.setDraftText("@krea.photo.new.krea.cats", KEY);
+            await store.submitUpdates(KEY);
+            store.setDraftText("@krea.photo.new.krea.dogs", KEY);
+            await store.submitUpdates(KEY);
+            await store.submitUpdates(KEY);
+            console.log(JSON.stringify(asked.map((one) => one.body.replace || false)));
+        """)
+        # Other words are another name, asked about in its turn.
+        assert found == [False, False, True]
+
     def test_words_typed_while_it_saved_are_kept(self):
         found = store_scene("""
             store.setDraftText("@krea.photo.new.krea.cats", KEY);

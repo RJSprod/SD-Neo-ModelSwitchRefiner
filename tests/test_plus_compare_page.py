@@ -561,6 +561,24 @@ def test_saved_into_the_macro_or_as_a_new_one(room):
     assert room.evaluate("used()[1].do") == "save"
 
 
+def test_a_name_that_is_taken_saved_again_replaces_that_macro(room):
+    room.evaluate("""() => { const serve = window.serve; window.serve = (method, path, body) => {
+        if (body && body.do === 'new' && !body.replace) return Object.assign(new Error('taken'), {code: 'taken'});
+        return serve(method, path, body); }; }""")
+    press(room, "cmp('.cmp-more').click()")
+    press(room, "cmps('.cmp-menu-item')[1].click()")
+    name = room.locator("#mc-plus-room .cmp-name-input")
+    for text in ("moss.both", "moss.other"):
+        name.fill(text)
+        name.press("Enter")
+        settle(room, 150)
+    name.press("Enter")
+    settle(room, 150)
+    # Another name is asked about in its turn.
+    assert room.evaluate("used().map((one) => [one.name, !!one.replace])") == [
+        ["moss.both", False], ["moss.other", False], ["moss.other", True]]
+
+
 def test_a_pictures_own_settings_are_the_conversations_alone(room):
     other = copy.deepcopy(COMPARE)
     other["targets"][1].update(temporary=True, word="@image.7's settings")

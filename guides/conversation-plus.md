@@ -99,6 +99,9 @@ everything else. When an older macro asks for it, press it once.
 
 **Delete** in **Macros…** removes a macro. What it made stays in the chat.
 
+To save over a macro you have, give a snapshot its name and press **Save macro**.
+It asks first, and **Replace** puts the new one in its place.
+
 ## Literals: words always added
 
 A Forge macro has a **Positive Literal** and a **Negative Literal**.
@@ -120,8 +123,18 @@ does:
 - `1,0.8,0.6`: one strength for each step;
 - `1,0.8;0.7,0.5`: one for each step, in each phase.
 
-Type it in the LoRA's strength box when you edit the macro. **Macros…** says how
-many of its LoRAs are scheduled.
+You need not type it. When you edit the macro, each LoRA has a button for each
+phase:
+
+- Press a phase, then set **One strength** with the slider or the number.
+- Press **∿ Per step** for a bar for each step. Tap a bar and set it below.
+- Press **Drag** to pull the bars up and down. **Others follow** says how much the
+  other steps move with it.
+- **Fill from phase 1** makes phase 2 go on from the end of phase 1.
+- **Copy** and **Paste** give another LoRA the same strengths.
+
+Nothing changes until you press Save. **Macros…** says how many of its LoRAs are
+scheduled.
 
 ## Settings the model may change
 
@@ -592,6 +605,7 @@ alone: it saves a new macro of yours, and nothing goes to the model.
   `@krea.cats`. `@object.info.cars/cary.png.new` saves a file's.
 - `@krea.photo.new.krea.photo2` copies `@krea.photo`, which stays as it is.
 - With no name after `.new`, one is chosen for it.
+- If the name is taken, it says so. Send the same message again to replace that macro.
 - It saves what that macro runs here now, as `.update` would.
 - LoRAs in the same message go into it: add `@forge.lora.detail.safetensors @0.6`.
   `.update` takes them too.

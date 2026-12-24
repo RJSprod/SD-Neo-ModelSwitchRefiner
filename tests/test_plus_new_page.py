@@ -158,7 +158,7 @@ def test_an_update_with_a_lora_is_saved_too(room):
 
 
 def test_a_refused_new_is_a_warning_and_the_words_stay(room):
-    said = "There is already a macro called @krea.cats: @krea.cats.update saves into it, or give the new one another name."
+    said = "There is already a macro called @krea.cats: send this again to replace it, or give the new one another name."
     room.evaluate("(said) => { window.answers.update = {saved: true, ok: false, said, kind: 'warn'}; }", said)
     box = typed(room, "@krea.cat.new.krea.cats", 100)
     press_send(room, box)
