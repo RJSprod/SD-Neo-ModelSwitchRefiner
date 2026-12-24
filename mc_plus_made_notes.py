@@ -185,14 +185,19 @@ def request_for(key, urls, words, schema: bool = True):
     llama-server reads only the message; ``None`` for an empty thread."""
     import mc_llm_conversation_ops as ops
     import mc_llm_picture_notes as notes
+    import mc_llm_thinking
 
     parts = [{"type": "image_url", "image_url": {"url": url}} for url in urls]
     parts.append({"type": "text", "text": question(words)})
-    request = ops.plus_request(key, parts, max(notes.NOTE_TOKENS, TOKENS_EACH * len(urls)))
+    tokens = max(notes.NOTE_TOKENS, TOKENS_EACH * len(urls))
+    request = ops.plus_request(key, parts, tokens)
     if request is None:
         return None
+    thinking = mc_llm_thinking.silent(request.thinking)
     return dataclasses.replace(request, temperature=ops.NOTE_TEMPERATURE,
-                               top_p=ops.DESCRIBE_TOP_P,
+                               top_p=ops.DESCRIBE_TOP_P, thinking=thinking,
+                               max_tokens=ops._reply_budget(tokens, thinking,
+                                                            ops._context_of(key)),
                                fields=notes.note_schema(len(urls)) if schema else {})
 
 

@@ -2287,6 +2287,7 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
                               DEFAULT_TEMPERATURE),
         top_p=_fraction(settings.get("top_p"), chosen.get("top_p"), DEFAULT_TOP_P),
         max_tokens=_reply_budget(tokens, thinking, context_size),
+        answer=tokens, answer_room=int(getattr(window, "reserve", 0) or 0),
         seed=asked if asked != RANDOM_SEED else resolved,
         sampling=_sampling_of(chosen, settings, state),
         thinking=thinking,
@@ -2427,6 +2428,7 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
     return sessions.ChatRequest(
         messages=wire, needs_vision=needs_vision(wire), needs_video=_carries_video(wire),
         max_tokens=_reply_budget(int(max_tokens), thinking, _context_of(key)),
+        answer=int(max_tokens),
         seed=draw_seed(),
         temperature=_fraction(chosen.get("temperature"), DEFAULT_TEMPERATURE),
         top_p=_fraction(chosen.get("top_p"), DEFAULT_TOP_P),
@@ -3385,7 +3387,7 @@ def _continued(base, text: str, written: int):
         head = str(wire.pop().get("content") or "")
     wire.append({"role": "assistant", "content": head + text})
     return dataclasses.replace(base, messages=wire, prefilled=True, start_with="",
-                               thinking={}, seed=draw_seed(),
+                               thinking={}, answer=0, seed=draw_seed(),
                                max_tokens=max(512, int(base.max_tokens) - written // 3))
 
 
@@ -4463,8 +4465,10 @@ def _note_request(operation: Operation, whole: str, count: int, schema: bool = T
 
 def _after_reply(operation: Operation, whole: str, question: str, tokens: int, fields: dict):
     """A question about what the reply saw, after it and on its own wire, so that
-    llama-server reads only the question."""
+    llama-server reads only the question. Never thought about first: the pictures the
+    reply asked for wait for it (2026-12-24)."""
     import mc_llm_sessions as sessions
+    import mc_llm_thinking
     from prompt_master.core.models import draw_seed
 
     request = operation.request
@@ -4473,7 +4477,7 @@ def _after_reply(operation: Operation, whole: str, question: str, tokens: int, f
         wire.pop()
     wire.append({"role": "assistant", "content": str(whole or "")})
     wire.append({"role": "user", "content": question})
-    thinking = dict(getattr(request, "thinking", None) or {})
+    thinking = mc_llm_thinking.silent(getattr(request, "thinking", None))
     return sessions.ChatRequest(
         messages=wire, needs_vision=request.needs_vision, needs_video=request.needs_video,
         max_tokens=_reply_budget(tokens, thinking, _context_size()),
@@ -4674,12 +4678,13 @@ def _describe_request(operation: Operation, whole: str, meta: dict):
     from, the reply, and the question -- prefilled, so its slot is not saved over the
     conversation's.
 
-    Thinking as the reply's own: Qwen4's template writes the effort into the first
-    line of every prompt (:mod:`mc_llm_thinking`), so a question asked with thinking
-    off after a reply that thought would be read from its first token -- the video
-    with it -- where with the reply's own effort llama-server reads only the reply
-    and the question. A model that thinks first has its thinking's room as well."""
+    The reply's own effort: Qwen4's template writes it into the first line of every
+    prompt (:mod:`mc_llm_thinking`), so a question asked with thinking off after a reply
+    that thought would be read from its first token -- the video with it -- where with
+    the reply's own effort llama-server reads only the reply and the question. The
+    thinking itself is ended as it starts (:func:`mc_llm_thinking.silent`)."""
     import mc_llm_sessions as sessions
+    import mc_llm_thinking
     from prompt_master.core.models import draw_seed
 
     request = operation.request
@@ -4690,7 +4695,7 @@ def _describe_request(operation: Operation, whole: str, meta: dict):
         wire.pop()
     wire.append({"role": "assistant", "content": str(whole or "")})
     wire.append({"role": "user", "content": describe_instruction(meta)})
-    thinking = dict(getattr(request, "thinking", None) or {})
+    thinking = mc_llm_thinking.silent(getattr(request, "thinking", None))
     return sessions.ChatRequest(
         messages=wire, needs_vision=request.needs_vision, needs_video=request.needs_video,
         # Never Learn's: Learn takes words alone, so no reply there watches a video.

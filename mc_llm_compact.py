@@ -296,6 +296,7 @@ def _run(key, job: Job, wire: list, prompt_tokens: int, thinking: dict | None = 
 
     import mc_llm_conversation_ops as ops
     import mc_llm_sessions as sessions
+    import mc_llm_thinking
 
     gpu = sessions._Gpu(LABEL, job.cancel)
     ended = ("failed", "The conversation could not be compacted.")
@@ -321,9 +322,14 @@ def _run(key, job: Job, wire: list, prompt_tokens: int, thinking: dict | None = 
         # Never past the context the server was placed at: the summary is written
         # after the prompt in the same slot.
         room = max(ops._context_size() - prompt_tokens - 16, 64)
-        # A thread that thinks thinks first, in the same budget; its reasoning
-        # is no part of the summary.
-        asked = int(job.target * SLACK) + int((thinking or {}).get("reasoning_budget_tokens") or 0)
+        # A thread that thinks thinks first, in the same budget and in what the context
+        # has left beside the summary; its reasoning is no part of the summary.
+        asked = int(job.target * SLACK)
+        if thinking:
+            budget = mc_llm_thinking.share(
+                room, int(thinking.get("reasoning_budget_tokens") or 0), asked, asked)
+            thinking = dict(thinking, reasoning_budget_tokens=budget)
+            asked += budget
         own = {"fields": dict(thinking), "on_reasoning": lambda _piece: None} if thinking else {}
         text = client.stream_chat(wire, min(asked, room), draw_seed(), heard,
                                   job.cancel.event, temperature=TEMPERATURE, top_p=TOP_P,

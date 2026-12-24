@@ -211,6 +211,35 @@ def architecture_fields(arch: str, level, length=DEFAULT_LENGTH, keep: bool = Tr
             "reasoning_budget_tokens": max(1, budget)}
 
 
+LEAST_THINKING = 256
+"""Under this many tokens a thought is only cut off: the reply starts at once instead."""
+
+
+def share(room: int, asked: int, answer: int, kept: int = 0) -> int:
+    """How long a reply may think: what is left of ``room`` -- the context after its
+    prompt -- once its answer has its own, never more than the ``asked`` length.
+
+    The thinking, the answer and the prompt are one context, and llama-server only
+    counts: on 2026-12-24 a reply at 16,384 tokens, let think for 262,144, thought
+    through 6,800 of the 7,378 its prompt had left and was cut off inside its first
+    picture's call. The answer keeps ``kept``, what the window set aside for the
+    thread's replies (``mc_llm_window.reserve``), or half the room where that is more,
+    and never more than its own length, ``answer``."""
+    room = max(int(room), 0)
+    own = min(max(int(answer), 1), max(int(kept), room // 2))
+    found = min(max(int(asked), 0), max(room - own, 0))
+    return found if found >= LEAST_THINKING else 0
+
+
+def silent(fields: dict | None) -> dict:
+    """A thread's thinking ``fields`` for a question that is not to think: a picture's
+    note after a reply. The effort stays, because it is on the prompt's first line and
+    another would have llama-server read the conversation again from its first token;
+    the thinking itself is ended as it starts (a budget of 0). ``{}`` for a thread that
+    does not think."""
+    return dict(fields, reasoning_budget_tokens=0) if fields else {}
+
+
 def thread_fields(model, level, length=DEFAULT_LENGTH, keep: bool = True) -> dict:
     """:func:`architecture_fields` for a model file."""
     if not thinks(level):

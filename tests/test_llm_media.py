@@ -489,8 +489,10 @@ class TestTheQuestion:
         assert found.messages[3]["role"] == "user"
         assert found.messages[3]["content"].startswith("Write down what you saw")
         assert len(found.messages) == 4, "the reply's own start gives way to the whole reply"
-        assert found.thinking == thinking and found.thinking is not asked.thinking
-        assert found.max_tokens == ops._reply_budget(ops.DESCRIBE_TOKENS, thinking, 32768)
+        # The reply's own effort, its prompt's first line, and no thinking (2026-12-24).
+        assert found.thinking == dict(thinking, reasoning_budget_tokens=0)
+        assert "reasoning_budget_tokens" not in asked.thinking
+        assert found.max_tokens == ops.DESCRIBE_TOKENS
         assert found.prefilled is True and found.conversation == "Ada/t1"
         assert found.needs_video is True and found.needs_vision is True
         assert found.temperature == ops.DESCRIBE_TEMPERATURE

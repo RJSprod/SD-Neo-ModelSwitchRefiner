@@ -733,7 +733,7 @@ alone: it saves a new macro of yours, and nothing goes to the model.
   a minute.
 - *Restoring this conversation's saved cache…*: the chat's memory is being read
   back from disk, so the chat does not have to be read again.
-- *Thinking…*, then *Writing…*: the model is thinking, then writing its reply.
+- *Thinking…*, then *Writing…*: the model thinks, then writes.
 
 ## Questions
 
@@ -766,11 +766,12 @@ This model cannot read that much at all. Choose one that reads more in LLM Studi
 
 ### A card says Not started.
 
-The reply ran out of length while it was writing that card's call. A call cut
+The reply ran out of length while writing that card's call. A call cut
 short is never run. Raise **Reply length** in **Settings**, then **Retry** the reply.
 
-If the card says the conversation filled the model's context, a longer reply will not
+If it says the conversation filled the model's context, a longer reply will not
 help. Raise the context in LLM Studio → **Setup**, then **Retry** the reply.
+**Thinking** uses the same context.
 
 ### The model changed a setting I didn't want changed.
 
