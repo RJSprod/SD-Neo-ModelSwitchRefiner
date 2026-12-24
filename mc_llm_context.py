@@ -245,6 +245,18 @@ class Placement:
     the model and costs its weights too (:func:`draft_bytes`); without, it says what
     a start that gave the draft up gave up."""
 
+    read_step: int = 0
+    """How many tokens of a prompt are read at a time; 0 leaves it to llama.cpp (512).
+
+    Set for a start beside the image model with its experts in system RAM: llama.cpp copies
+    them to the card once a step, so a longer step is fewer copies
+    (``mc_llm_runtime._negotiate_beside``)."""
+
+    def with_read_step(self, tokens: int) -> "Placement":
+        from dataclasses import replace
+
+        return replace(self, read_step=int(tokens))
+
     def with_draft(self, draft: bool = True, model=None) -> "Placement":
         """The same placement with the draft context built, or without it. ``model``
         is the draft model's file, kept as it was when not named."""
@@ -364,7 +376,8 @@ class Placement:
         return (f"{self.gpu_layers}/{self.kv_type_k}/{self.kv_type_v}/"
                 f"{int(self.on_gpu)}/{self.experts_key}{'/uma' if self.uma else ''}"
                 f"{'/shared' if self.unified_extra > 0 else ''}"
-                f"{('/draft' if self.draft_model is None else '/dflash') if self.draft else ''}")
+                f"{('/draft' if self.draft_model is None else '/dflash') if self.draft else ''}"
+                f"{f'/ub{self.read_step}' if self.read_step else ''}")
 
     @property
     def speed_token(self) -> str:

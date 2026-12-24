@@ -4250,7 +4250,7 @@
                 const output = outputs[n - 1] || null;
                 let state;
                 if (output) state = "out|" + (output.url || "");
-                else if (over) state = "over|" + (job.state === "cancelled" ? "cancelled" : "none");
+                else if (over) state = "over|" + (job.state === "cancelled" ? "cancelled" : "none|" + (job.error || ""));
                 else state = "wait|" + (makesVideo(job) ? "video" : "image");
                 tiles.push({key: base + ":" + n, runId, job, at, output, n, state, place: tiles.length + 1});
             }
@@ -4488,6 +4488,7 @@
         // it is filled.
         const face = make(doc, "div", "strip-face");
         let note;
+        let why = "";
         if (tile.state.indexOf("wait|") === 0) {
             item.classList.add("waiting");
             note = tile.state.indexOf("|video|") !== -1 ? "Waiting for video" : "Waiting for image";
@@ -4505,11 +4506,15 @@
                 frame.appendChild(stopMark(doc));
             } else {
                 frame.appendChild(make(doc, "span", "strip-note", note));
+                // Why, where the empty frame is (2026-12-24: "the last image didnt even
+                // render!" -- the reason was in the card under it, which was not open).
+                why = parts.slice(2).join("|");
+                if (why) frame.appendChild(make(doc, "span", "strip-why", why));
             }
             face.appendChild(frame);
         }
         item.appendChild(face);
-        item.title = run + " \u00b7 " + note;
+        item.title = run + " \u00b7 " + note + (why ? ": " + why : "");
         item.setAttribute("aria-label", item.title);
         onTaps(face, {single: choose, double: () => {}, key: "run:" + tile.key});
     };
@@ -8801,6 +8806,10 @@
         // The scrubber only for a gallery of more than one tile; the height for every one.
         ".job-strip:not(.many) .strip-scrubber { display: none; }",
         ".strip-note { font-size: 0.8em; color: var(--body-text-color-subdued, inherit); }",
+        ".strip-ended { container-type: inline-size; }",
+        ".strip-why { padding: 4px 6px 0; line-height: 1.35; color: var(--body-text-color, inherit); }",
+        // Too small for a sentence: the tile's own title still says it.
+        "@container (max-width: 160px) { .strip-why { display: none; } }",
         // The card's own run: a bar under its tiles. No words under a tile: which run it
         // is, and its number, are its title (`strip`).
         ".strip-item.current::after { content: \"\"; position: absolute; left: 12%; right: 12%; bottom: 0;",

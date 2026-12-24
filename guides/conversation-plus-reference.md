@@ -95,7 +95,7 @@ You have no macros. The banner offers **Macros…**.
 - **Picture height**, under **Pictures**, is the reply gallery's height slider (see *A reply's gallery*).
 - **The LLM and pictures on one card** is one choice for every conversation, and the same one LLM Studio's Setup has. It matters only while the language model runs on the card Forge generates on; else the sheet says where the model runs and that this changes nothing. Your next message or picture goes by it.
   - **Switch**, to start: the language model has the whole card and writes at full speed, leaves the card for the pictures, and comes back when they are done. Every prompt of a reply is written before its first picture.
-  - **Side by side**: both stay on the card and work at the same time. The language model gets what the largest of the last 10 pictures leaves, less 1 GB, and keeps the rest of itself in system RAM, so it reads and writes more slowly. Each picture of a reply starts as its call is written, and nothing is loaded again between messages. A picture that needs more room than that waits for the reply being written, then the model leaves for it and comes back smaller.
+  - **Side by side**: both stay on the card and work at the same time. The language model gets what the largest of the last 10 pictures leaves, less 1 GB, and keeps the rest of itself in system RAM, so it reads and writes slowly: **Switch** is faster for long replies. Each picture of a reply starts as its call is written (not after `@deepvision.layout`), and nothing is loaded again. A picture that needs more room than that waits for the reply being written, then the model leaves for it and comes back smaller.
   - Which is quicker for a batch of pictures depends on how fast the model writes with most of its experts in system RAM: once it writes a prompt in less time than a picture takes, the pictures set the pace.
 - **Done** closes it.
 
@@ -962,7 +962,7 @@ A reply has one card, whatever its macros made. Along its top is its gallery: ev
 - **Stop all images** (or videos) stays on the card while any run of the reply is still to be made, whichever is selected.
 - The card's macro, status, prompt and buttons show with the reply's own buttons: a tap on the reply, or its card but for a picture, button or slider, toggles both. The WanGP studio's newest reply shows them always, as does a card waiting for **Run**.
 - The slider under the gallery sets its pictures' height, 64 to 720 pixels (at most 80% of the conversation), 240 to start; this browser keeps it. Each is whole in a square cell, with bars. A lone picture is that tall. A scrubber under the gallery moves along it, as do a swipe, a left-button mouse drag (held still, the press attaches) and a sideways wheel; an upright wheel scrolls the conversation.
-- The selected picture has a short bar under it. A run that made nothing says "Nothing made".
+- The selected picture has a short bar under it. A run that made nothing says "Nothing made" and why.
 - The gallery follows the run being made until you move it by hand.
 - A call is set up as soon as its macro is named: its place in the queue taken, its pictures and size read. It says "Its prompt is being written…" until its call closes, then starts.
 
@@ -1767,7 +1767,7 @@ The language model left the card for the pictures. It is started again and reads
 
 > Waiting for the language model to load beside this picture…
 
-With **Side by side**, a picture starts only once the language model being loaded is up, so that neither takes room the other was counting on.
+With **Side by side**, a picture starts only once the language model being loaded is up.
 
 > WanGP needed the card: writing the reply again in shared mode…
 

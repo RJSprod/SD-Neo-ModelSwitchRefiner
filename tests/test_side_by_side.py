@@ -76,8 +76,10 @@ class TestTheRoomPicturesLeave:
         assert placement.gpu_layers == ctx.ALL_LAYERS and placement.context == 16384
         assert placement.cpu_expert_layers, "its experts are what gives the room"
         assert taken(found) + 17.0 + queue.SPARE / _GB <= 22.7
-        # And all of that room but less than one more block's experts, its margin once.
-        assert taken(found) + 17.0 + queue.SPARE / _GB > 22.7 - 0.5
+        # And all of that room but less than one more block's experts, its margin once, with
+        # what reading a prompt in longer steps takes.
+        steps = dict(runtime.READ_STEPS)[placement.read_step] / _GB
+        assert taken(found) + steps + 17.0 + queue.SPARE / _GB > 22.7 - 0.5
 
     def test_it_is_the_same_whether_a_picture_is_loaded_or_not(self, card):
         """"Slower without interrupt": a placement that followed the reading would be

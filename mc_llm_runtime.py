@@ -647,6 +647,11 @@ def negotiate(configuration: Config | None = None,
                                  already_ours=already_ours, extra_reserve=extra_reserve,
                                  vision=vision, expert_floor=expert_floor, context=context,
                                  draft=draft)
+    if getattr(_view, "name", "") != "beside pictures" and beside_image(configuration):
+        return _negotiate_beside(configuration, described, reclaim=reclaim,
+                                 already_ours=already_ours, extra_reserve=extra_reserve,
+                                 vision=vision, expert_floor=expert_floor, context=context,
+                                 draft=draft)
     wanted = _requested_placement(configuration, described, already_ours, context=context,
                                   draft=draft)
     notes: list[str] = []
@@ -2035,22 +2040,23 @@ def image_card_reserve(configuration: Config, reserve: int) -> int:
 
 _view = threading.local()
 """Which card a negotiation on this thread is pricing: ``"turn"`` for the whole of it, with
-the image model out of the way, ``"beside"`` for what the image model leaves."""
+the image model out of the way, ``"beside"`` for what the image model leaves; side by side,
+``"beside pictures"``, less the bytes ``kept`` for longer steps (:func:`_negotiate_beside`)."""
 
 
 class _seen_as:
     """Price every placement on this thread by one view of the image card (:data:`_view`)."""
 
-    def __init__(self, view: str):
-        self.view = view
+    def __init__(self, view: str, kept: int = 0):
+        self.view, self.kept = view, int(kept)
 
     def __enter__(self):
-        self.was = getattr(_view, "name", "")
-        _view.name = self.view
+        self.was = getattr(_view, "name", ""), getattr(_view, "kept", 0)
+        _view.name, _view.kept = self.view, self.kept
         return self
 
     def __exit__(self, *exc):
-        _view.name = self.was
+        _view.name, _view.kept = self.was
         return False
 
 
@@ -2137,6 +2143,65 @@ def _negotiate_a_turn(configuration: "Config", gguf, **asked) -> "Negotiation":
     return beside if _as_good(beside, turn) else turn
 
 
+READ_STEPS = ((2048, int(0.8 * _GB)), (1024, int(0.27 * _GB)), (512, 0))
+"""How many tokens of a prompt are read at a time beside the image model, the longest step
+first, with what each takes on the card more than llama.cpp's own 512: another 133 MiB for
+every 512 in each of two contexts, the model's and its draft's, on the user's 3090."""
+
+
+def _negotiate_beside(configuration: "Config", gguf, **asked) -> "Negotiation":
+    """The placement beside the image model, its prompts read in the longest steps there is
+    room for.
+
+    With its experts in system RAM llama.cpp still reads a prompt on the card, and copies
+    them there for every step of it: 5.6 s a step of 512 tokens on the user's 3090
+    (2026-12-24), 78 tokens a second against 2,500 with the whole model there, 134 s before
+    the first word. The room comes from a block or two more of experts, never from the
+    context, the draft or a layer: where it would, the next step down is tried."""
+    with _seen_as("beside pictures"):
+        plain = negotiate(configuration, gguf, **asked)
+    blocks = int(getattr(gguf, "block_count", 0) or 0)
+    if (plain.refusal is not None or not plain.placement.on_gpu or blocks <= 0
+            or _spilled_experts(plain.placement, blocks) * 2 < blocks
+            or not runtime_supports(UBATCH_FLAG, configuration)):
+        return plain
+    two = plain.placement
+    for tokens, room in READ_STEPS:
+        found = plain
+        if room > 0:
+            with _seen_as("beside pictures", room):
+                found = negotiate(configuration, gguf, **asked)
+        one = found.placement
+        if (found.refusal is None and found.fits and one.on_gpu
+                and one.gpu_layers == two.gpu_layers and one.context == two.context
+                and one.draft == two.draft):
+            return _replaced(found, placement=one.with_read_step(tokens))
+    return plain
+
+
+UBATCH_FLAG = "--ubatch-size"
+OFFLOAD_BATCH_VARIABLE = "GGML_OP_OFFLOAD_MIN_BATCH"
+OFFLOAD_BATCH = 256
+"""A step shorter than this is worked out where the experts are, in system RAM, rather than
+copying them to the card for it (b13608, ``ggml-cuda.cu``; 32 by default). On the user's 3090
+180 tokens took 4.5 s with the copy and 48 took 3.3; the processor writes 53 a second."""
+
+
+def reading_flags(placement) -> list[str]:
+    """``--ubatch-size`` for a start whose placement says how long a step it reads in."""
+    step = int(getattr(placement, "read_step", 0) or 0)
+    return [UBATCH_FLAG, str(step)] if step > 0 else []
+
+
+def with_short_steps_off_the_card(command, environ):
+    """``environ`` with :data:`OFFLOAD_BATCH`, for a start with :func:`reading_flags`."""
+    if not isinstance(environ, dict) or UBATCH_FLAG not in command:
+        return environ
+    found = dict(environ)
+    found.setdefault(OFFLOAD_BATCH_VARIABLE, str(OFFLOAD_BATCH))
+    return found
+
+
 def _clear_the_image_card(configuration: "Config", negotiated: "Negotiation", vision: bool,
                           reserve: int, beside: bool = False) -> int:
     """Move the image model off the card when this placement needs the room it holds.
@@ -2209,6 +2274,7 @@ def _spendable(already_ours: int = 0, card: int | None = None, *,
         import mc_card_queue
 
         room = _beside_room(already_ours, card) + mc_broker.safety_margin_bytes()
+        room -= int(getattr(_view, "kept", 0) or 0)
         return max(_wangp_ceiling(room - mc_card_queue.SPARE, card, configuration), 0)
     if image_yields(configuration):
         return max(_wangp_ceiling(_free_vram(already_ours, card) + _image_held(card), card,
@@ -3478,6 +3544,7 @@ def accelerator_flags(configuration: Config, placement) -> list[str]:
         return flags
     experts = expert_flags(configuration, placement)
     flags.extend(experts)
+    flags.extend(reading_flags(placement))
     uma = bool(getattr(placement, "uma", False))
     if experts or uma:
         flags.extend(no_mapping_flags(configuration))
@@ -4844,7 +4911,7 @@ class _Launcher:
                                                                     kwargs.get("env")))
         if "env" in kwargs:
             kwargs = dict(kwargs)
-            kwargs["env"] = environ
+            kwargs["env"] = with_short_steps_off_the_card(corrected, environ)
         started = subprocess.Popen(corrected, *args, **kwargs)
         # Every server, however it was started -- including the smoke tests and
         # anything a future path spawns through the vendored launcher. This is
@@ -8852,7 +8919,8 @@ class Runtime:
         seen = int(getattr(self.report, "seen_bytes", -1))
         if seen < 0:
             return ours
-        return min(ours, seen)
+        # And what it has come to see since (mc_broker.seen_since).
+        return min(ours, seen + mc_broker.seen_since(self.residency_key))
 
     def speed(self) -> tuple[float, float]:
         """``(prompt, reply)`` tokens per second for the most recent request.
