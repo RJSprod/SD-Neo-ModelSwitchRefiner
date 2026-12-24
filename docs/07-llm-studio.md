@@ -10091,7 +10091,14 @@ sent was the thread's own length whatever was left.
   (`common/reasoning-budget.cpp`), as it does for every request with thinking off.
 - **A compaction** shares its room the same way.
 
-Left as it was: deep vision's question before a reply and the check after one ask with thinking
-off, so a thread that thinks is read whole for each.
+- **The questions beside a reply** (the same day, in a round of their own): deep vision's before
+  it (`_deep_vision`'s `ask`) and the check after one that called nothing (`_check_request`) are
+  `silent` too. They had been asked with thinking off, so a thread that thinks was read whole for
+  the first of them and whole again for the reply or the next message.
+
+Left as it was: a reply gone on with from its own words -- after a lookup or a chosen macro's guide
+(`_continued`), and a call's prompt re-rolled in its place (`plus_request`'s `prefill`) -- asks
+with thinking off, and so with another first line. Those end on the assistant's own turn, and what
+b13608 does with a prefill while thinking is on has not been checked.
 
 `tests/test_llm_thinking_room.py`. **Not run:** a real llama-server, or Qwen4 itself.
