@@ -93,6 +93,10 @@ You have no macros. The banner offers **Macros…**.
 
 - **Reply length** offers 512 to 131,072 tokens, never longer than the context the model runs at. Where nothing names a length, a reply is up to 8,192 tokens.
 - **Picture height**, under **Pictures**, is the reply gallery's height slider (see *A reply's gallery*).
+- **The LLM and pictures on one card** is one choice for every conversation, and the same one LLM Studio's Setup has. It matters only while the language model runs on the card Forge generates on; else the sheet says where the model runs and that this changes nothing. Your next message or picture goes by it.
+  - **Switch**, to start: the language model has the whole card and writes at full speed, leaves the card for the pictures, and comes back when they are done. Every prompt of a reply is written before its first picture.
+  - **Side by side**: both stay on the card and work at the same time. The language model gets what the largest of the last 10 pictures leaves, less 1 GB, and keeps the rest of itself in system RAM, so it reads and writes more slowly. Each picture of a reply starts as its call is written, and nothing is loaded again between messages. A picture that needs more room than that waits for the reply being written, then the model leaves for it and comes back smaller.
+  - Which is quicker for a batch of pictures depends on how fast the model writes with most of its experts in system RAM: once it writes a prompt in less time than a picture takes, the pictures set the pace.
 - **Done** closes it.
 
 ### Conversation+ threads are a bank of their own
@@ -1754,7 +1758,11 @@ On a picture's card: the same, the other way. The replies and prompts under way 
 
 > The pictures are done: bringing the language model back…
 
-The language model left the card for the pictures. It is started again and reads the conversation, so the next message does not wait for that. LLM Studio's Setup has the choice, **The LLM and pictures on one card**: **Take turns** (to start) or **Share**, where the language model fits around the image model and may run slower. Where both fit whole, neither leaves.
+The language model left the card for the pictures. It is started again and reads the conversation, so the next message does not wait for that. That is **Switch**; **Side by side** keeps both there (see *Settings*). Where both fit whole, neither leaves.
+
+> Waiting for the language model to load beside this picture…
+
+With **Side by side**, a picture starts only once the language model being loaded is up, so that neither takes room the other was counting on.
 
 > WanGP needed the card: writing the reply again in shared mode…
 

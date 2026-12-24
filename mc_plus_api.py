@@ -94,6 +94,10 @@ wrote into it), each a request and its answer -- nothing is held open
     POST   {PREFIX}/settings                ``{character, key, value}`` keeps one (a
                                             ``null`` value forgets it), ``{character,
                                             reset: true}`` forgets them all; the same answer
+    GET    {PREFIX}/card                    how the language model and pictures use the card
+                                            they share, for the room's Settings: ``{ok, mode,
+                                            choices, shared, where}`` (``mc_card_queue``)
+    POST   {PREFIX}/card                    ``{mode}`` chooses it, for every conversation
     GET    {PREFIX}/tokens?character&thread what the thread's next prompt is made of, for
                                             Settings' token bar: ``{ok, used, limit, exact,
                                             total, media, kinds, items}``
@@ -167,6 +171,7 @@ GUIDE_DEFAULTS_ROUTE = f"{PREFIX}/guide-defaults"
 HISTORY_ROUTE = f"{PREFIX}/history"
 TOKENS_ROUTE = f"{PREFIX}/tokens"
 MADE_NOTES_ROUTE = f"{PREFIX}/made-notes"
+CARD_ROUTE = f"{PREFIX}/card"
 READY_ROUTE = f"{PREFIX}/ready"
 RESUME_ROUTE = f"{PREFIX}/resume"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
@@ -175,7 +180,7 @@ ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE
           LORA_COMPARE_ROUTE, LORA_MACRO_ROUTE, LORA_USE_ROUTE, SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE,
           LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
           LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE, STRIP_ROUTE, TOKENS_ROUTE,
-          MADE_NOTES_ROUTE, READY_ROUTE, RESUME_ROUTE)
+          MADE_NOTES_ROUTE, CARD_ROUTE, READY_ROUTE, RESUME_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -1388,6 +1393,46 @@ def tokens(query: dict) -> tuple:
     return 200, dict(found, ok=True)
 
 
+def card() -> tuple:
+    """Settings' *The LLM and pictures on one card* (:mod:`mc_card_queue`): ``{mode,
+    choices, shared, where}``. ``shared`` is whether the two are on one card now, and
+    ``where`` what the language model runs on when they are not."""
+    import mc_card_queue
+
+    shared = mc_card_queue.shares() or mc_card_queue.beside()
+    where = ""
+    if not shared:
+        try:
+            import mc_llm_runtime
+
+            found = mc_llm_runtime.config()
+            where = str((getattr(found, "card_name", "") or getattr(found, "device_name", ""))
+                        if found.configured else "")
+        except Exception:
+            logger.debug("Model Chain: could not read where the language model runs",
+                         exc_info=True)
+    return 200, {"ok": True, "mode": mc_card_queue.mode() or mc_card_queue.TURNS,
+                 "choices": [{"value": value, "label": label.split(" — ")[0]}
+                             for value, label in mc_card_queue.MODES],
+                 "shared": shared, "where": where}
+
+
+def card_set(body: dict) -> tuple:
+    """Choose *Switch* or *Side by side*, kept with Forge's settings. The next message or
+    picture goes by it."""
+    import mc_card_queue
+    import mc_llm_setup_panel
+
+    wanted = (body or {}).get("mode")
+    if wanted not in dict(mc_card_queue.MODES):
+        return _error("Choose Switch or Side by side.")
+    if mc_llm_setup_panel.write_option(mc_card_queue.OPT_MODE, wanted):
+        return _error("That choice could not be saved; the log says why.", 500, "failed")
+    logger.info("Model Chain: the LLM and pictures on one card — %s was chosen",
+                dict(mc_card_queue.MODES)[wanted].split(" — ")[0])
+    return card()
+
+
 def made_notes() -> tuple:
     """Settings' *Note what macros make* (:mod:`mc_plus_made_notes`): ``{on}``."""
     import mc_plus_made_notes
@@ -1717,6 +1762,15 @@ def install(_demo=None, app=None) -> bool:
             return refused
         return answered(await _offload(tokens, dict(request.query_params)))
 
+    async def card_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        if request.method == "POST":
+            body = await _json_body(request)
+            return answered(await _offload(card_set, body))
+        return answered(await _offload(card))
+
     async def made_notes_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1778,6 +1832,7 @@ def install(_demo=None, app=None) -> bool:
                                        (HISTORY_ROUTE, history_route, ["GET", "POST"]),
                                        (TOKENS_ROUTE, tokens_route, ["GET"]),
                                        (MADE_NOTES_ROUTE, made_notes_route, ["GET", "POST"]),
+                                       (CARD_ROUTE, card_route, ["GET", "POST"]),
                                        (READY_ROUTE, ready_route, ["POST"]),
                                        (RESUME_ROUTE, resume_route, ["POST"])):
             if path not in existing:
@@ -1791,12 +1846,12 @@ def install(_demo=None, app=None) -> bool:
 __all__ = ["ATTACHED_ROUTE", "CLEARED", "GUIDE_DEFAULTS_ROUTE", "HISTORY_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
            "LANES", "LANE_ROUTE", "LEARN_CLOSE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE",
            "LORA_COMPARE_ROUTE", "LORA_MACRO_ROUTE", "LORA_PICTURE_ROUTE", "LORA_USE_ROUTE",
-           "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "MADE_NOTES_ROUTE",
+           "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "MADE_NOTES_ROUTE", "CARD_ROUTE",
            "OUTPUT_ROUTE", "PREFIX", "READY_ROUTE", "RESUME_ROUTE", "ROUTES", "SAVE_MESSAGE_ROUTE", "SAVE_ROUTE",
            "SETTINGS_ROUTE", "SNAPSHOT_ROUTE",
            "THREADS_ROUTE",
            "THREAD_ROUTE", "attached", "guide", "guide_default_set", "history", "history_clear", "install", "lane_stop", "learn", "learn_close",
-           "lora_save", "made_notes", "made_notes_set",
+           "lora_save", "card", "card_set", "made_notes", "made_notes_set",
            "lora_compare", "lora_macro", "lora_use", "loras", "save_message", "settings", "settings_answer", "settings_set",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",
            "output_save", "ready", "retake", "snapshot", "thread_set", "thread_state", "threads",

@@ -897,14 +897,16 @@ def _forget_external_jobs():
 
 
 @pytest.fixture(autouse=True)
-def _the_card_as_the_older_tests_knew_it(request, monkeypatch):
+def _the_card_as_the_older_tests_knew_it(request, monkeypatch, tmp_path):
     """The language model and the image model take turns on one card since 2026-12-24
-    (``mc_card_queue``, docs/07 §95). The tests before it hold the sharing it replaced as
-    the default and is still a choice, so they run under that; one marked ``card_turns``
-    runs as shipped."""
+    (``mc_card_queue``, docs/07 §95). The tests before it hold the placement it replaced,
+    which a prompt written inside a running generation still gets, so they run under that;
+    one marked ``card_turns`` runs as shipped."""
     import mc_card_queue
 
     mc_card_queue.reset()
+    monkeypatch.setattr(mc_card_queue, "_store_path",
+                        lambda: str(tmp_path / mc_card_queue.STORE))
     if request.node.get_closest_marker("card_turns") is None:
         monkeypatch.setattr(mc_card_queue, "enabled", lambda: False)
     yield

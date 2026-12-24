@@ -6,7 +6,8 @@ system ram for image generation! and i want full speed or fastest LLM", then: "T
 our extension to manage the queue, and load / unload vram to allow for my request in best
 order till queue is empty".
 
-So where the language model runs on the card Forge generates on, the two take turns, and each
+So where the language model runs on the card Forge generates on, the two take turns (the
+choice called *Switch*, and the default), and each
 has the card to itself for its turn when they do not both fit whole:
 
 * **A picture.** :func:`image_starts` runs first in every txt2img and img2img job: it waits
@@ -29,14 +30,31 @@ language model's side was corrected on 2026-12-08; the image side read the same 
 was told there was room for everything. What a reading does not see is kept in the register
 (``mc_broker.note_unseen``), and :func:`install` takes it out of what Forge itself reads.
 
-Nothing here applies to a language model on another card, the Intel GPU or the processor, and
-with the choice on *Share* the old rules stand; the reading stays corrected either way.
+Nothing here applies to a language model on another card, the Intel GPU or the processor; the
+reading is corrected either way.
+
+**Side by side** is the other choice (2026-12-24, after the user's two runs: "Slower without
+interrupt is better than fast with many!", "lets keep switch and add side by side option. share
+was no good"). The language model is placed once in the room the pictures leave
+(:func:`picture_room`, read off the pictures made lately, a picture running or not) and stays:
+most of a mixture-of-experts model's experts go to system RAM. Then nothing waits: replies are
+written while pictures are drawn, and each picture of a reply starts as its call is written.
+Three things still order the two, all of them so that a picture never runs from system RAM:
+
+* a picture that needs more than the model leaves it (:func:`_beside_starts`) waits for the
+  reply being written and takes the model's room; the model comes back smaller;
+* a model being loaded has the card's memory to itself: a picture about to start waits for it
+  and it waits for the picture being made (:func:`loads`, :func:`picture_inside`);
+* what Forge asks for beyond the card is taken from the model, as on *Switch*.
 """
 
 from __future__ import annotations
 
+import collections
 import functools
+import json
 import logging
+import os
 import threading
 import time
 
@@ -48,11 +66,13 @@ _GB = 1024 ** 3
 
 OPT_MODE = "model_chain_llm_image_card"
 TURNS = "turns"
-SHARE = "share"
+SIDE = "side"
 MODES = (
-    (TURNS, "Take turns — each has the card to itself when both do not fit"),
-    (SHARE, "Share — the LLM fits around the image model"),
+    (TURNS, "Switch — the LLM leaves the card for the pictures, then comes back"),
+    (SIDE, "Side by side — both stay on the card and work at the same time"),
 )
+"""A value stored by an older build -- *Take turns*, or the *Share* this replaced -- is neither
+label, and reads as the default, *Switch*."""
 
 IMAGE, LLM = "image", "llm"
 
@@ -69,6 +89,25 @@ SHARES_SECONDS = 1.0
 
 POLL_SECONDS = 0.25
 
+SPARE = _GB
+"""Side by side: kept free beside what a picture and the language model are priced at. What
+llama-server's own CUDA context takes on a card (about 0.7 GB on the user's) is in no price
+until a start there was measured."""
+
+SLACK = _GB // 4
+"""Side by side: how short of its price a picture may be before the language model gives way.
+Inside the headroom every picture is priced with."""
+
+PICTURES_KEPT = 10
+"""How many of the last pictures :func:`picture_room` holds the room of: a larger one makes the
+language model smaller at once, and a run of smaller ones gives it the room back."""
+
+LEAST_PIXELS = (1024, 1088)
+"""The size a picture is priced at, at least: pictures of about a megapixel differ by less than
+one of the model's blocks, and are no reason to load it again."""
+
+STORE = "model_chain_side_by_side.json"
+
 UNLOADS = 1e15
 """Forge unloads everything by asking for more memory than there is (``1e30``, infinity):
 no model is about to need it."""
@@ -80,16 +119,32 @@ _waiting: dict = {}
 _shares: dict = {}
 _quiet = threading.local()
 _gated = {"job": None}
+_loads: dict = {}
+"""Side by side: who is about to load the language model on the image card, or is loading it."""
+_gate = {"held": 0}
+"""Side by side: how many pictures wait at the start of their job for that load."""
+_needs: "collections.deque | None" = None
+"""What the last pictures needed of the card, newest last; None until read from its file."""
 
 
 # --------------------------------------------------------------------- the choice --
 
 
-def enabled() -> bool:
+def mode() -> str:
     try:
-        return mc_broker.resolve(mc_broker.option(OPT_MODE, TURNS), MODES, TURNS) == TURNS
+        return mc_broker.resolve(mc_broker.option(OPT_MODE, TURNS), MODES, TURNS)
     except Exception:
-        return False
+        return ""
+
+
+def enabled() -> bool:
+    """Whether the two take turns on one card (*Switch*)."""
+    return mode() == TURNS
+
+
+def side_by_side() -> bool:
+    """Whether both stay on one card and work at the same time (*Side by side*)."""
+    return mode() == SIDE
 
 
 def on_image_card(configuration) -> bool:
@@ -112,8 +167,15 @@ def on_image_card(configuration) -> bool:
 
 def shares(role: str = "") -> bool:
     """Whether ``role``'s language model and the image model take turns on one card."""
-    if not enabled():
-        return False
+    return enabled() and _on_one_card(role)
+
+
+def beside(role: str = "") -> bool:
+    """Whether ``role``'s language model works beside the image model on one card."""
+    return side_by_side() and _on_one_card(role)
+
+
+def _on_one_card(role: str) -> bool:
     now = time.monotonic()
     with _lock:
         kept = _shares.get(role)
@@ -136,7 +198,10 @@ def reset() -> None:
         _state.update(side="", aside=False, llm_soft=0.0, image_soft=0.0)
         _waiting.clear()
         _shares.clear()
+        _loads.clear()
+        _gate["held"] = 0
         _gated["job"] = None
+        globals()["_needs"] = None
 
 
 # ---------------------------------------------------------------- whose turn it is --
@@ -320,6 +385,7 @@ def put_aside() -> None:
 def llm_is_up() -> None:
     with _lock:
         _state["aside"] = False
+        _loads.clear()
 
 
 def _wait_for_the_llm(domain) -> bool:
@@ -386,14 +452,17 @@ def writer_first(p) -> bool:
 def image_starts(p) -> int:
     """First thing in a txt2img or img2img job: the card is the picture's. Waits for a
     reply being written there, then makes room for the whole job. The bytes freed. The
-    second call in a job returns at once. On *Share* too: how large the language model may be
-    is a choice, a picture spilling into system RAM is not."""
+    second call in a job returns at once."""
     import mc_turns
 
     job = mc_turns._job_key(p)
     with _lock:
         if job is not None and _gated["job"] == job:
             return 0
+    if side_by_side():
+        with _lock:
+            _gated["job"] = job
+        return _beside_starts(p)
     _wait_for_the_llm(mc_broker.image_execution_domain())
     _take(IMAGE)
     with _lock:
@@ -407,16 +476,251 @@ def image_starts(p) -> int:
     held = llm_bytes()
     name, modules = _asked_model(p)
     width, height = mc_arch.stage1_size(p)
-    try:
-        batch = max(int(getattr(p, "batch_size", 1) or 1), 1)
-    except (TypeError, ValueError):
-        batch = 1
+    batch = _batch_of(p)
     freed = int(mc_memory.make_vram_room(name, modules, width, height, stage="this picture",
                                          batch=batch) or 0)
     if held > 0 and llm_bytes() <= 0:
         logger.info("Model Chain: the language model left the card for this picture; it comes "
                     "back at full size for its next turn")
     return freed
+
+
+def _batch_of(p) -> int:
+    try:
+        return max(int(getattr(p, "batch_size", 1) or 1), 1)
+    except (TypeError, ValueError):
+        return 1
+
+
+# ------------------------------------------------------------------- side by side --
+
+
+def loads(waiter, loading: bool = True) -> None:
+    """``waiter`` is about to load the language model on the image card (or no longer is):
+    until it is up, a picture waits at the start of its job."""
+    with _lock:
+        if loading:
+            _loads[id(waiter)] = time.monotonic()
+        else:
+            _loads.pop(id(waiter), None)
+
+
+def nothing_to_load() -> None:
+    """The request that has the turn found the language model up as it is to be."""
+    with _lock:
+        _loads.clear()
+
+
+def picture_inside() -> bool:
+    """Whether Forge has a job that is past :func:`image_starts`: its models are on the card
+    or on their way there, and nothing is loaded beside them meanwhile."""
+    return mc_broker.host_busy() and _gate["held"] <= 0
+
+
+def _stopped() -> bool:
+    try:
+        from modules import shared
+
+        return bool(getattr(shared.state, "interrupted", False))
+    except Exception:
+        return False
+
+
+def _wait_for_a_load() -> None:
+    """A picture about to start waits for the language model being loaded beside it: what
+    the two take is measured before the picture loads anything."""
+    with _lock:
+        if not _loads:
+            return
+        _gate["held"] += 1
+    logger.info("Model Chain: a picture waits for the language model to be loaded beside it")
+    try:
+        while _loads and not _stopped():
+            _say("Waiting for the language model to load beside this picture…")
+            time.sleep(POLL_SECONDS)
+    finally:
+        with _lock:
+            _gate["held"] = max(_gate["held"] - 1, 0)
+        _say(None)
+
+
+def _store_path() -> str:
+    try:
+        from modules import paths
+
+        base = paths.data_path
+    except Exception:
+        base = os.getcwd()
+    return os.path.join(base, STORE)
+
+
+def _known() -> "collections.deque":
+    """The last pictures' needs, read from their file once: the language model is often
+    started before the first picture after Forge."""
+    global _needs
+    with _lock:
+        if _needs is None:
+            found = []
+            try:
+                with open(_store_path(), encoding="utf-8") as file:
+                    found = [int(one) for one in json.load(file).get("pictures", ())]
+            except (OSError, ValueError, TypeError, AttributeError):
+                found = []
+            _needs = collections.deque((one for one in found if one > 0), PICTURES_KEPT)
+        return _needs
+
+
+def remember(needed: int) -> None:
+    """A picture needed ``needed`` bytes of the card, activations and all."""
+    needed = int(needed)
+    if needed <= 0:
+        return
+    with _lock:
+        known = _known()
+        before = list(known)
+        known.append(needed)
+        after = list(known)
+    if before == after:
+        return
+    path = _store_path()
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8") as file:
+            json.dump({"pictures": after}, file)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        logger.debug("Model Chain: could not keep what the last pictures needed", exc_info=True)
+
+
+def picture_room() -> int:
+    """What the language model leaves to pictures on the card they share, a picture being
+    made or not: the most one of the last ones needed, else what the checkpoint chosen now
+    is priced at, else 0."""
+    with _lock:
+        known = list(_known())
+    if known:
+        return max(known)
+    try:
+        import mc_memory
+        import mc_plan
+        from modules import shared
+
+        name, modules = shared.opts.sd_model_checkpoint, mc_memory.current_modules()
+        if not name:
+            return 0
+        weights = mc_plan.measured_weights(name, modules)
+        if weights > 0:
+            return int(mc_memory.pass_bytes_from_weights(weights, *LEAST_PIXELS))
+        return int(mc_memory.vram_required_bytes(name, modules, *LEAST_PIXELS))
+    except Exception:
+        logger.debug("Model Chain: could not price a picture for the room it is left",
+                     exc_info=True)
+        return 0
+
+
+def _picture_needs(p) -> int:
+    """What this job needs of the card at its largest: its first pass at the checkpoint it
+    runs with, and every stage of its plan."""
+    import mc_arch
+    import mc_memory
+
+    name, modules = _asked_model(p)
+    width, height = mc_arch.stage1_size(p)
+    if width * height < LEAST_PIXELS[0] * LEAST_PIXELS[1]:
+        width, height = LEAST_PIXELS
+    needed = int(mc_memory.picture_bytes(name, modules, width, height, _batch_of(p)))
+    try:
+        import mc_plan
+
+        plan = mc_plan.build_for(p)
+        # The plan's own first stage is this pass at its asked size; a stage after it on
+        # another checkpoint is what it can add.
+        if plan is not None and len(plan.image_phases()) > 1:
+            needed = max(needed, int(plan.image_working_peak()))
+        needed += int(mc_plan.user_safety_bytes())
+    except Exception:
+        logger.debug("Model Chain: could not read this picture's plan", exc_info=True)
+    return needed
+
+
+def _beside_starts(p) -> int:
+    """Side by side, first thing in a job: nothing, where the picture fits beside the
+    language model. Else the reply being written is finished and the model leaves; it comes
+    back in the room pictures of this size leave. The bytes freed."""
+    import mc_memory
+
+    _wait_for_a_load()
+    mc_memory.join_preload()
+    needed = _picture_needs(p)
+    remember(needed)
+    held = llm_bytes()
+    if held <= 0 or needed <= 0:
+        return 0
+    room = int(mc_memory.free_vram_bytes()) + int(mc_memory.image_held_bytes())
+    short = needed - room
+    if short <= SLACK:
+        logger.info("Model Chain: side by side — this picture needs %.1f GB and has %.1f GB "
+                    "beside the language model's %.1f GB; both go on", needed / _GB,
+                    room / _GB, held / _GB)
+        return 0
+    logger.info("Model Chain: side by side — this picture needs %.1f GB and has %.1f GB beside "
+                "the language model's %.1f GB: the model leaves the card, and comes back in the "
+                "room such a picture leaves", needed / _GB, room / _GB, held / _GB)
+    return _take_the_models_room(short)
+
+
+def _finish_the_reply() -> None:
+    """Side by side, before the model leaves for a picture: a reply is finished, a
+    conversation read ahead is stopped -- it is read again when the model is back."""
+    try:
+        import mc_llm_cache_update
+
+        mc_llm_cache_update.give_way("", "a picture needs the card")
+    except Exception:
+        logger.debug("Model Chain: could not stop a reading ahead", exc_info=True)
+    _wait_for_the_llm(mc_broker.image_execution_domain())
+
+
+def _take_the_models_room(short: int) -> int:
+    _finish_the_reply()
+    _quiet.sized = True
+    try:
+        freed = int(mc_broker._reclaim_for_image(short, "this picture") or 0)
+    finally:
+        _quiet.sized = False
+    if freed > 0:
+        import mc_memory
+
+        settle(int(mc_memory.free_vram_bytes()) + 1, lambda: int(mc_memory.free_vram_bytes()),
+               seconds=min(SETTLE_SECONDS, 1.0))
+    return freed
+
+
+def picture_is_short(shortfall: int) -> int:
+    """Side by side, before a pass takes the language model's room for ``shortfall`` bytes:
+    what it still lacks once Forge's unused blocks are given back, 0 when that will do.
+    What it lacked is remembered, so the model comes back small enough."""
+    if getattr(_quiet, "sized", False) or llm_bytes() <= 0:
+        return shortfall
+    import mc_memory
+
+    before = int(mc_memory.device_free_vram_bytes())
+    mc_memory.release_cached_vram()
+    short = int(shortfall) - max(int(mc_memory.device_free_vram_bytes()) - before, 0)
+    if short <= SLACK:
+        return 0
+    remember(picture_room() + short)
+    _finish_the_reply()
+    return short
+
+
+def _there_already(needed: int, free: int) -> bool:
+    """Whether what Forge asks room for is on the card already: it asks for the whole of a
+    model whose device tag says it was never loaded, and a copy made for a change of LoRAs
+    inherits that tag from one that was not (``mc_memory.SamplerDemand.stale_tag``)."""
+    import mc_memory
+
+    resident = int(mc_memory.resident_vram_bytes() * 1.1)
+    return resident >= needed // 2 and needed - resident <= free
 
 
 def settle(needed: int, reading, seconds: float = SETTLE_SECONDS) -> int:
@@ -461,11 +765,15 @@ def _forge_needs(memory_management, needed, device) -> None:
         return
     import mc_memory
 
-    short = int(needed - memory_management.get_free_memory(device))
+    free = int(memory_management.get_free_memory(device))
+    short = int(needed - free)
     if short <= mc_memory.FIT_TOLERANCE_BYTES:
         return
+    if side_by_side() and _there_already(int(needed), free):
+        return
     with by_itself():
-        _wait_for_the_llm(mc_broker.image_execution_domain())
+        if not side_by_side():
+            _wait_for_the_llm(mc_broker.image_execution_domain())
         if mc_broker._reclaim_for_image(short, "what Forge is loading") > 0:
             settle(int(needed), lambda: int(memory_management.get_free_memory(device)))
 

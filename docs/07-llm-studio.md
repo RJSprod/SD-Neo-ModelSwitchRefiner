@@ -9926,7 +9926,7 @@ goes on reading `device_free_vram_bytes`, uncorrected, with `counted_bytes`.
 `image_starts(p)` runs in `before_process` on both tabs, after the Voice Box's gate and once a
 job (again if the model has had the card since): it waits for a reply on the image card without
 a limit, then asks `make_vram_room` for the whole job at the checkpoint the job runs with, a
-macro's own included. It does so on *Share* too. A generation whose own prompt is written first
+macro's own included. A generation whose own prompt is written first
 (`writer_first`) leaves that to the net: `free_memory` is wrapped, and what Forge still lacks
 after its own freeing comes from the model (`_forge_needs`), then the reading is waited for
 (`settle`). The extension's own moves use the unwrapped function (`_host_free_memory`), and a
@@ -9955,8 +9955,8 @@ After the last picture `_read_ahead` starts the model again and reads the thread
 
 ### 95.5 Share
 
-Setup's **The LLM and pictures on one card** (`model_chain_llm_image_card`). Share is the old
-placement. The reading, `image_starts` and the net stay.
+Setup's **The LLM and pictures on one card** (`model_chain_llm_image_card`). *Share*, the old
+placement, was the other choice for a day; §96 replaced it.
 
 ### 95.6 What a press costs the page
 
@@ -9980,3 +9980,83 @@ A change of workspace was four events and the Conversation pop-up eleven.
 `tests/test_card_queue.py` and `tests/test_llm_page_cost.py`; the tests before run under Share,
 which `tests/conftest.py` sets unless a test is marked `card_turns`. **Not run:** a GPU, Windows,
 a real Forge or llama-server, or the user's machine.
+
+## 96. Switch, or side by side (24 December 2026)
+
+The user ran §95 on the 3090 and on the Intel Arc, ten pictures a reply, and sent both logs.
+
+| | Arc | 3090, taking turns |
+|---|---|---|
+| writing | 6.5 to 7.2 tokens/s | 79 |
+| reply | 225 s, 282 s | 40 s |
+| ten pictures from Send | 225 s, 280 s at 832x1024 | 225 s at 832x1280 |
+
+The turns held: nothing spilled. Then: "Slower without interrupt is better than fast with
+many!", "fix the 15 second reload, and build side by side as an option in the conversation+
+settings", "lets keep switch and add side by side option. share was no good". So the choice is
+**Switch** (§95, the default) or **Side by side**. A stored *Take turns* or *Share* is neither
+label and reads as Switch (`mc_broker.resolve`).
+
+### 96.1 The reload
+
+A turn's placement was reckoned with the image model gone: free, plus its resident weights. It
+gives back more, the blocks PyTorch keeps around them: 17.1 GB for 15.5 on that card. So the
+server came up with the experts of 5 (or 7) of 41 blocks in system RAM, and the next message's
+preview, with the image model really gone, found room for 4 more and stopped it: 15 s and the
+conversation read again. Now `_image_held` counts those blocks (`mc_memory.image_held_bytes`);
+once the image model has left, `client` negotiates again on the card as it is and takes that if
+it asks for at least as much (`_covers`); and one block's experts are no reason to restart
+(`MINIMUM_EXPERT_GAIN`, 2): that is what the reading drifts by.
+
+### 96.2 Side by side: the room
+
+`_spendable`, where `beside_image`, is `_beside_room`: free, what our server holds and what the
+image model holds, less `mc_card_queue.picture_room()`. None of those terms changes the sum as
+models come and go, so the placement is one placement. `picture_room` is the most any of the
+last `PICTURES_KEPT` (10) pictures needed, kept in `model_chain_side_by_side.json` because a
+thread opened after Forge starts loads the model before any picture; with none, the chosen
+checkpoint is priced. A picture's price holds the global margin, so the negotiation's own is
+given back but for `SPARE` (1 GB): llama-server's CUDA context is in no price until measured.
+The active plan, its learned cap, a caller's image reserve and LLM priority play no part; a
+typed ceiling does. A server that holds more than its room -- chosen while it had the card to
+itself -- comes down at the next message (`_outgrown`).
+
+### 96.3 Side by side: what waits
+
+Nothing, but for three things:
+
+- **A picture that does not fit.** `_beside_starts` prices the job (`_picture_needs`: its first
+  pass, and its plan's peak where the plan has a later stage), remembers it, and where it is
+  more than `SLACK` short waits for the reply and takes the model's room. A later shortfall
+  comes through `_reclaim_for_image` → `picture_is_short`: Forge's unused blocks first, then
+  the same, and what was lacking is remembered.
+- **A model being loaded.** `loads` marks it, from the request's turn (`_Gpu`) to the server
+  being up or found up (`llm_is_up`, `nothing_to_load`). A picture waits for it at the start of
+  its job, with nothing loaded (`_wait_for_a_load`), and does not count as made meanwhile
+  (`picture_inside`), so the load does not wait for that picture in turn. The load waits for a
+  picture already past that point. `Runtime.settled` says whether there is anything to load.
+- **Forge asking for a model that is there.** Forge's loader asks for the whole of a model whose
+  copy was never itself loaded: 15.9 GB with 13.2 of it resident. On Switch the language model is
+  gone by then. Here it would have been sent away for it (`_there_already`).
+
+`apart_from_images` is true, so each call of a reply starts as it is written, as on two cards.
+`make_vram_room` gives back unused blocks before it moves anything.
+
+### 96.4 The reading again
+
+§95.2 took off what llama.cpp's report named and the reading did not see: weights and cache. The
+compute buffers, the projector and the CUDA context are on the card too, 1.9 GB on the user's.
+On Switch the model has left when it matters; beside it, Forge would have loaded into room that
+is not there. `_record` counts them (`CUDA_CONTEXT_BYTES`).
+
+### 96.5 Where it is set
+
+`GET`/`POST …/plus/card` for Conversation+'s ⚙ Settings (`cardSettings`), and Setup's radio,
+which reads the stored value again whenever the Setup is drawn.
+
+### 96.6 What was run
+
+`tests/test_side_by_side.py`, `tests/test_side_by_side_page.py` (Chromium) and
+`tests/test_card_queue.py`. **Not run:** a GPU, Windows, a real Forge or llama-server, or the
+user's machine; how fast a Qwen4 with its experts in system RAM writes beside a picture is the
+user's to measure.

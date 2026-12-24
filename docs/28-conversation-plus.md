@@ -7091,3 +7091,13 @@ old card is refused rather than run on another model. The form asks in its sheet
 
 Tests: `tests/test_plus_replace.py`, `tests/test_plus_strengths_page.py` (Chromium). Not run
 against a real WanGP or on the user's machine.
+
+## 110. The card's choice in ⚙ Settings (2026-12-24)
+
+"build side by side as an option in the conversation+ settings. so when on 3090, we can set to
+switch or side by side". **The LLM and pictures on one card**, *Switch* or *Side by side*, one
+choice for every conversation and LLM Studio's Setup's too (`cardSettings`, `…/plus/card`,
+`mc_card_queue`). With the language model on another card the part says where it runs and that the
+choice changes nothing. docs/07 §96 is the record.
+
+Tests: `tests/test_side_by_side_page.py` (Chromium).

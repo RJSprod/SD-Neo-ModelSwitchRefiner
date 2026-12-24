@@ -2558,6 +2558,18 @@ def _reclaim_for_image(shortfall_bytes: int, reason: str = "") -> int:
     shortfall = max(int(shortfall_bytes), 0)
     if shortfall <= 0:
         return 0
+    try:
+        import mc_card_queue
+
+        # Working side by side, the language model stays for a shortfall that Forge's own
+        # unused blocks cover, and finishes the reply it is writing before it leaves.
+        if mc_card_queue.side_by_side():
+            shortfall = mc_card_queue.picture_is_short(shortfall)
+            if shortfall <= 0:
+                return 0
+    except Exception:
+        logger.debug("Model Chain: could not ask what a picture is really short of",
+                     exc_info=True)
     # Carrying the card is the whole of section 9.1. A pass that is four
     # gigabytes short on GPU 0 can only be helped by LLM residency on GPU 0,
     # and a nineteen-gigabyte language model on GPU 1 must survive the request

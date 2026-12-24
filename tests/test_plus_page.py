@@ -187,6 +187,11 @@ window.serve = (method, path, body) => {
                                           runtime: {supported: true, ready: false, bytes: 0,
                                                     message: "Not installed", progress: {}}};
     }
+    // How the language model and pictures use the card they share (docs/07 §96).
+    if (path === "/plus/card" && method === "GET") {
+        return window.answers.card || {ok: true, mode: "turns", shared: true, where: "", choices: [
+            {value: "turns", label: "Switch"}, {value: "side", label: "Side by side"}]};
+    }
     // Note what macros make, off as it ships (docs/28 §83).
     if (path === "/plus/made-notes" && method === "GET") {
         return window.answers.madeNotes || {ok: true, on: false, most: 8};

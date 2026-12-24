@@ -9943,6 +9943,7 @@
         const thread = String((view.selection && view.selection.thread) || "");
         if (thread) sheet.body.appendChild(tokenSettings(sheet, character, thread));
         sheet.body.appendChild(writes);
+        sheet.body.appendChild(cardSettings(sheet));
         sheet.body.appendChild(pictures);
         sheet.body.appendChild(spatialSettings(sheet));
         sheet.body.appendChild(madeNotesSettings(sheet));
@@ -10138,6 +10139,89 @@
         + "of each call, up to 8, and writes a note of each: what is in it, and where it differs "
         + "from what its prompt asked for. Your next message carries those notes. It runs while "
         + "you read and stops when you send. Videos are not looked at.";
+
+    // How the language model and pictures use the card they share (mc_card_queue;
+    // 2026-12-24: "build side by side as an option in the conversation+ settings. so when
+    // on 3090, we can set to switch or side by side"): one choice for every conversation,
+    // the same one LLM Studio's Setup has.
+    const CARD_WORDS = {
+        turns: "The LLM writes at full speed, leaves the card for the pictures, and comes back "
+            + "when they are done.",
+        side: "Both stay on the card and work at the same time. The LLM keeps less of itself "
+            + "there, so it writes more slowly, and nothing waits or loads again.",
+    };
+
+    function cardSettings(sheet) {
+        const part = docMake("section", "mc-plus-settings-part mc-plus-card");
+        part.appendChild(docMake("h3", "mc-plus-settings-head", "The LLM and pictures on one card"));
+        const group = docMake("div", "mc-plus-card-choices");
+        group.setAttribute("role", "radiogroup");
+        group.setAttribute("aria-label", "The LLM and pictures on one card");
+        part.appendChild(group);
+        const words = docMake("p", "mc-plus-note mc-plus-card-words", "Reading…");
+        part.appendChild(words);
+        const where = docMake("p", "mc-plus-note mc-plus-card-where");
+        where.hidden = true;
+        part.appendChild(where);
+        let busy = false;
+        let shown = null;
+
+        function choose(mode) {
+            if (busy || !shown || shown.mode === mode) return;
+            const before = shown;
+            busy = true;
+            draw(Object.assign({}, shown, {mode}));
+            api("/card", {json: {mode}}).then((found) => {
+                busy = false;
+                draw(found);
+                if (!sheet.closed) sheet.say("Your next message or picture goes by it.");
+            }, (error) => {
+                busy = false;
+                draw(before);
+                if (!sheet.closed) sheet.say(failure(error, "That choice could not be kept."), "warn");
+            });
+        }
+
+        function draw(found) {
+            if (sheet.closed || !found) return;
+            shown = found;
+            if (!group.firstChild) {
+                (found.choices || []).forEach((choice) => {
+                    const button = docButton("mc-plus-card-choice", String(choice.label));
+                    button.setAttribute("role", "radio");
+                    button.setAttribute("data-mode", String(choice.value));
+                    button.addEventListener("click", () => choose(String(choice.value)));
+                    button.addEventListener("keydown", (event) => {
+                        const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
+                        if (!step) return;
+                        event.preventDefault();
+                        const all = Array.from(group.children);
+                        const next = all[(all.indexOf(button) + step + all.length) % all.length];
+                        next.focus();
+                        choose(next.getAttribute("data-mode"));
+                    });
+                    group.appendChild(button);
+                });
+            }
+            Array.from(group.children).forEach((button) => {
+                const on = button.getAttribute("data-mode") === found.mode;
+                button.setAttribute("aria-checked", on ? "true" : "false");
+                button.tabIndex = on ? 0 : -1;
+            });
+            words.textContent = CARD_WORDS[found.mode] || "";
+            where.hidden = !!found.shared;
+            where.textContent = found.shared ? "" : (found.where
+                ? "The LLM runs on the " + found.where + " now and pictures on another card, so this "
+                  + "changes nothing until they share one."
+                : "The LLM and pictures are not on one card now, so this changes nothing until they are.");
+        }
+
+        api("/card").then(draw, (error) => {
+            if (sheet.closed) return;
+            words.textContent = failure(error, "How the card is shared could not be read.");
+        });
+        return part;
+    }
 
     function madeNotesSettings(sheet) {
         const part = docMake("section", "mc-plus-settings-part mc-plus-made-notes");

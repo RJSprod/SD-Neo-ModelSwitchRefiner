@@ -2431,7 +2431,7 @@ FULL_PARTS = ("notice", "status", "running",
               "download", "first", "first_intro", "drive", "first_folder", "target_row",
               "target",
               "context", "cache", "warm", "slots", "cache_type", "gemma",
-              *WRITER_PARTS,
+              *WRITER_PARTS, "image_card",
               "folders", "default_folder", "loaded", "residency")
 """Everything a press can change on the Setup, in the order its outputs are listed."""
 
@@ -2550,6 +2550,9 @@ def full_view(token=None, group_name: str | None = None, notice: str = "",
         values.update(part("context", context_view, token, group_name, found))
         values.update(part("writers", writers_view))
         values.update(part("folders", aside_view))
+        # Conversation+'s Settings has this choice as well.
+        values["image_card"] = gr.update(value=chosen(
+            mc_card_queue.OPT_MODE, mc_card_queue.MODES, mc_card_queue.TURNS))
         values["notice"] = notice or (ui.notice(BEING_LOADED) if held() else "")
     spent = time.monotonic() - began
     if spent >= SLOW_VIEW_SECONDS:
@@ -3255,18 +3258,20 @@ def build() -> dict:
             with gr.Accordion("Sharing the cards", open=False,
                               elem_id=ui.ident("setup", "sharing")):
                 gr.Markdown("##### With image generation")
-                image_card = gr.Radio(
+                image_card = parts["image_card"] = gr.Radio(
                     label="The LLM and pictures on one card",
-                    choices=[("Take turns", mc_card_queue.TURNS),
-                             ("Share", mc_card_queue.SHARE)],
+                    choices=[("Switch", mc_card_queue.TURNS),
+                             ("Side by side", mc_card_queue.SIDE)],
                     value=chosen(mc_card_queue.OPT_MODE, mc_card_queue.MODES,
                                  mc_card_queue.TURNS),
                     elem_classes=ui.classes("setup-choice"))
-                gr.Markdown("Taking turns, the LLM runs at full speed and steps off for "
-                            "pictures, then comes back. Sharing, it is made small enough to "
-                            "stay beside the image model.", elem_classes=ui.classes("hint"))
+                gr.Markdown("**Switch**: the LLM runs at full speed, leaves for the pictures "
+                            "and comes back. **Side by side**: it keeps less of itself on the "
+                            "card, writes more slowly, and works while pictures are made. "
+                            "Conversation+'s Settings has this choice too.",
+                            elem_classes=ui.classes("hint"))
                 priority = gr.Radio(
-                    label="When they share and the LLM needs more room",
+                    label="When a picture waits for its prompt and the LLM needs more room",
                     choices=[("The LLM gives way", "cooperative"),
                              ("The image model gives way", "llm_priority")],
                     value=priority_value(), elem_classes=ui.classes("setup-choice"))

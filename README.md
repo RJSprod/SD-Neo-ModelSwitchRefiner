@@ -8465,12 +8465,21 @@ memory back.
 
 ### Taking turns on one card
 
+Two choices, in LLM Studio's Setup (**The LLM and pictures on one card**, under *Sharing the
+cards → With image generation*) and in Conversation+'s **⚙** Settings; one setting for every
+conversation, and your next message or picture goes by it:
+
+| Choice | What it does |
+| --- | --- |
+| **Switch** (the default) | The LLM has the whole card, writes at full speed, leaves for the pictures and comes back. |
+| **[Side by side](#side-by-side-on-one-card)** | Both stay on the card and work at the same time. The LLM writes more slowly, and nothing waits or loads again. |
+
+**Switch** is this section.
+
 Where the LLM runs on the card Forge generates on, the extension runs one queue for the two
 (2026-12-24: "it is never acceptable to spill over into system ram for image generation! and
 i want full speed or fastest LLM"; "manage the queue, and load / unload vram to allow for my
-request in best order till queue is empty"). It is Setup's **The LLM and pictures on one
-card**, under *Sharing the cards → With image generation*, on **Take turns** unless you
-change it.
+request in best order till queue is empty").
 
 - **Both stay when both fit whole.** Nothing is moved.
 - **A picture has the whole card.** Every Generate on Txt2Img and Img2Img, and every
@@ -8479,7 +8488,10 @@ change it.
   whatever it is about to load, so no script or tab goes round it.
 - **The LLM has the whole card in its turn**, at the size and speed it has alone. The image
   model is parked in system RAM until its next picture, or dropped and read from its file
-  again where system RAM is short. It never runs from there.
+  again where system RAM is short. It never runs from there. The LLM is sized to the card as
+  it is once the image model has left. Until 2026-12-24 it was sized to an estimate that left
+  1.6 GB out, came up with a few blocks' experts in system RAM, and was loaded again by the
+  next message; one block's worth of room is no longer a reason to load it again either.
 - **The order is the one with the fewest swaps.** Whoever has the card finishes the work that
   is ready, then the other goes: every prompt is written, then every picture is made, then
   the messages sent meanwhile are answered. A card waiting says *Waiting for the language
@@ -8500,10 +8512,36 @@ see 18.5 GB of this llama-server*.
 
 An LLM on another card, the Intel GPU or the processor is not part of any of this.
 
+### Side by side on one card
+
+With **Side by side** (2026-12-24: "Slower without interrupt is better than fast with many!")
+the LLM is loaded once, in the room your pictures leave, and stays:
+
+- **How much it gets.** The card, less the most any of your last 10 pictures needed, less 1 GB
+  kept free. That is the same whether a picture is loaded or not, so the LLM is not loaded
+  again from one message to the next. Before the first picture, the checkpoint chosen now is
+  priced. *VRAM the LLM may keep* on *Custom* is a ceiling here too.
+- **What gives.** A mixture-of-experts model moves its experts to system RAM, as many as it
+  must. On a 24 GB card beside a 17 GB picture, Qwen4 at 19 GB and a 16,384-token context
+  keeps about 5 GB of itself on the card and about 16 GB in system RAM. It reads and writes
+  more slowly for that.
+- **Nothing waits.** A reply is written while a picture is drawn. In Conversation+ each
+  picture of a reply starts as its call is written, as it does with the LLM on another card.
+- **A picture that needs more** than the LLM leaves it waits for the reply being written, and
+  then takes the LLM's room. The LLM comes back smaller. The picture never runs from system
+  RAM.
+- **Loading the LLM** waits for the picture being made, and the next picture waits for the
+  load: *Waiting for the language model to load beside this picture…*.
+
+The log says for each picture *side by side — this picture needs 17.0 GB and has 17.8 GB beside
+the language model's 4.1 GB; both go on*, or that the LLM leaves for it. How fast the two are
+together was not measured here: it depends on your processor and memory, since that is where
+the experts run.
+
 ### Sharing the card
 
-With **Share** chosen in the Setup, and for a prompt the running picture is itself waiting
-for, one rule:
+For a prompt the running picture is itself waiting for (Creative Mode, a Smart layout,
+Neutralize Prompt), one rule:
 
 > **The image model keeps its VRAM. The LLM uses what is left over.**
 
@@ -8532,8 +8570,8 @@ idle LLM.** Ordinary txt2img has to keep working, so a background llama-server
 that could starve a generation you are watching would be a bug rather than a
 setting.
 
-With **Share**, what happens to a warm llama-server when a generation starts is a
-setting:
+What else happens to a warm llama-server when a generation starts is a setting. **Side by
+side** keeps it whatever this says:
 
 | Setting | Behaviour |
 | --- | --- |
