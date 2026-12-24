@@ -766,11 +766,9 @@ This model cannot read that much at all. Choose one that reads more in LLM Studi
 
 ### A card says Not started.
 
-The reply ran out of length while writing that card's call. A call cut
-short is never run. Raise **Reply length** in **Settings**, then **Retry** the reply.
+The reply ran out of length in that card's call. It is never run. Raise **Reply length** in **Settings**, then **Retry** the reply.
 
-If it says the conversation filled the model's context, a longer reply will not
-help. Raise the context in LLM Studio → **Setup**, then **Retry** the reply.
+A card may say the conversation is too long for the model's context. Then raise the context in LLM Studio → **Setup**, then **Retry** the reply.
 **Thinking** uses the same context.
 
 ### The model changed a setting I didn't want changed.

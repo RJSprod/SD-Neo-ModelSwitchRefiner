@@ -6888,10 +6888,21 @@ says **Not started**, *The reply reached its length limit before this call was f
 it was not run. Raise Reply length in ⚙ Settings, then Retry the reply.* When it was the
 context that was full, not the reply that was long, the card says that instead (2026-12-24):
 *The conversation filled the model's context (16,384 tokens) before this call was finished, so
-it was not run. Raise the context in LLM Studio → Setup, then Retry the reply.* A reply cut off
+it was not run. Raise the context in LLM Studio → Setup, then Retry the reply.* Many pictures
+with **BBox** in one reply take room: a layout is about 800 tokens, so ten of them and their
+message want a context of 32,768. A reply cut off
 that way before it called anything says so where its cards would be. A card's prompt the
 refine pass or a re-roll was cut off in fails, saying so; half a prompt never runs
 ([docs/28 §45](docs/28-conversation-plus.md)).
+
+**Your message is never a prompt itself** (2026-12-24: "i only got one image back and it
+seemed to be an image made of images"). When the reply does not call a macro you named, the
+model writes its prompt from your message. If it cannot, the card fails and says why; until
+then your message ran as the prompt, and "give me ten images of ..." made one picture of ten.
+A conversation too long for the model's context says both numbers and what to raise, and that
+prompt is asked for once more without the reply that filled it. A reply the model wrote inside
+JSON, its quotes escaped, is read out of it and its calls run
+([docs/28 §113](docs/28-conversation-plus.md)).
 
 **Stop, and Stop & send** (2026-12-12: "stop and send nothing, or stop and send something
 if there is text inside of the user input field"). While the model writes in Conversation+

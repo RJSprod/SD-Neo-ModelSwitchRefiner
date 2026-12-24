@@ -7165,3 +7165,36 @@ to scroll (the browser may still drag its picture out), and a finger or a pen, w
 row themselves.
 
 Tests: `tests/test_plus_drag_row_page.py` (Chromium).
+
+## 113. A reply written inside JSON, and your message as a prompt (2026-12-24)
+
+"I just installed and tried to run bbox / thinking. It went very wrong! i only got one image back
+and it seemed to be an image made of images." From the logs, on Qwen4 at 16,384 tokens:
+
+1. `@deepvision` asked which looks to take, answered in JSON on the reply's own wire (docs/30 §16),
+   and the model went on in JSON for the reply: its nine calls, a layout each, had their quotes
+   escaped. `calls` read each as a call of a macro named `\`, so nine cards said *There is no macro
+   called @\*.
+2. Those nine layouts took 7,419 tokens, all the prompt's 8,965 had left, so the ninth was cut off.
+3. The macro the message named counted as not called and was added with the message as its draft
+   (§13). Its refine pass read the thread with that reply in it, 22,626 tokens, and llama-server
+   refused it. A refused pass ran its draft: *give me ten images* became one picture of ten.
+
+- **Read out of the JSON** (`mc_plus.unwrapped`, before `settle` in `_plus_calls`). Only a reply
+  with a call whose quotes are escaped is touched. Its strings of more than a word, and those with
+  calls, are the reply; a string cut off keeps what it has. Where that loses a call, or there is no
+  JSON around it, the escapes alone come off.
+- **Asked for plainly** (`mc_llm_deep_vision.AS_A_REPLY`), after the questions. The wire is not
+  changed otherwise: that would have the pictures read again.
+- **Your message is no prompt** (`yours` on a job, `NOT_YOUR_WORDS`): a refine pass that fails fails
+  the card. A draft the model wrote still runs as written.
+- **Too long for the context** (`llama_client.PromptRefused`, from llama-server's own answer; any
+  other refusal is in its words, where the page showed httpx's). Such a question is not asked again
+  the same way (`_ask_check`'s `"full"`), and the refine pass is asked once more of the thread before
+  its reply (`plus_request`'s `before`). `_frames_if_refused` reads those words too: until now it
+  was handed httpx's, which never say *video*.
+
+**Left alone:** the context is yours to raise; the page shows the JSON while it is being written,
+since only its end says it was one; and such a reply saved before this stays as it is (Retry).
+
+`tests/test_plus_json_reply.py`. **Not run:** a real llama-server, or Qwen4.

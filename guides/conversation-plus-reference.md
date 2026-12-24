@@ -651,7 +651,7 @@ The model writes a call in its reply like this:
 - `@output.last` is the newest picture a macro made in this conversation.
 - When your message carried a picture, every edit the reply calls edits it, whatever else the call names. "Three variants of this" makes three variants of your picture.
 - A ticked setting goes in the call: `<macro name="krea.portrait" steps="40">a fox</macro>`.
-- Calls written in other forms (other quotes, a call left open, a tool call) are read and saved in this form, so the model reads its own calls back the same way.
+- Calls written in other forms (other quotes, a call left open, a tool call, a reply inside JSON) are read and saved in this form.
 - Every call in a reply runs, in the order written. There is no limit on the number of calls. A reply is bounded only by its reply tokens and by **Cancel**.
 - When a job ends, a line is added after its call that the model reads from then on, such as "[@image.7 made by @krea.portrait]", "[@image.5 to @image.12 made by @krea.portrait with steps=40]", "[@krea.portrait made nothing]", "[@krea.portrait did not run: …]", "[@krea.portrait was cancelled]" or "[@krea.portrait was not run]".
 - Calls and these lines are not read aloud.
@@ -662,11 +662,16 @@ The model writes a call in its reply like this:
 A call the reply wrote with words runs them as written. The model writes the final prompt again by the macro's guide only for a call with no words, one the reply did not make, one the check chose, or words BBox needs as a layout ("Writing its prompt…").
 
 - It takes up to 300 seconds and 4,096 tokens.
-- If it fails, the draft runs as written, and the card says:
+- If it does not fit the model's context, it is asked once more without the reply.
+- If it fails, a draft the model wrote runs as written, and the card says:
 
 > Its draft ran as written: <REASON>.
 
-The reason is one of "the conversation could not be read", "the model failed", "the model took too long" or "the model wrote nothing".
+- Your own message never runs as a prompt. The card fails:
+
+> Its prompt could not be written, so it was not run: <REASON>. Again tries it once more.
+
+Reasons: "the conversation could not be read", "the model failed", "the model took too long", "the model wrote nothing".
 
 ### When the reply calls nothing: the check
 
@@ -859,19 +864,19 @@ A card that failed or did not start says why:
 
 > The reply reached its length limit before this call was finished, so it was not run. Raise Reply length in ⚙ Settings, then Retry the reply.
 
-The reply ran out of length inside its call, so the call never runs, and the card says "Not started". A call that closed before the limit runs.
+The reply ran out of length inside its call, which never runs. The card says "Not started".
 
 > The conversation filled the model's context (<TOKENS> tokens) before this call was finished, so it was not run. Raise the context in LLM Studio → Setup, then Retry the reply.
 
-The same, when the conversation had left the reply too little room. Raising **Reply length** does not help here.
+The conversation left the reply too little room. **Reply length** does not help.
 
 > The conversation filled the model's context (<TOKENS> tokens) before the reply was finished. Raise the context in LLM Studio → Setup, then Retry the reply.
 
-Said where the cards would be, when the reply was cut off before it called anything.
+Said where the cards would be, when nothing was called yet.
 
 > The model reached its length limit (<TOKENS> tokens) while writing this prompt, so it was not run.
 
-The refine pass or **Re-roll prompt** ran out of length (4,096 tokens) before the prompt was whole.
+The refine pass or **Re-roll prompt** ran out of length (4,096 tokens).
 
 > The conversation filled the model's context (<TOKENS> tokens) while the model was writing this prompt, so it was not run. Raise the context in LLM Studio → Setup.
 
@@ -1106,7 +1111,7 @@ or, when there is none:
 > The reply did not call it, so it ran from the layout deep vision wrote.
 
 With **BBox** off, nothing is made from the layout: a macro your message names runs from your words, as without `@deepvision`.
-- How many looks: 4 a message on an NVIDIA card, 2 on the Intel GPU, 1 on the processor. Four minutes at most; then the reply is written with what it has.
+- How many looks: 4 a message on an NVIDIA card, 2 on the Intel GPU, 1 on the processor. Four minutes at most, then it replies.
 - What you see: nothing of what it looked at. The status line says:
 
 > Deep vision: choosing where to look…

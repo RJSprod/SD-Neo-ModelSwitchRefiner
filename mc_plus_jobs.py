@@ -113,6 +113,13 @@ FILLED_PROMPT = ("The conversation filled the model's context ({tokens} tokens) 
 """A card's prompt cut off the same way."""
 
 
+NOT_YOUR_WORDS = ("Its prompt could not be written, so it was not run: {why}. Again tries "
+                  "it once more.")
+"""A call the reply did not make, when the refine pass cannot write its prompt: your
+message is never a prompt itself (2026-12-24: "give me ten images of ..." ran as one, and
+made a picture of ten pictures)."""
+
+
 def _cut_prompt(filled: int) -> str:
     """Why a card's prompt was cut off: the context, ``filled`` tokens, or its limit."""
     return (FILLED_PROMPT.format(tokens=f"{filled:,}") if filled
@@ -1045,6 +1052,8 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
         "inputs": dict(call.get("inputs") or {}),
         "given": given,
         "refine": False,
+        # Whether its draft is your message rather than a prompt the model wrote.
+        "yours": bool(call.get("added")) and not call.get("drafted"),
         "fixed": False,
         "chosen": chosen,
         "state": QUEUED,
@@ -3207,25 +3216,63 @@ def _refine(job: dict, record: dict, token):
     """``(prompt, note)``: the final prompt the model writes from its draft with the
     macro's guide, or the draft and why it ran as written."""
     import mc_plus
-    import mc_plus_macros as macros
     import mc_llm_conversation_ops as ops
     import mc_llm_sessions as sessions
 
     draft = job.get("draft") or ""
     token = token or sessions.Cancellation()
+    question = mc_plus.refine_instruction(record, draft, layout=layout_for(job, record))
+    final, note, full = _refined(lambda: ops.plus_request(_key(job), question, REFINE_TOKENS),
+                                 record, token)
+    if full:
+        # The reply itself may be what does not fit: asked as the thread was before it.
+        reply = _reply_of(job)
+        if reply:
+            logger.info("Model Chain: Conversation+ job for @%s: its reply fills the context; "
+                        "its prompt is written from the conversation before it",
+                        _logged(job.get("macro")))
+            final, note, _ = _refined(lambda: ops.plus_request(
+                _key(job), question, REFINE_TOKENS, upto=mc_plus.digest(reply), before=True),
+                record, token)
+    if final:
+        return final, ""
+    if job.get("yours"):
+        raise Refused(NOT_YOUR_WORDS.format(why=note.rstrip(".")))
+    return draft, note
+
+
+def _reply_of(job: dict) -> str:
+    """The words of the reply that keeps ``job``, or ``""``. Never raises."""
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store
+
     try:
-        request = ops.plus_request(_key(job), mc_plus.refine_instruction(record, draft,
-                                                                         layout=layout_for(job, record)),
-                                   REFINE_TOKENS)
+        conversation, _ = store.read(service.chats(), _key(job))
+        found = _locate(conversation, job["id"])
+    except Exception:
+        logger.debug("Model Chain: a job's reply could not be read", exc_info=True)
+        return ""
+    return found[2] if found else ""
+
+
+def _refined(build, record: dict, token) -> tuple:
+    """``(prompt, why, full)`` of one refine pass, asked with ``build()``'s request: the
+    prompt, or ``""`` and why there is none -- ``full`` when the request was longer than
+    the model's context."""
+    import mc_llm_sessions as sessions
+    import mc_plus_macros as macros
+
+    try:
+        request = build()
     except Exception as exc:
         logger.debug("Model Chain: Conversation+'s refine pass could not be built", exc_info=True)
-        return draft, str(exc) or "the conversation could not be read"
+        return "", str(exc) or "the conversation could not be read", False
     if request is None:
-        return draft, "the conversation could not be read"
+        return "", "the conversation could not be read", False
     timer = threading.Timer(REFINE_LIMIT_SECONDS, token.cancel)
     timer.daemon = True
     timer.start()
-    written, failure, cut, filled = "", "", False, 0
+    written, failure, cut, filled, full = "", "", False, 0, False
     try:
         for event in sessions.conversation(request, token):
             if event.kind == sessions.DONE:
@@ -3234,6 +3281,7 @@ def _refine(job: dict, record: dict, token):
                 filled = sessions.filled_of(event)
             elif event.kind == sessions.FAILED:
                 failure = event.text or "the model failed"
+                full = sessions.overfull(event)
             elif event.kind == sessions.CANCELLED:
                 failure = "the model took too long"
     finally:
@@ -3241,9 +3289,7 @@ def _refine(job: dict, record: dict, token):
     if cut:
         raise Refused(_cut_prompt(filled))
     final = clean_prompt(written, record["kind"] in macros.MAKES_VIDEO)
-    if final:
-        return final, ""
-    return draft, failure or "the model wrote nothing"
+    return final, "" if final else failure or "the model wrote nothing", full
 
 
 def progress_of(raw, elapsed=None) -> dict | None:

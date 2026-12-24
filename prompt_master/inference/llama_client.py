@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import re
 import threading
 import httpx
 
@@ -61,6 +62,54 @@ def request_bias(logit_bias) -> dict:
 LENGTH_FINISH = "length"
 """llama-server's ``finish_reason`` for a reply its ``max_tokens`` ended (b13007's
 ``STOP_TYPE_LIMIT``), where ``"stop"`` is one the model ended itself."""
+
+
+class PromptRefused(RuntimeError):
+    """llama-server refused a prompt longer than its context: ``tokens`` of ``context``.
+    A sentence for the card or the status line that shows it (the extension's; the
+    status code alone sent the user to a page about HTTP, 2026-12-24)."""
+
+    def __init__(self, tokens: int, context: int):
+        self.tokens, self.context = int(tokens or 0), int(context or 0)
+        said = (f"this conversation is {self.tokens:,} tokens and the model's context is "
+                f"{self.context:,}" if self.tokens and self.context
+                else "this conversation is longer than the model's context")
+        super().__init__(f"{said}; raise the context in LLM Studio \u2192 Setup")
+
+
+def _refusal(response) -> tuple:
+    """``(words, error)`` of an error llama-server answered: its own message, and the
+    record it is in (``{"error": {"message", "type", "n_prompt_tokens", "n_ctx"}}``)."""
+    import json
+
+    try:
+        response.read()
+        found = json.loads(response.text)
+    except Exception:
+        return "", {}
+    error = found.get("error") if isinstance(found, dict) else None
+    if isinstance(error, str):
+        return " ".join(error.split())[:300], {}
+    if not isinstance(error, dict):
+        return "", {}
+    return " ".join(str(error.get("message") or "").split())[:300], error
+
+
+def answered(response) -> None:
+    """``response.raise_for_status()``, saying what llama-server said: a prompt over its
+    context as :class:`PromptRefused`, anything else in its own words."""
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as failed:
+        words, error = _refusal(response)
+        counts = re.search(r"\((\d+) tokens\) exceeds the available context size \((\d+)", words)
+        if counts or error.get("type") == "exceed_context_size_error":
+            raise PromptRefused(*((counts.group(1), counts.group(2)) if counts else
+                                  (error.get("n_prompt_tokens"), error.get("n_ctx")))) from None
+        if not words:
+            raise
+        raise httpx.HTTPStatusError(f"llama-server answered {response.status_code}: {words}",
+                                    request=failed.request, response=response) from None
 
 
 def finish_reason_of(line) -> str:
@@ -191,7 +240,7 @@ class LlamaClient:
         pieces = []
         with httpx.Client(timeout=httpx.Timeout(600, connect=10), headers={"Authorization":f"Bearer {self.api_key}"}) as client:
             with client.stream("POST", f"{self.base_url}/v1/chat/completions", json=payload) as response:
-                response.raise_for_status()
+                answered(response)
                 lines = response.iter_lines()
                 # Why the reply ended, told to a caller that asks (the extension's
                 # Conversation+): the lines are read exactly as they would be anyway.

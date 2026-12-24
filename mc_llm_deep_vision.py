@@ -750,20 +750,30 @@ def layout_finding(layout: dict) -> str:
     return LAYOUT_LEAD + layout_words(layout, notes.finding_limit(LAYOUT) - len(LAYOUT_LEAD))
 
 
+AS_A_REPLY = ("Write it as you write any reply: the JSON was for the questions alone, so put "
+              "nothing around it. A call of a macro goes in as <macro name=\"NAME\">its "
+              "prompt</macro>, with plain quotes.")
+"""What ends a reply's instruction after questions answered in JSON (2026-12-24: the model
+went on in JSON, and no call in it could be read)."""
+
+
 def answer_words(recipe: str, macro: str = "", layout: bool = False,
                  posed: bool = False) -> str:
     """What the model is asked to do once it has looked. ``posed``: a new pose was made
     (:data:`ROTATE`), which what it writes must keep to."""
+    # A recipe that keeps its JSON in the notes asks for words itself.
+    words = recipe in SPATIAL_RECIPES or recipe == LAYOUT
+    plain = "" if words else " " + AS_A_REPLY
     if not posed:
-        return _answer_words(recipe, macro, layout)
+        return _answer_words(recipe, macro, layout) + plain
     kept = ("[Deep vision] The new pose above is the one to use. Wherever you describe this "
             "person or write a prompt of them, give all of it in the same terms: which way the "
             "body and the head face, and where each arm and leg is, left and right as they are "
             "given there. Change none of it, and add nothing that goes against it. ")
     if recipe or macro or layout:
-        return kept + _answer_words(recipe, macro, layout)
+        return kept + _answer_words(recipe, macro, layout) + plain
     return kept + ("Now do what the message above asks, in full: where it asks for a prompt, "
-                   "your reply is that prompt, with this pose in it.")
+                   "your reply is that prompt, with this pose in it.") + plain
 
 
 def _answer_words(recipe: str, macro: str = "", layout: bool = False) -> str:
