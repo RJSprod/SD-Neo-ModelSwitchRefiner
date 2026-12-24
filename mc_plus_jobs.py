@@ -50,7 +50,10 @@ logger = logging.getLogger("model_chain")
 FILE_NAME = "plus-jobs.json"
 OUTPUTS_DIRNAME = "plus-outputs"
 MAX_KEPT = 2000
-"""Job records kept. What a job made outlives its record: a picture is found by name."""
+"""Job records kept in memory and in the one file every change writes whole. An older one
+has a file of its own, read when a thread shows it (:mod:`mc_plus_old_jobs`)."""
+REBUILD_WAIT_SECONDS = 20.0
+"""How long after the start the records lost before 2026-12-24 are made again."""
 
 PROPOSED = "proposed"
 QUEUED = "queued"
@@ -154,7 +157,8 @@ DRAWN_SEED_TOP = 999999999
 """The seeds Conversation+ draws itself, nine digits or fewer, which both lanes take."""
 NEW_SEED = ("new", "random", "-1")
 """What a call writes for a new seed: one fixed on the macro is not used this run."""
-RAN_KEYS = ("ran_loras", "ran", "seed", "seed_fixed", "seed_asked", "seed_here", "seed_kept")
+RAN_KEYS = ("ran_loras", "ran", "seed", "seed_fixed", "seed_asked", "seed_here", "seed_kept",
+            "rebuilt")
 """What a job records as it runs, which a copy of it -- Again, a count's run -- makes afresh;
 and the seed a run of Apply & run keeps (:func:`with_loras`), which is that run's alone."""
 CHOSEN_LORAS = "The same prompt and seed, with the LoRAs you chose."
@@ -176,6 +180,11 @@ _lanes = threading.Condition(_lock)
 _writes = threading.Condition(_lock)
 _jobs: dict = {}
 _loaded = {"done": False}
+_old: dict = {}
+"""Older jobs read back from their own files (:func:`_known`)."""
+OLD_IN_MEMORY = 6000
+_lost: set = set()
+"""Jobs looked for that nothing is left of: not looked for again (:func:`_recall`)."""
 _threads: dict = {}
 _cancels: dict = {}
 _rollers: dict = {}
@@ -264,6 +273,8 @@ def reset() -> None:
     flush()
     with _lock:
         _jobs.clear()
+        _old.clear()
+        _lost.clear()
         _cancels.clear()
         _loaded["done"] = False
 
@@ -287,11 +298,6 @@ def _save_locked() -> None:
     made it, five times between a lane taking a job and handing it to Forge. A lane, a
     reply and a request change the jobs in memory and go on; the writer writes the newest
     of them once, gathered over :data:`STORE_SETTLE_SECONDS`."""
-    ordered = sorted(_jobs.values(), key=lambda job: (job.get("created") or 0.0, job.get("step") or 0))
-    if len(ordered) > MAX_KEPT:
-        spare = [job for job in ordered if job["state"] in OVER and job.get("written")]
-        for job in spare[:len(ordered) - MAX_KEPT]:
-            _jobs.pop(job["id"], None)
     try:
         where = path()
     except Exception:
@@ -333,6 +339,11 @@ def _store_writer() -> None:
             while _store["asked"] <= _store["done"]:
                 _stored.wait(timeout=30.0)
         time.sleep(STORE_SETTLE_SECONDS)
+        try:
+            _put_by()
+        except Exception:
+            logger.warning("Model Chain: Conversation+'s older jobs could not be put by",
+                           exc_info=True)
         with _lock:
             asked = _store["asked"]
             where = _store["where"]
@@ -354,6 +365,138 @@ def _store_writer() -> None:
         with _lock:
             _store["done"] = max(_store["done"], asked)
             _stored.notify_all()
+
+
+def _put_by() -> None:
+    """The jobs past the newest :data:`MAX_KEPT` moved to files of their own
+    (:mod:`mc_plus_old_jobs`), each out of memory only once its file is there."""
+    import mc_plus_old_jobs
+
+    with _lock:
+        over = len(_jobs) - MAX_KEPT
+        if over <= 0:
+            return
+        spare = sorted((job for job in _jobs.values() if job["state"] in OVER and job.get("written")),
+                       key=lambda job: (job.get("created") or 0.0, job.get("step") or 0))
+        spare = [copy.deepcopy(job) for job in spare[:over]]
+    for job in spare:
+        if not mc_plus_old_jobs.keep(job):
+            return
+        with _lock:
+            now = _jobs.pop(job["id"], None)
+            if now is not None:
+                _remember_old(now)
+        if now is None:
+            # Its thread was deleted as its file was written.
+            mc_plus_old_jobs.drop(job["id"])
+        elif now != job:
+            mc_plus_old_jobs.keep(now)
+
+
+def _remember_old(job: dict) -> None:
+    """``job`` kept in memory as read from its file (under the lock)."""
+    _old.pop(job["id"], None)
+    _old[job["id"]] = job
+    while len(_old) > OLD_IN_MEMORY:
+        _old.pop(next(iter(_old)))
+
+
+def _known(job_id) -> dict | None:
+    """The job ``job_id``, one of the newest or an older one read from its own file; None
+    when it has no record."""
+    import mc_plus_old_jobs
+
+    job_id = str(job_id or "")
+    with _lock:
+        found = _jobs.get(job_id) or _old.get(job_id)
+    if found is not None or not job_id:
+        return found
+    job = mc_plus_old_jobs.read(job_id)
+    if job is None or job.get("state") not in OVER:
+        return None
+    with _lock:
+        if job_id in _jobs:
+            return _jobs[job_id]
+        _remember_old(job)
+        return job
+
+
+def _older(key) -> list:
+    """The older jobs of ``key``'s own thread that made something, by its numbers."""
+    import mc_plus
+    import mc_plus_old_jobs
+
+    ids = mc_plus_old_jobs.job_ids(mc_plus.made_in(key, {}))
+    with _lock:
+        ids = [job_id for job_id in ids if job_id not in _jobs]
+    found = [_known(job_id) for job_id in ids]
+    return [job for job in found if job is not None
+            and _thread_of(job) == (key.character, key.thread_id)]
+
+
+def _recall(key, conversation, ids) -> list:
+    """The jobs among ``ids`` that ``key``'s thread shows and that are not among the newest:
+    those kept in files of their own, and those dropped before they were
+    (until 2026-12-24), made again and kept (:func:`mc_plus_old_jobs.rebuild`)."""
+    import mc_plus_macros as macros
+    import mc_plus_old_jobs
+
+    with _lock:
+        ids = [job_id for job_id in dict.fromkeys(ids) if job_id not in _jobs]
+    found = {job_id: _known(job_id) for job_id in ids}
+    missing = [job_id for job_id, job in found.items() if job is None and job_id not in _lost]
+    if missing:
+        def find(owner, name):
+            return macros.get(name) or _object_macro(owner, name)
+
+        try:
+            made = mc_plus_old_jobs.rebuild(key, conversation, missing, _known, find)
+        except Exception:
+            # Not looked for again until the next start: it would fail again.
+            logger.warning("Model Chain: a thread's older Conversation+ jobs could not be made "
+                           "again", exc_info=True)
+            made = []
+        for job in made:
+            with _lock:
+                fresh = job["id"] not in _jobs and job["id"] not in _old
+                if fresh:
+                    _remember_old(job)
+            if fresh:
+                mc_plus_old_jobs.keep(job)
+            # Made meanwhile by another reading of the thread: that one is it.
+            found[job["id"]] = _known(job["id"])
+        with _lock:
+            _lost.update(job_id for job_id in missing if found.get(job_id) is None)
+        if made:
+            logger.info("Model Chain: Conversation+ made %d older job record%s again from what is "
+                        "left of them", len(made), "" if len(made) == 1 else "s")
+    return [job for job in found.values() if job is not None]
+
+
+def _recall_all() -> None:
+    """Every Conversation+ thread's lost records made again, once, the oldest thread first
+    (2026-12-24: "can we initialize it?"), so the Gallery and an old thread open at once."""
+    from mc_llm_conversation_store import Key
+
+    import mc_plus
+
+    with mc_plus._lock:
+        threads = [name for name, value in mc_plus._read()["threads"].items() if value.get("on")]
+    for name in sorted(threads):
+        character, _, thread_id = name.rpartition("/")
+        try:
+            for_thread(Key(character=character, thread_id=thread_id))
+        except Exception:
+            logger.debug("Model Chain: a thread's older jobs could not be read", exc_info=True)
+        time.sleep(0.01)
+
+
+def _rebuilder() -> None:
+    time.sleep(REBUILD_WAIT_SECONDS)
+    try:
+        _recall_all()
+    except Exception:
+        logger.warning("Model Chain: Conversation+'s older jobs could not be read", exc_info=True)
 
 
 def _write_text(where: Path, text: str) -> None:
@@ -515,8 +658,8 @@ def newest_pictures(key, calls) -> list:
 
 def get(job_id: str) -> dict | None:
     _load()
+    job = _known(job_id)
     with _lock:
-        job = _jobs.get(str(job_id or ""))
         return describe(job) if job is not None else None
 
 
@@ -524,9 +667,9 @@ def for_ids(ids) -> list:
     """The jobs named, in the order named; one that is gone is ``{id, state: "gone"}``."""
     _load()
     shown = []
+    found = [(job_id, _known(job_id)) for job_id in list(ids or [])[:64]]
     with _lock:
-        for job_id in list(ids or [])[:64]:
-            job = _jobs.get(str(job_id))
+        for job_id, job in found:
             shown.append(describe(job) if job is not None else {"id": str(job_id), "state": "gone",
                                                                  "over": True, "outputs": []})
     return shown
@@ -534,28 +677,47 @@ def for_ids(ids) -> list:
 
 def for_thread(key) -> list:
     """Every job of a thread, oldest first: its own, and those of the replies it copied
-    from the thread it was branched from, whose cards it shows (:func:`mc_plus.reply_jobs`)."""
+    from the thread it was branched from, whose cards it shows (:func:`mc_plus.reply_jobs`).
+    Older ones are read from their own files, and those lost made again (:func:`_recall`)."""
+    import mc_plus
+    import mc_plus_old_jobs
+
     _load()
-    shown = _shown_in(key)
+    conversation = _conversation_of(key)
+    shown = _shown_by(conversation)
+    old = _recall(key, conversation,
+                  list(shown) + mc_plus_old_jobs.job_ids(mc_plus.made_in(key, {})))
     with _lock:
-        found = [job for job in _jobs.values()
+        found = [job for job in list(_jobs.values()) + [job for job in old if job["id"] not in _jobs]
                  if (job.get("character") == key.character and job.get("thread_id") == key.thread_id)
                  or job.get("id") in shown]
         return [describe(job) for job in sorted(found, key=lambda job: (job["created"], job["step"]))]
 
 
-def _shown_in(key) -> set:
-    """The ids of every job a reply of ``key``'s conversation shows. Never raises."""
+def _conversation_of(key):
+    """``key``'s conversation as it is on disk, or None. Never raises."""
     try:
         import mc_llm_conversation_service as service
         import mc_llm_conversation_store as store_module
-        import mc_plus
 
-        conversation, _ = store_module.read(service.chats(), key)
-        return {item for ids in mc_plus.reply_jobs(conversation).values() for item in ids}
+        return store_module.read(service.chats(), key)[0]
     except Exception:
         logger.debug("Model Chain: could not read which jobs a thread shows", exc_info=True)
-        return set()
+        return None
+
+
+def _shown_by(conversation) -> dict:
+    """The ids of every job a reply of ``conversation`` shows, in order. Never raises."""
+    if conversation is None:
+        return {}
+    import mc_plus
+
+    return dict.fromkeys(item for ids in mc_plus.reply_jobs(conversation).values() for item in ids)
+
+
+def _shown_in(key) -> set:
+    """The ids of every job a reply of ``key``'s conversation shows. Never raises."""
+    return set(_shown_by(_conversation_of(key)))
 
 
 SAMPLES = 2
@@ -570,8 +732,8 @@ def samples(replies, most: int = SAMPLES, made_here=None) -> list:
     ``[{kind, number, url}]``, ``url`` the small copy; a picture whose file is gone is
     passed over. Read from the jobs in memory, so it is never behind them.
 
-    A job past :data:`MAX_KEPT` has no record any more, and its pictures are found by name
-    (2026-12-24: "my very old threads don't have an image"). Where the replies shown have
+    The pictures of a job with no record are found by name (2026-12-24: "my very old
+    threads don't have an image"). Where the replies shown have
     nothing left, ``made_here()`` -- the records of all the thread ever numbered, newest
     first -- says what else was made in it."""
     _load()
@@ -584,10 +746,11 @@ def samples(replies, most: int = SAMPLES, made_here=None) -> list:
         # Two replies of the same words keep the same jobs: shown once.
         fresh = [job_id for job_id in ids if job_id not in seen]
         seen.update(fresh)
+        kept = {job_id: _known(job_id) for job_id in fresh}
         with _lock:
             known = {job_id: [dict(output) if isinstance(output, dict) else None
-                              for output in _jobs[job_id].get("outputs") or []]
-                     for job_id in fresh if job_id in _jobs}
+                              for output in job.get("outputs") or []]
+                     for job_id, job in kept.items() if job is not None}
         outputs = [(job_id, index, output) for job_id in fresh
                    for index, output in (enumerate(known[job_id], start=1) if job_id in known
                                          else _left_of(job_id, most))
@@ -1325,7 +1488,7 @@ def _object_macro(key, name) -> dict | None:
 
 def _own(job_id: str) -> dict:
     _load()
-    job = _jobs.get(str(job_id or ""))
+    job = _known(job_id)
     if job is None:
         raise Refused("That job is gone.")
     return job
@@ -1651,15 +1814,24 @@ def newest_run(key, macro_id: str, shown=None) -> dict | None:
     from the thread when not given."""
     _load()
     shown = _shown_in(key) if shown is None else set(shown)
-    with _lock:
-        mine = [job for job in _jobs.values()
+
+    def of(jobs):
+        return [job for job in jobs
                 if job.get("macro_id") == macro_id and job["state"] in (DONE, FAILED, CANCELLED)
                 and (str(job.get("prompt") or "").strip() or job.get("fixed"))
                 and not job.get(DROPPED)
                 and ((job.get("character") == key.character and job.get("thread_id") == key.thread_id)
                      or job["id"] in shown)]
-        if not mine:
-            return None
+
+    with _lock:
+        mine = of(_jobs.values())
+    if not mine:
+        # Older than every job in memory: read only where none of those is one.
+        older = [_known(job_id) for job_id in shown] + _older(key)
+        mine = of({job["id"]: job for job in older if job is not None}.values())
+    if not mine:
+        return None
+    with _lock:
         return copy.deepcopy(max(mine, key=lambda job: (float(job.get("started") or 0.0),
                                                         float(job.get("created") or 0.0))))
 
@@ -1672,9 +1844,9 @@ def run_in_reply(conversation, index: int, macro_id: str) -> str:
     if not 0 <= index < len(messages):
         return ""
     ids = mc_plus.reply_jobs(conversation).get(mc_plus.digest(messages[index].text)) or []
-    with _lock:
-        mine = [_jobs[item] for item in ids if item in _jobs and _jobs[item].get("macro_id") == macro_id
-                and _jobs[item]["state"] in OVER]
+    found = [_known(item) for item in ids]
+    mine = [job for job in found if job is not None and job.get("macro_id") == macro_id
+            and job["state"] in OVER]
     return max(mine, key=lambda job: float(job.get("created") or 0.0))["id"] if mine else ""
 
 
@@ -1703,7 +1875,7 @@ def named_inputs(job: dict) -> dict:
                 if match.group(4):
                     siblings = job.get("siblings") or []
                     at = int(match.group(5))
-                    number = number_of(_jobs.get(siblings[at - 1])) if 1 <= at <= len(siblings) else 0
+                    number = number_of(_known(siblings[at - 1])) if 1 <= at <= len(siblings) else 0
                 else:
                     before = [other for other in _jobs.values()
                               if other.get("character") == job.get("character")
@@ -1759,7 +1931,7 @@ def add_run(key, record: dict, index: int, source: dict) -> dict:
         ids = [""] * step
         with _lock:
             for item in kept:
-                other = _jobs.get(item)
+                other = _known(item)
                 at = int((other or {}).get("step") or 0)
                 if other is not None and 1 <= at < step and call_of(other) == item:
                     ids[at - 1] = item
@@ -1800,11 +1972,18 @@ def add_run(key, record: dict, index: int, source: dict) -> dict:
     return describe(job)
 
 
-def forget(key, shown=None) -> None:
-    """A thread deleted: its jobs stop and go, and what they made with them."""
+def forget(key, shown=None, made=()) -> None:
+    """A thread deleted: its jobs stop and go, and what they made with them. ``shown``: the
+    jobs its replies showed, by reply; ``made``: the records it had numbered. Its older jobs
+    are found by both."""
+    import mc_plus_old_jobs
+
     _load()
+    ids = [str(item) for value in (shown or {}).values() if isinstance(value, list) for item in value]
+    older = [_known(job_id) for job_id in dict.fromkeys(ids + mc_plus_old_jobs.job_ids(made))]
     with _lock:
-        gone = [job for job in _jobs.values()
+        gone = [job for job in list(_jobs.values())
+                + [job for job in older if job is not None and job["id"] not in _jobs]
                 if job.get("character") == key.character and job.get("thread_id") == key.thread_id]
     # What another thread still shows -- a branch's copies of this thread's replies --
     # stays, and is that thread's now (2026-12-14: "it should be recallable by any
@@ -1822,7 +2001,10 @@ def forget(key, shown=None) -> None:
             for job in moved:
                 job["thread_id"] = kept[job["id"]]
                 _touch(job)
+            put_by = [copy.deepcopy(job) for job in moved if job["id"] not in _jobs]
             _save_locked()
+        for job in put_by:
+            mc_plus_old_jobs.keep(job)
         logger.info("Model Chain: Conversation+ kept %d job(s) of a deleted thread that another "
                     "thread still shows", len(moved))
     gone = [job for job in gone if job.get("id") not in kept]
@@ -1836,6 +2018,10 @@ def forget(key, shown=None) -> None:
         for job in gone:
             job["written"] = True
             _jobs.pop(job["id"], None)
+            _old.pop(job["id"], None)
+            # Deleted, not lost: never made again.
+            _lost.add(job["id"])
+            mc_plus_old_jobs.drop(job["id"])
             for index, output in enumerate(job.get("outputs") or [], start=1):
                 try:
                     if output.get("file"):
@@ -1853,9 +2039,16 @@ def forget(key, shown=None) -> None:
 
 
 def start() -> None:
-    """Start the lanes and the writer, and write what earlier jobs left unwritten."""
+    """Start the lanes and the writer, and write what earlier jobs left unwritten; and,
+    once, make again the records that were lost (:func:`_recall_all`)."""
     _load()
     _ensure_threads()
+    with _lock:
+        if "rebuild" in _threads:
+            return
+        _threads["rebuild"] = threading.Thread(target=_rebuilder, name="mc-plus-jobs-rebuild",
+                                               daemon=True)
+        _threads["rebuild"].start()
 
 
 def _wake() -> None:
@@ -2239,7 +2432,7 @@ def _blocked_by(job: dict) -> str:
         if match and match.group(4):
             number = int(match.group(5))
             siblings = job.get("siblings") or []
-            sibling = _jobs.get(siblings[number - 1]) if 1 <= number <= len(siblings) else None
+            sibling = _known(siblings[number - 1]) if 1 <= number <= len(siblings) else None
             if sibling is None or number >= job["step"]:
                 return f"{ref} names no earlier call of this reply."
             if sibling["state"] != DONE or not any(item.get("kind") == "image"
@@ -2525,7 +2718,7 @@ def _picture(job: dict, ref: str):
     else:
         number = int(match.group(5))
         siblings = job.get("siblings") or []
-        sibling = _jobs.get(siblings[number - 1]) if 1 <= number <= len(siblings) else None
+        sibling = _known(siblings[number - 1]) if 1 <= number <= len(siblings) else None
         images = [index for index, item in enumerate((sibling or {}).get("outputs") or [], start=1)
                   if item.get("kind") == "image"]
         if sibling is None or not images:
@@ -2550,6 +2743,8 @@ def _newest_output(job: dict):
                 if other.get("character") == job.get("character")
                 and other.get("thread_id") == job.get("thread_id")
                 and other["state"] == DONE and other["id"] != job["id"]]
+    mine = mine or [other for other in _older(_key(job))
+                    if other["state"] == DONE and other["id"] != job["id"]]
     for other in sorted(mine, key=lambda item: item.get("finished") or 0.0, reverse=True):
         for index, item in enumerate(other.get("outputs") or [], start=1):
             if item.get("kind") == "image":
@@ -2748,6 +2943,9 @@ def _last_seed(job: dict) -> int | None:
                 and other.get("thread_id") == job.get("thread_id")
                 and other.get("macro_id") == job.get("macro_id") and other["id"] != job["id"]
                 and isinstance(other.get("seed"), int) and not isinstance(other.get("seed"), bool)]
+    mine = mine or [other for other in _older(_key(job))
+                    if other.get("macro_id") == job.get("macro_id") and other["id"] != job["id"]
+                    and _is_seed(other.get("seed"))]
     if not mine:
         return None
     newest = max(mine, key=lambda other: (float(other.get("started") or 0.0), float(other.get("created") or 0.0)))
@@ -2772,8 +2970,8 @@ def media_seed(key, kind: str, number: int) -> int | None:
         match = OUTPUT_RECORD.match(str(found or ""))
         if not match:
             continue
+        job = _known(match.group(1))
         with _lock:
-            job = _jobs.get(match.group(1))
             outputs = list((job or {}).get("outputs") or [])
         index = int(match.group(2))
         seed = outputs[index - 1].get("seed") if 1 <= index <= len(outputs) else None
@@ -2811,8 +3009,7 @@ def media_size(key, kind: str, number: int) -> dict | None:
             match = OUTPUT_RECORD.match(str(found or ""))
             if not match:
                 continue
-            with _lock:
-                size = _size_said((_jobs.get(match.group(1)) or {}).get("size"))
+            size = _size_said((_known(match.group(1)) or {}).get("size"))
             if size is not None:
                 return size
         own = own_size(key, [record for record in records if not OUTPUT_RECORD.match(str(record or ""))])
@@ -2833,6 +3030,7 @@ def newest_made(key) -> dict | None:
         found = [job for job in _jobs.values()
                  if job.get("character") == key.character and job.get("thread_id") == key.thread_id
                  and job.get("outputs")]
+        found = found or [job for job in _older(key) if job.get("outputs")]
         if not found:
             return None
         job = max(found, key=lambda each: (float(each.get("finished") or 0.0), each["created"]))
@@ -3767,6 +3965,8 @@ def last_run(key, macro_id: str) -> dict | None:
                 if job.get("character") == key.character and job.get("thread_id") == key.thread_id
                 and job.get("macro_id") == macro_id
                 and (isinstance(job.get("ran"), dict) or isinstance(job.get("ran_loras"), list))]
+    mine = mine or [job for job in _older(key) if job.get("macro_id") == macro_id
+                    and (isinstance(job.get("ran"), dict) or isinstance(job.get("ran_loras"), list))]
     if not mine:
         return None
     newest = max(mine, key=lambda job: (float(job.get("started") or 0.0),
@@ -4077,8 +4277,8 @@ def served(job_id: str, index: int):
     """``(path, media type)`` of what a job made, for its card, or None. A video is read
     back from Mini Paint NEO, which answers only files in WanGP's outputs."""
     _load()
+    job = _known(job_id)
     with _lock:
-        job = _jobs.get(str(job_id or ""))
         if job is None or not 1 <= int(index) <= len(job.get("outputs") or []):
             return None
         output = dict(job["outputs"][int(index) - 1])
@@ -4153,7 +4353,7 @@ def save_output(job_id: str, index, to: str) -> dict:
     path, media = found
     picture = media == "image/png"
     with _lock:
-        job = _jobs.get(str(job_id or "")) or {}
+        job = _known(job_id) or {}
         macro = re.sub(r"[^a-z0-9._-]", "", str(job.get("macro") or "").lower()).strip("._-")[:48] or "macro"
     opts = _forge_opts()
     if to == "folder":

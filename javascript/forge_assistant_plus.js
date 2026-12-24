@@ -524,6 +524,10 @@
     const heldPresses = new WeakMap();
     const holdsWired = new WeakSet();
 
+    // The press that may still become a hold, or has: `{id, fired, stop}`. A drag that
+    // takes the press for its own gives the hold up (`Cards.prototype.wireStrip`).
+    let holding = null;
+
     // A tile's small copy, by its element: how to ask for the whole picture it is of --
     // full screen and a download show the whole one.
     const wholes = new WeakMap();
@@ -632,6 +636,7 @@
             firedAt = Date.now();
             swallow = true;
             if (down) heldPresses.set(node, down.id);
+            if (down && holding && holding.id === down.id) holding.fired = true;
             try {
                 hold(event);
             } catch (error) {
@@ -649,6 +654,7 @@
                 if (down === press) fire(event);
             }, HOLD_MS);
             down = press;
+            holding = {id: press.id, fired: false, stop};
         });
         node.addEventListener("pointermove", (event) => {
             if (!down || event.pointerId !== down.id) return;
@@ -4521,10 +4527,11 @@
         let handAt = 0;
         let touching = false;
         let held = null;
+        let drag = null;
         const hand = () => { handAt = Date.now(); };
         // In the reader's hand, and so left be by `settleStrips`; and let go of when the
         // row is moved to the card's run (`revealRun`, the mark), which ends the hand's turn.
-        kept.moving = () => !!held || touching || Date.now() - handAt < ROW_HAND_MS;
+        kept.moving = () => !!held || touching || !!(drag && drag.on) || Date.now() - handAt < ROW_HAND_MS;
         kept.letGo = () => { handAt = 0; };
         // Every row and every card's lone picture, in every place, follow it as it moves.
         size.addEventListener("input", () => setGalleryHeight(size.value));
@@ -4564,6 +4571,72 @@
             hand();
             holdHistorySwipe(row.ownerDocument, false);
         }, {passive: true}));
+        // The left button pressed on the row and dragged moves it, as a finger does
+        // (2026-12-24: "I should be able to drag by using my left mouse click to press down
+        // and drag left and right. Holding in one place should still have its current action
+        // of attaching to my reply, but dragging will move the gallery left and right"). It
+        // begins TAP_SLOP_PX along, and from then the press is no tap and no hold; one held
+        // still until it attached is that hold's to its end. The moves are heard on the
+        // window: the row may be drawn into another place in the page under the press.
+        const win = row.ownerDocument.defaultView || window;
+        const dragged = (event) => {
+            if (!drag || event.pointerId !== drag.id) return;
+            if (!(event.buttons & 1)) {
+                dropped(event);
+                return;
+            }
+            const along = event.clientX - drag.x;
+            if (!drag.on) {
+                if (holding && holding.id === drag.id && holding.fired) {
+                    dropped(event);
+                    return;
+                }
+                if (Math.abs(along) <= TAP_SLOP_PX) return;
+                drag.on = true;
+                if (holding && holding.id === drag.id) holding.stop();
+                try {
+                    row.setPointerCapture(drag.id);
+                } catch (error) { /* the window hears its moves still */ }
+                row.classList.add("dragging");
+            }
+            event.preventDefault();
+            row.scrollLeft = drag.from - along;
+        };
+        const dropped = (event) => {
+            if (!drag || (event && event.pointerId !== undefined && event.pointerId !== drag.id)) return;
+            const was = drag;
+            drag = null;
+            win.removeEventListener("pointermove", dragged, true);
+            win.removeEventListener("pointerup", dropped, true);
+            win.removeEventListener("pointercancel", dropped, true);
+            win.removeEventListener("blur", dropped);
+            row.classList.remove("dragging");
+            if (!was.on) return;
+            hand();
+            // The click a release makes is the drag's: no tap of the message or a tile.
+            const swallow = (click) => {
+                click.stopPropagation();
+                click.preventDefault();
+            };
+            win.addEventListener("click", swallow, {capture: true, once: true});
+            win.setTimeout(() => win.removeEventListener("click", swallow, true), 0);
+        };
+        const roomy = () => row.scrollWidth - row.clientWidth > 1;
+        row.addEventListener("pointerdown", (event) => {
+            dropped();
+            if (event.pointerType !== "mouse" || event.button !== 0 || ownedPress(event) || !roomy()) return;
+            // A playing video's own controls keep their press: its scrubber is dragged too.
+            if (event.target && event.target.tagName === "VIDEO") return;
+            drag = {id: event.pointerId, x: event.clientX, from: row.scrollLeft, on: false};
+            win.addEventListener("pointermove", dragged, true);
+            win.addEventListener("pointerup", dropped, true);
+            win.addEventListener("pointercancel", dropped, true);
+            win.addEventListener("blur", dropped);
+        });
+        // The browser's own drag of a picture, or a selection, would take the press.
+        ["dragstart", "selectstart"].forEach((type) => row.addEventListener(type, (event) => {
+            if (drag) event.preventDefault();
+        }));
         const handleBox = () => {
             const width = bar.clientWidth || 0;
             const whole = row.scrollWidth || 0;
@@ -8671,6 +8744,8 @@
         ".strip-row { position: relative; display: flex; align-items: flex-end; gap: " + GALLERY_GAP + "px;",
         "  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding-bottom: 2px; }",
         ".strip-row::-webkit-scrollbar { display: none; }",
+        // Dragged with the mouse (`wireStrip`): over whatever cursor its tiles have.
+        ".strip-row.dragging, .strip-row.dragging * { cursor: grabbing !important; }",
         // Every tile a square of the gallery's height, never wider than the row, its picture
         // whole inside it whatever its shape: a wide one has bars over and under it.
         ".strip-item { position: relative; flex: 0 0 auto; width: min(var(--strip-tile), 100%);",

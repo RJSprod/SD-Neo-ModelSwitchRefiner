@@ -903,7 +903,7 @@ def listing(key, most: int = MOST_LISTED, identities: bool = False) -> list:
             # it is shown from what the macro made -- a video as itself, never the
             # frames a message of yours carried it to the model as.
             made = items[f"{kind}.{number}"]
-            made["label"] = "Made by @" + str(job.get("macro") or "a macro")
+            made["label"] = "Made by " + ("@" + str(job["macro"]) if job.get("macro") else "a macro")
             if url:
                 made.update(url=url, tile=small, playable=kind == VIDEO)
     shown = sorted(items.values(), key=lambda item: (-item["order"], -item["number"]))
@@ -1083,7 +1083,7 @@ def strip(key) -> list:
                         group["items"].append({
                             "thread": thread_id, "number": number, "kind": kind, "url": url,
                             "tile": small if kind == VIDEO else url, "playable": kind == VIDEO,
-                            "label": "Made by @" + str(job.get("macro") or "a macro"),
+                            "label": "Made by " + ("@" + str(job["macro"]) if job.get("macro") else "a macro"),
                             "index": index, "version": version})
                         count += 1
                         if count >= STRIP_MOST:

@@ -273,8 +273,8 @@ its macros make, left to right.
   never a picture made since.
 - Pictures and videos on a card have no names under them. Point at one to see
   its number, like `@image.3`, or open the **@image** list.
-- Swipe the gallery, drag its scrubber or turn the wheel sideways to move
-  along it. A short bar marks the selected picture.
+- Swipe the gallery, or drag it or its scrubber by mouse. A sideways
+  wheel works too. A short bar marks the selected picture.
 - **Picture height**, the slider under the gallery, sizes its square cells. Each
   picture is whole inside its cell.
 - A video shows its first frame and **▶**. Tap it to play it there. Tap again to

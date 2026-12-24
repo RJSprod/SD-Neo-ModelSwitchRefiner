@@ -1598,8 +1598,9 @@ def _forget_plus(key: Key, shown=None) -> None:
         import mc_plus
         import mc_plus_jobs
 
+        made = mc_plus.made_in(key, {})
         mc_plus.forget(key)
-        mc_plus_jobs.forget(key, shown)
+        mc_plus_jobs.forget(key, shown, made)
     except Exception:
         logger.debug("Model Chain: could not forget a Conversation+ thread", exc_info=True)
 

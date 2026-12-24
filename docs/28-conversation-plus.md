@@ -333,7 +333,7 @@ each call as `` `@name` `` and leaves the lines to the cards.
 **A job a call.** Each call in a saved reply becomes a job (`mc_plus_jobs.create`).
 The job's id is kept with the reply in the conversation's `extra` (`plus_jobs`,
 keyed by the digest of the reply's text). Its record is kept in
-`plus-jobs.json`, up to 2,000 of them. The states:
+`plus-jobs.json`, the newest 2,000 of them, an older one in a file of its own (§111). The states:
 
 | State | What it means |
 |---|---|
@@ -6865,8 +6865,7 @@ disk, under its id, and its reply still names it. `samples` read the records alo
 thread had none. A job with no record is now looked for by name (`_left_of`, `_left`): its
 pictures, or the first frame kept of its video, and `small` serves either. Where the replies
 shown have nothing left at all, the thread's own numbers say what else was made in it
-(`mc_plus.made_in`). Nothing is written, so there is nothing to initialize: the next opening of
-the list has them. A video that never had a first frame kept has none to show.
+(`mc_plus.made_in`). The records themselves are made again since §111. A video that never had a first frame kept has none to show.
 
 ### 104.2 At once
 
@@ -7110,3 +7109,59 @@ choice for every conversation and LLM Studio's Setup's too (`cardSettings`, `…
 choice changes nothing. docs/07 §96 is the record.
 
 Tests: `tests/test_side_by_side_page.py` (Chromium).
+
+## 111. Older jobs keep their records, and lost ones are made again (2026-12-24)
+
+"my very old threads don't have an image, can we initialize it?" (§104.1), then "fix the old
+picture cards first". Past `MAX_KEPT` (2,000) `_save_locked` dropped the oldest finished jobs for
+good. Their pictures stayed in `plus-outputs`, but the reply's card, the Gallery's and the strip's
+tile, `@image.N`'s prompt and seed, Again and `@NAME.update` all read the record.
+
+**Kept from now on.** `plus-jobs.json` is written whole at every change, so it stays at the newest
+2,000. The store's writer moves an older one to `plus-jobs-old/<job id>.json` (`_put_by`,
+`mc_plus_old_jobs.keep`), out of memory only once that file is there; a job still to run, or whose
+result is not in its reply yet, never moves. `_known` reads one back by its id, and everything
+that asks for a job by id goes through it. Where the *newest* job of a thread is wanted, the old
+ones are read only when none of the thread's is in memory (`_older`), since any in memory is
+newer. Deleting a thread deletes their files too, but for what another thread shows.
+
+**Made again** (`mc_plus_old_jobs.rebuild`, from `for_thread`, which the page asks for as it finds
+a card without its job, and which the Gallery reads):
+
+- **which call it was**: a kept job's own word, else the result line that names its pictures, else
+  its place among the reply's first ids, else the prompt its picture was made from;
+- **its prompt**: the call's words when the picture was made from them, or a layout; else the
+  picture's own (`msr_prompt_positive`, else the infotext's prompt without its LoRA tags) -- a
+  re-roll's is not the one in the reply;
+- **its seed, size and pictures**: the infotext's, the files and the thread's numbers;
+- **a run that made nothing**: the result line's state and words;
+- **whose it is**: the oldest thread that numbered it, not the branch that copied the numbers.
+
+LoRAs added in the conversation, the literals, notes and a WanGP job's id were in the record
+alone: left out, and the card says so. A video can so be shown by its first frame and not played.
+A job with no picture, no first frame and no line stays *No longer kept*, looked for once a start.
+
+`start` does every thread's once, 20 seconds in, on a thread of its own; each is kept as it is
+made, so the next start finds nothing to do. A thread opened before that does its own. Not in the
+snapshot, which is answered on the server's event loop: the page asks for a missing card's job
+through `…/plus/jobs`, which is not.
+
+Tests: `tests/test_plus_old_jobs.py`. Not run against the user's own threads.
+
+## 112. A reply's gallery dragged with the mouse (2026-12-24)
+
+"I should be able to drag by using my left mouse click to press down and drag left and right.
+Holding in one place should still have its current action of attaching to my reply, but dragging
+will move the gallery left and right."
+
+`wireStrip`: a mouse's left press on the row, moved more than `TAP_SLOP_PX` along, scrolls it by as
+much. From then it is no tap and no hold (`holding.stop`), and the click its release makes is
+swallowed, so no tile is selected and the message's actions stay as they were. A press held still
+for `HOLD_MS` attaches as before, and moves nothing after. Up and down alone starts nothing. The
+moves are heard on the window, and the place is worked out from where the press began: a reply
+drawn again under the press moves the row in the page, which ends a pointer capture and loses its
+scroll. Left alone: the buttons over a picture, a playing video's own controls, a row with nothing
+to scroll (the browser may still drag its picture out), and a finger or a pen, which scroll the
+row themselves.
+
+Tests: `tests/test_plus_drag_row_page.py` (Chromium).
