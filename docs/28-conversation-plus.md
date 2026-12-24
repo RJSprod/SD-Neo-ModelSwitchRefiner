@@ -6993,3 +6993,32 @@ the refusal says how to go without one. The check (§14) may answer `none` too.
 `tests/test_plus_conversation.py` and the editor in `tests/test_plus_page.py`. 38 mutations,
 each failing a test, one once a test was tightened for it. Not run against a real WanGP, with
 a real chat model choosing among pictures, or on the user's machine.
+
+## 107. A video in a reply is its first frame until it is played (2026-12-24)
+
+> "When there are video media in replies, I would rather them actually use a cached thumbnail
+> instead of trying to load the whole video into the reply thread conversation. Can we make it
+> so that there's thumbnails for all those videos so that it's very fast and performant?"
+
+What it did: `Cards.output` made a `<video>` for each and handed it the whole file at once. The
+page's requests carry the capability in a header, so a file is fetched whole as a blob; the
+`preload="metadata"` on it saved nothing. Every video of a thread was fetched as the thread was
+drawn, near the view or not, where pictures have been small copies asked for near it since §27.
+
+- **The tile** is the video's first frame, the small copy `?small=1` already gave the @video list
+  and the Gallery (at most 384 pixels, `mc_plus_jobs._first_frame`), asked for once the tile is
+  near the view, and marked ▶. No `<video>` is made until it is played.
+- **The file** is fetched by a tap, which plays it in its tile with its own controls; by full
+  screen; or by a save. Once here it is kept as pictures are.
+- **A tap** selects its run, as it did, and plays or pauses. It had only selected, the video's
+  own controls playing it, and a first frame has none. Enter and Space do the same.
+- **Kept as it is made.** `_run_wangp` keeps the first frame before the job is said to be done.
+  An older video's is made the first time it is asked for, then kept, and it goes with its thread.
+- **One that cannot be read** is no thumbnail: `small` had answered with the whole video. Its
+  tile is ▶ alone, which still plays; a video that is gone says *Video unavailable* once tapped.
+- One player for both (`playsInPlace`): the Gallery's tile had it already.
+
+Tests: `tests/test_plus_versions_page.py` (what is asked for and when, a second tap while it
+comes, full screen, a save, the keyboard, one with no first frame, one gone),
+`tests/test_plus_jobs.py` (kept as it is made, read once, never the video in its place). Not
+run against a real WanGP or on the user's machine.

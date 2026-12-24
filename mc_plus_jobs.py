@@ -3771,6 +3771,8 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
             except Exception:
                 logger.debug("Model Chain: a picture WanGP made could not be kept", exc_info=True)
         number = mc_plus.number_videos(_key(job), [record_name])[record_name]
+        # Its card shows this, not the video: kept now, so it is there as the card is drawn.
+        _first_frame(job["id"], index, Path(str(file)))
         outputs.append({"kind": "video", "number": number,
                         "width": int((size or {}).get("width") or 0),
                         "height": int((size or {}).get("height") or 0),
@@ -3847,11 +3849,13 @@ def first_name(job_id: str, index: int) -> str:
 def small(job_id: str, index: int):
     """``(path, "image/jpeg")`` of a small copy of the picture a job made -- made the
     first time it is asked for, kept beside it and gone with it -- or None. A video's is
-    its first frame (:func:`_first_frame`), what the @video list shows for it. A picture
-    that cannot be read is answered whole by :func:`served`."""
+    its first frame (:func:`_first_frame`), what its card and the @video list show for it,
+    or None when that cannot be read: never the video itself (2026-12-24). A picture that
+    cannot be read, and an animated GIF, are answered whole by :func:`served`."""
     found = served(job_id, index)
     if found is not None and found[1] != "image/png":
-        return _first_frame(job_id, index, found[0]) or found
+        first = _first_frame(job_id, index, found[0])
+        return first if first is not None or found[1] != "image/gif" else found
     if found is None or found[1] != "image/png":
         return found
     path = found[0]
@@ -3889,9 +3893,13 @@ def _first_frame(job_id: str, index: int, path: Path):
             return None
         shown.thumbnail((SMALL_SIDE, SMALL_SIDE))
         copy_path.parent.mkdir(parents=True, exist_ok=True)
-        partial = copy_path.with_name(copy_path.name + ".part")
-        shown.save(partial, "JPEG", quality=82)
-        partial.replace(copy_path)
+        # A name of its own: two pages may ask for it at once.
+        partial = copy_path.with_name(f"{copy_path.name}.{secrets.token_hex(4)}.part")
+        try:
+            shown.save(partial, "JPEG", quality=82)
+            partial.replace(copy_path)
+        finally:
+            partial.unlink(missing_ok=True)
         return copy_path, "image/jpeg"
     except Exception:
         logger.debug("Model Chain: a Conversation+ video's first frame could not be kept",
