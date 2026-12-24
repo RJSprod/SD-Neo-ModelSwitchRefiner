@@ -296,6 +296,9 @@ class Operation:
     finish: str = ""
     """Why the reply ended, as llama-server said (``"stop"``, ``"length"``), or ``""``:
     a Conversation+ call its length limit cut off is never run (:func:`_plus_calls`)."""
+    filled: int = 0
+    """The model's context, in tokens, when the reply ended because the conversation had
+    filled it rather than at its own Reply length (``mc_llm_sessions.filled_of``), or 0."""
     early: object = None
     """The Conversation+ calls started as the reply was written (:class:`_EarlyCalls`),
     or None."""
@@ -2207,18 +2210,20 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
     # The window the thread keeps (mc_llm_window), counted in the model's own
     # tokens: it starts where it started last time, so the prompt begins the
     # way the cached one did, and moves only when it no longer fits.
+    #
+    # Conversation+ (mc_plus): the guides of the macros your message names go
+    # with it for this request alone; a message naming only fixed-prompt macros
+    # is answered without the model. Read before the window, which makes room for them.
+    plus = _plus_plan(key, history, target_kind)
     window, extra, _ = _windowed(key, list(history), character, persona, reply_limit=tokens,
                                  every=every, emotion=emotion, steer=steer,
-                                 instruction=instruction, reasoning=reasoning)
+                                 instruction=instruction, reasoning=reasoning,
+                                 carried=(plus["guides"],))
     wire = build(character, persona, _sent(history, window, every, key),
                  context_size=context_size, reply_tokens=tokens, instruction=instruction,
                  every_picture=every, system_extra=extra, trim=False)
     wire = _with_thinking(_video_wire(wire), reasoning)
     _note_pictures(history, window, every, wire)
-    # Conversation+ (mc_plus): the guides of the macros your message names go
-    # with it for this request alone; a message naming only fixed-prompt macros
-    # is answered without the model.
-    plus = _plus_plan(key, history, target_kind)
     if plus["guides"]:
         import mc_plus
 
@@ -2355,9 +2360,20 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
     chosen = state.values if state is not None else _generation_of(key)
     tokens = _reply_tokens(chosen)
     thinking, reasoning = _thinking_for(state, key)
+    # The question, or the reply's words up to the call and the guides they were
+    # written with: read before the window, which makes room for them.
+    guides = ""
+    if prefill is not None:
+        guides, prefill = _reply_guides(key, history, prefill, calling)
+        carried = (guides, str(prefill))
+    elif isinstance(instruction, (list, tuple)):
+        carried = [str(part.get("text") or "") for part in instruction if isinstance(part, dict)]
+    else:
+        carried = (str(instruction or ""),)
     window, extra, _ = _windowed(key, history, character, persona, reply_limit=tokens,
                                  every=every, emotion=_emotion_of(key),
-                                 steer=_emotion_mode(), reasoning=reasoning, persist=False)
+                                 steer=_emotion_mode(), reasoning=reasoning, persist=False,
+                                 carried=carried)
     wire = _video_wire(build(character, persona, _sent(history, window, every, key, draws=draws),
                              context_size=_context_of(key), reply_tokens=tokens,
                              every_picture=every, system_extra=extra, trim=False))
@@ -2366,7 +2382,10 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
         # The model's own words up to the call: it writes on from there, as it did,
         # without thinking first -- it is in the middle of its answer. With the guides
         # it wrote them with: the message's, and each chosen macro's.
-        wire, prefill = _with_reply_guides(key, history, wire, prefill, calling)
+        if guides:
+            import mc_plus
+
+            wire = mc_plus.with_guides(wire, guides)
         wire.append({"role": "assistant", "content": str(prefill)})
         thinking = {}
     elif isinstance(instruction, (list, tuple)):
@@ -2384,26 +2403,26 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
         conversation=service.conversation_name(key), prefilled=True)
 
 
-def _with_reply_guides(key: Key, history, wire: list, prefill, calling=()) -> tuple:
-    """``(wire, prefill)`` for a re-roll that goes on from a reply's words: the guides of
+def _reply_guides(key: Key, history, prefill, calling=()) -> tuple:
+    """``(guides, prefill)`` for a re-roll that goes on from a reply's words: the guides of
     the macros its message named after the message, as its request had them
     (:func:`mc_plus.decide`), and each macro it chose's guide in its words
-    (:func:`mc_plus.guided_prefill`). As they were when nothing can be read. Never
-    raises."""
+    (:func:`mc_plus.guided_prefill`). None, and the words as they were, when nothing can
+    be read. Never raises."""
+    guides = ""
     try:
         import mc_plus
 
         plus = mc_plus.decide(key, list(history), "")
         if not plus.get("plus"):
-            return wire, prefill
-        if plus.get("guides"):
-            wire = mc_plus.with_guides(wire, plus["guides"])
+            return "", prefill
+        guides = plus.get("guides") or ""
         prefill = mc_plus.guided_prefill(key, prefill, named=_guided(plus),
                                          history=list(history), bbox=bool(plus.get("bbox")),
                                          calling=calling)
     except Exception:
         logger.debug("Model Chain: a re-roll's guides could not be read", exc_info=True)
-    return wire, prefill
+    return guides, prefill
 
 
 def _guided(plus: dict) -> list:
@@ -2665,7 +2684,7 @@ def _injection_odds(key: Key) -> tuple:
 def _windowed(key: Key, history, character, persona, *, reply_limit: int, every: bool,
               emotion: str, steer: str, instruction=None, persist: bool = True,
               ahead: bool = False, counter=None, reasoning: dict | None = None,
-              spent: bool | None = None):
+              spent: bool | None = None, carried=()):
     """``(plan, system_extra, counter)``: where this thread's window starts for
     ``history``, and the summary and emotion its system prompt ends with.
 
@@ -2674,7 +2693,10 @@ def _windowed(key: Key, history, character, persona, *, reply_limit: int, every:
     (:mod:`mc_llm_tokens`); a move is kept unless ``persist`` is off. ``ahead``
     keeps room for the next message of yours -- the check after a reply.
     ``spent``: your last message's video counted as what was written down about it
-    (:func:`_sent`); by default so when looking ahead after a reply.
+    (:func:`_sent`); by default so when looking ahead after a reply. ``carried``: the
+    texts that go with the message being answered for this request alone, besides its own
+    words -- a Conversation+ message's guides -- or, ``ahead``, those the next is expected
+    to bring (:func:`_next_carries`).
     """
     from prompt_master.chat.prompt import system_message
 
@@ -2697,7 +2719,8 @@ def _windowed(key: Key, history, character, persona, *, reply_limit: int, every:
     # A thread that keeps earlier thinking sends each reply's reasoning with it,
     # so the window makes room for it (mc_llm_thinking).
     found = planner(_counted(history, reasoning), kept, counter, fixed, _context_of(key),
-                    reply_limit, every)
+                    reply_limit, every,
+                    carried=sum(counter.text(text) for text in carried or () if text))
     if found.moved and persist:
         mc_llm_window.set_front(key.character, key.thread_id, found.front)
         logger.info("Model Chain: this conversation's window now starts at message %d of %d "
@@ -3243,6 +3266,7 @@ def _execute(operation: Operation, plan: dict) -> None:
             elif event.kind in (sessions.DONE, sessions.CANCELLED):
                 if event.kind == sessions.DONE:
                     operation.finish = sessions.finish_of(event)
+                    operation.filled = sessions.filled_of(event)
                 whole = event.text if event.kind == sessions.DONE and not opening else streamed
                 streamed = whole or streamed
                 _finish(operation, plan, streamed,
@@ -5163,9 +5187,19 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
                                                frames=bool(plus.get("frames", True)))
         for note in notes:
             logger.info("Model Chain: Conversation+: %s", note)
+        for call in found:
+            if call.get("cut") and operation.filled:
+                call["filled"] = operation.filled
         if not found:
             logger.info("Model Chain: Conversation+ reply called no macro")
-            if plus.get("check") and outcome == COMPLETED:
+            if operation.filled:
+                # The model is not asked whether something was to be made: the question
+                # goes after the reply, and there is no room left for it.
+                logger.info("Model Chain: Conversation+: the conversation filled the context "
+                            "(%s tokens) before the reply ended; the check is not asked",
+                            f"{operation.filled:,}")
+                said.append(mc_plus_jobs.FILLED_REPLY.format(tokens=f"{operation.filled:,}"))
+            elif plus.get("check") and outcome == COMPLETED:
                 settled, found, checked = _plus_check(operation, plan, settled)
                 if checked:
                     said.append(checked)
@@ -5517,11 +5551,33 @@ def _look_ahead(key: Key, plan: dict) -> bool:
                                  state.values if state is not None else _generation_of(key)),
                              every=bool(plan.get("every_picture")),
                              emotion=_emotion_of(key), steer=_emotion_mode(), ahead=True,
-                             reasoning=reasoning)
+                             reasoning=reasoning, carried=_next_carries(key, history, plan))
     if not window.moved:
         return False
     mc_llm_cache_update.schedule(key, lambda: _thread_request(key))
     return True
+
+
+def _next_carries(key: Key, history, plan: dict) -> tuple:
+    """What the next message of a Conversation+ thread is expected to bring with it besides
+    its words: the notes of what is in play, and the guides of the macros in use or those
+    the message just answered had, whichever are longer -- the same macro is most likely
+    asked for again. Nothing for any other thread. Never raises."""
+    from prompt_master.chat.history import USER, Message
+
+    if not _plus_key(key) or _learn(key):
+        return ()
+    try:
+        import mc_plus
+
+        waiting = list(history) + [Message(role=USER, versions=[NEXT_MARK])]
+        notes = str(_as_sent(key, waiting)[-1].text or "").replace(NEXT_MARK, "").strip()
+        had = str((plan.get("plus") or {}).get("guides") or "")
+        return notes, max(had, mc_plus.next_guides(key, waiting), key=len)
+    except Exception:
+        logger.debug("Model Chain: could not read what the next message will carry",
+                     exc_info=True)
+        return ()
 
 
 def _cache_request(plan: dict, whole: str, thought: str = ""):

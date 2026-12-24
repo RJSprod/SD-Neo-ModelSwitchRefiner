@@ -2851,6 +2851,26 @@ def decide(key, history, target_kind: str) -> dict:
     return found
 
 
+def next_guides(key, history) -> str:
+    """The guides a message with no names in it would bring, ``history`` ending on a
+    stand-in for it: the pinned macro's, those in use (:func:`in_use`) and the message's
+    rules. What the window makes room for after a reply
+    (``mc_llm_conversation_ops._next_carries``); nothing about it is logged."""
+    import mc_plus_macros
+    import mc_plus_refer
+
+    settings = state(key)
+    bbox = bool(settings["bbox"])
+    pinned = mc_plus_macros.get(settings["pin"]) if settings["pin"] else None
+    records = [pinned] if pinned is not None else []
+    records += in_use(key, history, mc_plus_refer.read(key, history),
+                      skip=[record["name"] for record in records])
+    blocks = message_rules(key, history[-1], bbox, history=history)
+    blocks += [guide_block(record, key=key, history=history, bbox=bbox) for record in records
+               if record["prompt"]["mode"] != mc_plus_macros.FIXED]
+    return "\n\n".join(block for block in blocks if block)
+
+
 def in_use(key, history, referred=None, skip=()) -> list:
     """The macros in use for the message ``history`` ends on, other than those it names:
     each that made a picture or video in play -- one the message carries or names, your

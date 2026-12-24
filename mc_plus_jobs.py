@@ -95,6 +95,26 @@ CUT_PROMPT = ("The model reached its length limit ({tokens} tokens) while writin
               "prompt, so it was not run.")
 """A card's prompt the refine pass or a re-roll was writing when its limit ended it."""
 
+FILLED_CALL = ("The conversation filled the model's context ({tokens} tokens) before this call "
+               "was finished, so it was not run. Raise the context in LLM Studio → Setup, then "
+               "Retry the reply.")
+"""A call cut off because the conversation filled the context, whatever Reply length says
+(2026-12-24: the card said to raise Reply length, which changed nothing: the prompt was
+16,102 tokens of 16,384)."""
+FILLED_REPLY = ("The conversation filled the model's context ({tokens} tokens) before the reply "
+                "was finished. Raise the context in LLM Studio → Setup, then Retry the reply.")
+"""Why a reply the context cut off made nothing, where its cards would be."""
+FILLED_PROMPT = ("The conversation filled the model's context ({tokens} tokens) while the model "
+                 "was writing this prompt, so it was not run. Raise the context in LLM Studio → "
+                 "Setup.")
+"""A card's prompt cut off the same way."""
+
+
+def _cut_prompt(filled: int) -> str:
+    """Why a card's prompt was cut off: the context, ``filled`` tokens, or its limit."""
+    return (FILLED_PROMPT.format(tokens=f"{filled:,}") if filled
+            else CUT_PROMPT.format(tokens=f"{REFINE_TOKENS:,}"))
+
 REROLL_READING = "Re-rolling its prompt: setting the conversation aside, reading it up to this call…"
 REROLL_WRITING = "Re-rolling its prompt: writing it again…"
 REROLL_WAITING = "Waiting to re-roll its prompt…"
@@ -859,7 +879,8 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
     elif call.get("cut"):
         # Its prompt -- a layout, likely -- ends where the reply's limit ended it.
         job["state"] = NOT_STARTED
-        job["error"] = CUT_CALL
+        filled = int(call.get("filled") or 0)
+        job["error"] = FILLED_CALL.format(tokens=f"{filled:,}") if filled else CUT_CALL
         job["finished"] = now
     else:
         own = str((record.get("prompt") or {}).get("own") or "").strip()
@@ -2872,12 +2893,13 @@ def _refine(job: dict, record: dict, token):
     timer = threading.Timer(REFINE_LIMIT_SECONDS, token.cancel)
     timer.daemon = True
     timer.start()
-    written, failure, cut = "", "", False
+    written, failure, cut, filled = "", "", False, 0
     try:
         for event in sessions.conversation(request, token):
             if event.kind == sessions.DONE:
                 written = event.text or ""
                 cut = sessions.finish_of(event) == sessions.LENGTH_FINISH
+                filled = sessions.filled_of(event)
             elif event.kind == sessions.FAILED:
                 failure = event.text or "the model failed"
             elif event.kind == sessions.CANCELLED:
@@ -2885,7 +2907,7 @@ def _refine(job: dict, record: dict, token):
     finally:
         timer.cancel()
     if cut:
-        raise Refused(CUT_PROMPT.format(tokens=f"{REFINE_TOKENS:,}"))
+        raise Refused(_cut_prompt(filled))
     final = clean_prompt(written, record["kind"] in macros.MAKES_VIDEO)
     if final:
         return final, ""
@@ -3009,7 +3031,7 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
     timer = threading.Timer(REFINE_LIMIT_SECONDS, token.cancel)
     timer.daemon = True
     timer.start()
-    written, failure, closed, pieces, cut = "", "", False, [], False
+    written, failure, closed, pieces, cut, filled = "", "", False, [], False, 0
     logger.info("Model Chain: Conversation+ job for @%s: its prompt is re-rolled from %s", _logged(job.get("macro")),
                 "its reply's call" if prefill is not None else "the refine pass")
     try:
@@ -3037,6 +3059,7 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
             elif event.kind == sessions.DONE:
                 written = event.text or ""
                 cut = not closed and sessions.finish_of(event) == sessions.LENGTH_FINISH
+                filled = sessions.filled_of(event)
             elif event.kind == sessions.FAILED:
                 failure = event.text or "the model failed"
             elif event.kind == sessions.CANCELLED:
@@ -3053,7 +3076,7 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
     if failure and not closed:
         raise Refused(f"Its prompt could not be re-rolled: {failure}.")
     if cut:
-        raise Refused(CUT_PROMPT.format(tokens=f"{REFINE_TOKENS:,}"))
+        raise Refused(_cut_prompt(filled))
     one_line = record["kind"] in macros.MAKES_VIDEO
     if prefill is not None:
         opening = mc_plus.TAG.match(prefill, prefill.rfind("<"))

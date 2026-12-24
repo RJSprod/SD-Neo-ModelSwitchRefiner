@@ -828,9 +828,19 @@ A card that failed or did not start says why:
 
 The reply ran out of length inside its call, so the call never runs, and the card says "Not started". A call that closed before the limit runs.
 
+> The conversation filled the model's context (<TOKENS> tokens) before this call was finished, so it was not run. Raise the context in LLM Studio → Setup, then Retry the reply.
+
+The same, when the conversation had left the reply too little room. Raising **Reply length** does not help here.
+
+> The conversation filled the model's context (<TOKENS> tokens) before the reply was finished. Raise the context in LLM Studio → Setup, then Retry the reply.
+
+Said where the cards would be, when the reply was cut off before it called anything.
+
 > The model reached its length limit (<TOKENS> tokens) while writing this prompt, so it was not run.
 
 The refine pass or **Re-roll prompt** ran out of length (4,096 tokens) before the prompt was whole.
+
+> The conversation filled the model's context (<TOKENS> tokens) while the model was writing this prompt, so it was not run. Raise the context in LLM Studio → Setup.
 
 > @<NAME> needs a picture, and none was given or named.
 

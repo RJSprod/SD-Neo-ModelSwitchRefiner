@@ -734,6 +734,9 @@ This model cannot read that much at all. Choose one that reads more in LLM Studi
 The reply ran out of length while it was writing that card's call. A call cut
 short is never run. Raise **Reply length** in **Settings**, then **Retry** the reply.
 
+If the card says the conversation filled the model's context, a longer reply will not
+help. Raise the context in LLM Studio → **Setup**, then **Retry** the reply.
+
 ### The model changed a setting I didn't want changed.
 
 It may change only ticked settings, and only when you ask. Untick it in the

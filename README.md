@@ -4528,6 +4528,12 @@ every second message or so) it was most messages of a long thread.
   line, while the reply is read aloud — so your message reads only itself. If
   you send it while that read is still going, it waits for the rest of it,
   never longer than it would have waited before. It needs a running server.
+- **It counts everything a message carries** (2026-12-24). In a Conversation+
+  thread a message brings the how-to-prompt guide of each macro it names, or
+  whose pictures are in play, BBox's rules, and the notes in play: often five
+  thousand tokens. The window makes room for them before the prompt is built,
+  after a reply as well as at Send, and for a re-rolled prompt's. Its step is
+  then a quarter of what is left beside them.
 - **It is counted in the model's own tokens**: a running llama-server is asked
   (`/tokenize`, and `/apply-template` for a whole request), where the old rule
   guessed 3.2 characters a token — about a fifth short of the room on a thread
@@ -6822,7 +6828,11 @@ be 4,096 tokens, the check after a reply 4,096, what the character saw of a vide
 and a call's prompt or a fixed prompt 24,000 characters. A limit takes no memory: the model
 stops where it ends. A reply its limit cut off inside a call never runs that call: the card
 says **Not started**, *The reply reached its length limit before this call was finished, so
-it was not run. Raise Reply length in ⚙ Settings, then Retry the reply.* A card's prompt the
+it was not run. Raise Reply length in ⚙ Settings, then Retry the reply.* When it was the
+context that was full, not the reply that was long, the card says that instead (2026-12-24):
+*The conversation filled the model's context (16,384 tokens) before this call was finished, so
+it was not run. Raise the context in LLM Studio → Setup, then Retry the reply.* A reply cut off
+that way before it called anything says so where its cards would be. A card's prompt the
 refine pass or a re-roll was cut off in fails, saying so; half a prompt never runs
 ([docs/28 §45](docs/28-conversation-plus.md)).
 
