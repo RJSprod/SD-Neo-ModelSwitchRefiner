@@ -775,7 +775,7 @@ Each macro a reply calls has a card under the reply, in the room, the Forge Assi
 - Notes: what changed, LoRAs added in this conversation, why it ran as it did, and its error.
 - The buttons for its state.
 
-The page asks for the cards every 2 seconds while they are on screen. A card for a job not found yet shows "Starting…" for three asks, then "No longer kept". At most 2,000 jobs are kept.
+The page asks for the cards every 2 seconds while they are on screen. A card for a job not found yet shows "Starting…" for three asks, then "No longer kept". The newest 2,000 jobs are in one file, each older one in its own.
 
 ### The buttons
 
@@ -956,7 +956,7 @@ A reply has one card, whatever its macros made. Along its top is its gallery: ev
 - A tap on a picture or video selects it. The card under the gallery is the selected picture's run: its macro, its status, **Its prompt**, its size and seed line, and its buttons. Until you tap one, the selection follows the run being made. Again and Re-roll prompt hand it back to the run being made.
 - **Stop all images** (or videos) stays on the card while any run of the reply is still to be made, whichever is selected.
 - The card's macro, status, prompt and buttons show with the reply's own buttons: a tap on the reply, or its card but for a picture, button or slider, toggles both. The WanGP studio's newest reply shows them always, as does a card waiting for **Run**.
-- The slider under the gallery sets its pictures' height, 64 to 720 pixels (at most 80% of the conversation), 240 to start; this browser keeps it. Each is whole in a square cell, with bars. A lone picture is that tall. A scrubber under the gallery moves along it, as do a swipe and a sideways wheel; an upright wheel scrolls the conversation.
+- The slider under the gallery sets its pictures' height, 64 to 720 pixels (at most 80% of the conversation), 240 to start; this browser keeps it. Each is whole in a square cell, with bars. A lone picture is that tall. A scrubber under the gallery moves along it, as do a swipe, a left-button mouse drag (held still, the press attaches) and a sideways wheel; an upright wheel scrolls the conversation.
 - The selected picture has a short bar under it. A run that made nothing says "Nothing made".
 - The gallery follows the run being made until you move it by hand.
 - A call is set up as soon as its macro is named: its place in the queue taken, its pictures and size read. It says "Its prompt is being written…" until its call closes, then starts.
@@ -1630,7 +1630,7 @@ The sentences of `@object.info`, `@object.info.attach` and `@forge.lora` apply t
 
 - Starred threads come first, then the newest. A box at the top, "Find a thread by its title", keeps the threads whose title holds every word typed.
 - Each row: a star, the title, when it changed ("Changed today 14:05", "yesterday", "3 Dec", "3 Dec 2025"), **Open now** on the one the room is on, **Rename** and **Delete**.
-- Up to 2 pictures: the first from each of the 2 newest replies that made any, else one's first 2. Videos: their first frame. Never the user's attachments.
+- Up to 2 pictures: the first from each of the 2 newest replies that made any, else one's first 2. Videos: their first frame. Never the user's attachments. An old thread shows its own while their files are still there.
 - Tap a title or the pictures to open that thread in the room.
 - The star keeps a thread at the top. Tap it again to take the star off.
 - **Rename** changes the title in place. Enter, Ctrl+Enter or **Save** saves it. Escape or **Cancel** keeps the old title. Then:
@@ -2025,7 +2025,7 @@ It is a Conversation+ thread, listed in the room. Turn it off with **⋯** → *
 
 ### A card says "No longer kept"
 
-Its record is gone: at most 2,000 jobs are kept. What it made may still be in the conversation, by its number.
+Its record is gone and nothing is left to make it again from. Older versions dropped old records; those are made again from the pictures and the reply, and the card says some of what it ran with is not known. A lost video shows its first frame only: it is in WanGP's outputs folder.
 
 ## Questions and answers
 

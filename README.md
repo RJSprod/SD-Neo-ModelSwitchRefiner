@@ -6318,7 +6318,8 @@ character's Conversation+ threads on the pop-over -- the starred first, then the
 the head's list has them -- each with when it last changed, under a box that finds one by
 the words of its title. Each row shows up to two pictures of what the thread made last
 (2026-12-23): the first of each of its two newest replies that made any, a video's first
-frame marked ▶, never a picture you attached. The list opens at once as the room last read
+frame marked ▶, never a picture you attached. An
+old thread shows its own as long as their files are there (2026-12-24). The list opens at once as the room last read
 it, pictures included, and is read again behind that
 ([docs/28 §104](docs/28-conversation-plus.md)). A tap on a title or on its pictures opens it
 (*Open now* marks the one you are on); the
@@ -6329,6 +6330,18 @@ new thread when none is left. Each change is sent against what the list or the r
 read: a thread that changed meanwhile is refused with the reason and the list is read
 again, and nothing is sent again by itself. Nothing is held open: the list is read when it
 opens and after each change ([docs/28 §35](docs/28-conversation-plus.md)).
+
+**Old cards are kept** (2026-12-24: "fix the old picture cards first"). A reply's card, its
+place in the Gallery and what an `@image.N` of it says come from the record of the job that
+made it. The newest 2,000 are in one file; an older one now has a small file of its own,
+and is read when its thread is opened. Until then the oldest were dropped, and their cards
+with them. Those are made again, once, soon after Forge starts, or as their thread is opened:
+from the reply's call, the thread's numbers, and the pictures, whose own settings say the
+prompt, the seed and the size. Such a card says that some of what it ran with is not known
+any more (LoRAs added in the conversation, literals, notes). An old video whose record was
+lost shows its first frame and cannot be played there: it is still in WanGP's outputs folder.
+Nothing is made up for a job with nothing left
+([docs/28 §111](docs/28-conversation-plus.md)).
 
 **As wide as the conversation** (2026-12-11). Conversation+ is drawn in the
 Conversation tab's column, with its bubble width, text size and density, all from
@@ -6383,8 +6396,10 @@ right end. The card under it is the selected picture's run: its macro, its statu
 being made until you tap one; then it stays on yours until you press Again or
 Re-roll prompt. **Stop all images** (or videos) stays on the card while any of the
 reply's runs is still to be made, whichever is selected. With more than one picture,
-the Clipboard's scrubber on its side moves the gallery along, and so do a swipe and a
-sideways wheel; an upright wheel over it scrolls the conversation (2026-12-21: "I want
+the Clipboard's scrubber on its side moves the gallery along, and so do a swipe, the left
+mouse button pressed on it and dragged, and a sideways wheel (2026-12-24: "press down and
+drag left and right. Holding in one place should still have its current action of attaching
+to my reply"; [docs/28 §112](docs/28-conversation-plus.md)); an upright wheel over it scrolls the conversation (2026-12-21: "I want
 the scroll to only accept left right scroll or drag actions"). **Picture height**, a
 slider under the gallery, makes every cell larger or smaller as it moves, from 64 to 720
 pixels and never more than four fifths of the window, 240 until you change it, kept by this

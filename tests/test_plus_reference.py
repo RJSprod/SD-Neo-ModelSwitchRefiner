@@ -259,7 +259,7 @@ def prose():
         (f"up to {_n(mc_plus.CHECK_TOKENS)} tokens, within {int(ops.CHECK_LIMIT_SECONDS)} seconds", True),
         (f"It takes up to {int(mc_plus_jobs.REFINE_LIMIT_SECONDS)} seconds and "
          f"{_n(mc_plus_jobs.REFINE_TOKENS)} tokens", True),
-        (f"At most {_n(mc_plus_jobs.MAX_KEPT)} jobs are kept", True),
+        (f"The newest {_n(mc_plus_jobs.MAX_KEPT)} jobs are in one file", True),
         (f"three lists from 1 to {mc_plus.MAX_BATCH}", True),
         (f"**Batch** has three lists from 1 to {mc_plus.MAX_BATCH}", True),
         (f"At most {mc_plus_layout.MAX_ITEMS} boxes are kept. A description is kept up to "

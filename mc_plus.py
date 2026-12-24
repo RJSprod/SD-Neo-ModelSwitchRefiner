@@ -666,6 +666,19 @@ def number_pictures(key, records) -> dict:
     return _number(key, "pictures", "next", records)
 
 
+def made_in(key, held: dict) -> list:
+    """The records of every picture and video a thread ever numbered, what macros made in
+    it among them, the newest first of each kind, pictures before videos.
+    ``held`` keeps the file as read, for a list that asks this of many threads."""
+    if "threads" not in held:
+        with _lock:
+            held["threads"] = _read()["threads"]
+    found = held["threads"].get(thread_key(key.character, key.thread_id)) or {}
+    return [record for field in ("pictures", "videos")
+            for record, _ in sorted((found.get(field) or {}).items(),
+                                    key=lambda one: -int(one[1] or 0))]
+
+
 def number_videos(key, records) -> dict:
     """``{record: N}`` for the videos a thread's jobs made, as :func:`number_pictures`."""
     return _number(key, "videos", "next_video", records)
