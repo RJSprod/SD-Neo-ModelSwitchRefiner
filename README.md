@@ -6397,6 +6397,19 @@ thread moved in another window deletes nothing. You stay in the thread; Enter is
 Branch and send. The thread's context window keeps pointing at the messages left
 ([docs/28 §30](docs/28-conversation-plus.md)).
 
+**Your tools in an edit** (2026-12-25: "add the ability for me to call tools inside of
+the edit of a previous message. So if I type @f then that should start the drop down
+menu for @forge.lora"). Typing **@** in the editor opens the lists it opens in the
+composer, over its box: macros, `@forge.lora`, `@object`, `@wildcard`, `@deepvision` and
+the rest, and with `@image` or `@video` the conversation's pictures and videos. The edited
+words are then read as a new message's are, whichever way they are sent: a picture they
+name is attached after the message's own, a file is read again, a LoRA is added, and a
+name that cannot be used is refused in the editor, nothing sent. A picture that was on the
+message only because its old words named it goes when the new ones do not. `@NAME.update`
+and `.new` save a macro and send nothing, so an edit does not offer them; **Wildcards…**
+and the picture notes open from the composer
+([docs/28 §115](docs/28-conversation-plus.md)).
+
 **Retry** writes a reply again. The newest is written again where it is, and the
 one it replaced is kept behind ‹ › beside the reply (*1/2*); an earlier reply is
 written again in a branch of its own, which opens. A retried reply's macros run
@@ -7895,7 +7908,9 @@ look at the thread that was asked for earlier and answered late never puts back
 an older one, and never ends a reply it did not know of. A thread that could not
 be read once keeps its words and says why on the status line. Until the thread
 holds your message, tapping it offers nothing. LLM Studio's tab draws its thread
-through Gradio and was not changed.
+through Gradio and was not changed. Until 2026-12-25 a reply still left the screen as it
+ended, for as long as its saved thread took to arrive -- a blink on this machine, most of
+a second over a remote connection -- with *Your last message has no reply.* in its place.
 
 **Pictures** can be pasted into either composer, or chosen with the panel's
 paperclip — or attached for you by **Auto Attach**, above. One per message, and

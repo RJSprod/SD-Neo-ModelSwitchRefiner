@@ -6243,3 +6243,30 @@ the panel (`NOT_OUTSIDE`), so a tap in it does not put the panel away, and it an
 itself as a sheet does (`sheet: true`), so the panel stays open under it.
 
 Checks: `tests/test_plus_compare_page.py`.
+
+## 3.84 A reply that left the screen as it ended (2026-12-25)
+
+> "I still notice that the reply component shows up and disappears and shows up again when I'm
+> waiting for a reply. I wanted to stay on screen. Why is it still intermittently going away and
+> coming back?"
+
+§3.76 keeps a reply that ended on screen until a snapshot holds it, if its revision is past the
+one it began at (`writtenFor`). The page read that revision off the event's `payload`. The server says
+it beside the payload, as `conversation_revision` (`mc_llm_conversation_feed.Event`), so on a real page
+it was never known and every reply left the screen as it ended: one frame here, 0.6 s at a round
+trip of 0.6 s, with *Your last message has no reply.* and **Send again** in its place. The tests'
+stand-in put it in the payload too. Found by running the real service behind the real room and
+reading every frame.
+
+- `phase` reads `event.conversation_revision`.
+- A reply only asked after (a Count's next one, with the feed closed) begins at its
+  `accepted_revision` (`noteProgress`).
+- A thread whose revision is still its bytes' fingerprint is older than any number (`writtenFor`).
+- While such a reply is drawn your message is not `unanswered`.
+- The server's snapshot reads what is being written **before** the thread. Read only after it,
+  a reply saved in between was in neither, and the page ended it.
+
+Under a Count, each reply is still written over the one before it: that one is behind ‹ ›.
+
+Checks: `tests/test_assistant_sticks_js.py`, whose `TestTheServersOwnEvents` hands the store events
+the real service published, and `tests/test_plus_edit_tools.py`'s snapshot test.

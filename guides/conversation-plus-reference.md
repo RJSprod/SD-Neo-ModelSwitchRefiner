@@ -1695,7 +1695,10 @@ The room says where it went:
 > Your edited message, sent again in this thread.
 
 - **Cancel** keeps everything as it was.
-- An edit adding `@forge.lora` reads its LoRAs as a new message would.
+- Typing `@` in the editor opens the same lists as in the message box, over the editor's box. The hint under it says "Type @ for your tools."
+- The new words are read as a new message's are: macros, `@forge.lora`, `@lora.compare`, `@object`, `@wildcard`, `@deepvision`, and `@image.N` and `@video.N`, which are attached after the message's own pictures. A name that cannot be used is refused in the editor, and nothing is sent or deleted.
+- The message keeps its own pictures. One that was on it only because its old words named it goes when the new words do not.
+- An edit does not offer `.update` or `.new`: those save a macro and send nothing, so they go in a message of their own.
 
 > Your message needs words or a picture.
 

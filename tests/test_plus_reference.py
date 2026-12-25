@@ -144,7 +144,7 @@ def test_it_stays_within_its_words():
     until a card said a full context as one, 2026-12-24; 27,100 until a LoRA's strengths by
     phase and step, and saving over a macro, the same day; 27,900 until Switch or Side by
         side on one card, the same day.)"""
-    assert len(text().split()) <= 28_100
+    assert len(text().split()) <= 28_250
 
 
 def test_it_names_nothing_of_the_code():

@@ -104,7 +104,7 @@ def test_edit_says_it_makes_a_branch_before_anything_is_sent(page):
     assert editor(page) == {
         "open": True, "heading": "Edit your message", "warning": WARNING, "text": "Make a cat.",
         "done": "Branch and send", "also": "Send here",
-        "hint": "Enter is Branch and send. Shift+Enter starts a new line.",
+        "hint": "Enter is Branch and send. Shift+Enter starts a new line. Type @ for your tools.",
         "note": ""}
     # Nothing is sent by opening it, and the message's actions are put away.
     assert sent(page) == []

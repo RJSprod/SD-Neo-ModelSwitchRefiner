@@ -729,7 +729,8 @@ def loras(query: dict) -> tuple:
     (:func:`lora_picture`), with ``for``, those macros, and ``note``, why there are none
     to go to. ``query``: ``character`` and ``thread``, the message's ``text`` so far and
     ``tokens``, its uploads -- a macro of an attachment of its own it names is read from
-    them."""
+    them -- and ``editing``, the place in the thread of the message whose edit it is, which
+    reads nothing after itself."""
     from urllib.parse import quote
 
     import mc_llm_conversation_service as service
@@ -743,7 +744,7 @@ def loras(query: dict) -> tuple:
         return _error(str(said))
     try:
         conversation, _raw = store_module.read(service.chats(), key)
-        history = list(conversation.messages)
+        history = _up_to(conversation.messages, query)
     except Exception:
         logger.debug("Model Chain: a thread could not be read for its @forge.lora list",
                      exc_info=True)
@@ -759,6 +760,16 @@ def loras(query: dict) -> tuple:
         row["url"] = f"{LORA_PICTURE_ROUTE}?name={quote(row['name'], safe='')}"
     return 200, {"ok": True, "loras": found["loras"], "for": found["for"],
                  "note": found["note"], "default": mc_plus_loras.DEFAULT_WEIGHT}
+
+
+def _up_to(messages, query) -> list:
+    """The thread's messages, or, while one of yours is being edited (``editing``, its
+    place), those up to it: what its new words can name (2026-12-25)."""
+    messages = list(messages)
+    try:
+        return messages[:int(query["editing"]) + 1]
+    except (KeyError, TypeError, ValueError):
+        return messages
 
 
 def _staged_uploads(tokens) -> list:
@@ -1013,7 +1024,7 @@ CLEARED = "The @ history is cleared."
 
 def attached(query: dict) -> tuple:
     """The thread's pictures and videos of yours, for the ``@object.info.attach.`` list
-    (:func:`mc_plus_attached.listing`)."""
+    (:func:`mc_plus_attached.listing`), up to the message being edited (:func:`_up_to`)."""
     import mc_llm_conversation_service as service
     import mc_llm_conversation_store as store_module
     import mc_plus_attached
@@ -1024,7 +1035,7 @@ def attached(query: dict) -> tuple:
         return _error(str(said))
     try:
         conversation, _raw = store_module.read(service.chats(), key)
-        rows = mc_plus_attached.listing(key, list(conversation.messages))
+        rows = mc_plus_attached.listing(key, _up_to(conversation.messages, query or {}))
     except Exception:
         logger.warning("Model Chain: a thread's attachments could not be listed",
                        exc_info=True)

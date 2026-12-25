@@ -635,7 +635,10 @@
      *  older than, in the order they were heard of. A reply that is running is
      *  none of them: the views draw that one themselves, after these. */
     Store.prototype.writtenFor = function (key, shown) {
-        const revision = revisionOf(shown);
+        // A thread never written through the guarded store says its bytes' fingerprint
+        // for its revision (mc_llm_conversation_store.token_of): older than any number.
+        const said = shown && shown.conversation && shown.conversation.revision;
+        const revision = typeof said === "string" ? 0 : revisionOf(shown);
         if (revision === null) return [];
         const found = [];
         this.operations.forEach((operation) => {
@@ -686,6 +689,8 @@
         const shown = this.snapshots.get(key);
         const messages = shown && shown.messages;
         if (!messages || !messages.length) return null;
+        // Answered: the reply that just ended is on screen, its snapshot on the way.
+        if (this.writtenFor(key, shown).length) return null;
         const last = messages[messages.length - 1];
         if (!last || last.role !== "user") return null;
         const index = typeof last.index === "number" ? last.index : messages.length - 1;
@@ -1290,8 +1295,10 @@
         operation.heard = operation.heard || Date.now();
         // The revision it began at, and the one it ended at: past the first, its
         // reply was written, and is drawn until a snapshot that old arrives
-        // (`writtenFor`).
-        noteRevision(operation, event.payload && event.payload.revision, terminal);
+        // (`writtenFor`). The server says it on the event itself, beside the payload
+        // (mc_llm_conversation_feed.Event): read off the payload until 2026-12-25, it
+        // was never there, and every reply left the screen as it ended.
+        noteRevision(operation, event.conversation_revision, terminal);
         // When this page heard how it ended (`failureFor`).
         if (terminal) operation.ended = operation.ended || Date.now();
         this.operations.set(event.operation_id, operation);
@@ -2564,6 +2571,9 @@
         }
         known.since = known.since || Date.now();
         known.heard = known.heard || Date.now();
+        // Where it began, for a reply heard of only by asking (a count's next one, one
+        // started elsewhere): no event says so to a page whose feed was closed.
+        noteRevision(known, found.accepted_revision, false);
         noteRevision(known, found.result_revision, !!ended || TERMINAL.indexOf(known.phase) >= 0);
         known.terminal = !!ended || TERMINAL.indexOf(known.phase) >= 0;
         known.provisional = !known.terminal;

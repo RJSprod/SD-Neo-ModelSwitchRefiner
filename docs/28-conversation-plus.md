@@ -7207,3 +7207,35 @@ context was full before the call was finished -- and the card was not open. `til
 `error` in an ended tile's state, `fillTile` writes it under *Nothing made* (`.strip-why`) and in the
 tile's title; a frame under 160 px has it in the title alone.
 `tests/test_plus_row_first_page.py`.
+
+## 115. The @ lists in an edit (2026-12-25)
+
+> "Let's add the ability for me to call tools inside of the edit of a previous message. So if I
+> type @f then that should start the drop down menu for @forge.lora"
+
+Edit's dialog is modal: it is in the browser's top layer and everything outside it is inert, the
+room's @ list and `mc_media.js`'s list on the body among it. And the server read an edit's macros,
+wildcards, LoRAs and compare, but `@image.N`, `@video.N` and `@object` in it were words.
+
+- **One list, two boxes.** The room's list is drawn for a *box* (`{input, list, at, rows, index,
+  title, editing}`): the composer's (`atRoom`) or the editor's (`editTools`). Every method of it takes
+  the box. The editor's list is in a shadow root inside the dialog, `position: fixed` over its text
+  box (`box.place`, in the visual viewport); `mc_media.js`'s `attach` takes a `holder` with `fixed`, and
+  `library: false` leaves out what would open a sheet under the dialog. `detach` lets the box be given a
+  list again: the message editor is one box for every edit.
+- **`mc_message_editor.js`** gains `tools(box, dialog)`, answering `{close}`, and `hint`. It knows
+  nothing of what they are. The list's keys are taken on the dialog's capture phase, before its Enter
+  and Escape.
+- **What an edit is not offered:** `.update` and `.new`, which save and send nothing, and
+  **Wildcards…**.
+- **What the lists are asked with:** `editing`, the message's place, so `/plus/loras` and
+  `/plus/attached` read the thread up to it (`mc_plus_api._up_to`), as Send does.
+- **The server** (`mc_llm_conversation_ops._edit_planned`, `_Edit`): both ways of sending an edit read
+  the new words through the functions Send uses, everything refused before anything is written, and one
+  `fill` gives the message what they bring in the write that saves it. Its own pictures stay
+  (`_own_pictures`), but one named by the old words and not the new goes, and an object's comes again
+  with its name or not at all. What was added is numbered in the thread the message ended in.
+
+The Forge Assistant's panel and LLM Studio edit words in place and send nothing: unchanged.
+
+Checks: `tests/test_plus_edit_tools.py`, `tests/test_plus_edit_tools_page.py`.

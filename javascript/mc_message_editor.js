@@ -42,7 +42,7 @@
 // ----------------------------------
 //   window.mcMessageEditor.open({title, text, placeholder, done, cancel,
 //                                picture, textSize, warning, doneLabel,
-//                                doneTitle, also})
+//                                doneTitle, also, hint, tools})
 //
 // `picture` is the message's picture, shown above the words (2026-12-06:
 // "add the attached image to the edit pop up when i edit a message i
@@ -68,6 +68,12 @@
 // Send here beside Branch and send (2026-12-14: "it should give me option to
 // start a new branch, or delete all the messages after and resend the edited
 // message in the same thread"). Left out, there is no second button.
+//
+// `tools(box, dialog)` is called once the dialog shows, with its text box and
+// itself, and answers `{close}`, called as the dialog goes: Conversation+'s @
+// lists over an edited message (2026-12-25: "add the ability for me to call
+// tools inside of the edit of a previous message"). `hint` is a sentence more
+// under the box, after the keys.
 //
 // `textSize` is the size, in pixels, the words are typed at -- the
 // conversation's own typing size, so the box an edit is typed in is the box
@@ -133,6 +139,8 @@
     function Editor() {
         this.dialog = null;
         this.controls = {};
+        // What the opener put over the box while it is open (`tools`).
+        this.tools = null;
         // The edit open now: whoever asked, and what Done and Cancel mean.
         this.request = null;
         this.shown = false;
@@ -155,6 +163,7 @@
         // A second request while one is open replaces it, and the first is
         // told it was given up -- its Done can no longer come.
         if (this.shown && this.request) this.giveUp();
+        this.dropTools();
         const also = options.also && typeof options.also.done === "function"
             ? options.also : null;
         this.request = {done: options.done, cancel: options.cancel,
@@ -171,7 +180,8 @@
         const label = String(options.doneLabel || "Done");
         c.done.textContent = label;
         c.done.title = String(options.doneTitle || "Replace the message with these words");
-        c.hint.textContent = "Enter is " + label + ". Shift+Enter starts a new line.";
+        c.hint.textContent = "Enter is " + label + ". Shift+Enter starts a new line."
+            + (options.hint ? " " + options.hint : "");
         c.also.hidden = !also;
         c.also.textContent = also ? String(also.label || "") : "";
         c.also.title = also ? String(also.title || "") : "";
@@ -186,7 +196,22 @@
             const end = c.text.value.length;
             c.text.setSelectionRange(end, end);
         } catch (error) { /* a box that will not take a caret still takes the edit */ }
+        if (typeof options.tools === "function") {
+            try {
+                this.tools = options.tools(c.text, this.dialog) || null;
+            } catch (error) {
+                // The words can still be typed.
+                console.error("Model Chain: the edit's tools could not be shown", error);
+            }
+        }
         return true;
+    };
+
+    /** Take away what `tools` put over the box. */
+    Editor.prototype.dropTools = function () {
+        const tools = this.tools;
+        this.tools = null;
+        if (tools && typeof tools.close === "function") tools.close();
     };
 
     Editor.prototype.show = function () {
@@ -208,6 +233,7 @@
         if (!this.shown) return false;
         this.shown = false;
         this.follow(false);
+        this.dropTools();
         if (typeof this.dialog.close === "function") this.dialog.close();
         else this.dialog.removeAttribute("open");
         return true;

@@ -1424,23 +1424,30 @@
     /** What decides which LoRAs are offered: the thread, the macros and objects the
      *  message names and the uploads it carries -- never the LoRA being typed or a
      *  strength. */
-    function loraKeyOf(view, text, tokens) {
+    function loraKeyOf(view, text, tokens, editing) {
         const selection = (view && view.selection) || {};
         const named = (String(text || "").match(/@[^\s@]+/g) || [])
             .filter((word) => !/^@forge\.lora/i.test(word) && !/^@[+-]?\.?\d/.test(word))
             .join(" ").toLowerCase();
         return keyOf(selection.character, selection.thread) + "\u0000" + named + "\u0000"
-            + (tokens || []).join(" ");
+            + (tokens || []).join(" ") + "\u0000" + editedAt(editing);
     }
 
-    function loadLoras(view, text, tokens) {
+    /** The place in the thread of the message being edited, "" for one being written: the
+     *  lists of an edit read the thread up to it (mc_plus_api._up_to). */
+    function editedAt(editing) {
+        return editing ? Number(editing.index) : "";
+    }
+
+    function loadLoras(view, text, tokens, editing) {
         const selection = (view && view.selection) || {};
-        const key = loraKeyOf(view, text, tokens);
+        const key = loraKeyOf(view, text, tokens, editing);
         if (loraFiles.loading && loraFiles.asking === key) return loraFiles.loading;
         loraFiles.asking = key;
         const asked = api("/loras", {json: {character: selection.character || "",
                                             thread: selection.thread || "",
-                                            text: String(text || ""), tokens: tokens || []},
+                                            text: String(text || ""), tokens: tokens || [],
+                                            editing: editing ? editedAt(editing) : undefined},
                                      deadline: 30000}).then((found) => {
             if (loraFiles.asking !== key) return loraFiles;
             loraFiles.loras = (Array.isArray(found && found.loras) ? found.loras : [])
@@ -1636,13 +1643,25 @@
     // screen and has not asked for it for a while, so one sent a moment ago is offered.
     const attachedFiles = {key: "", rows: [], at: 0, asking: "", loading: null};
 
-    function loadAttached(view) {
+    /** Whose attachments: the thread's, or those up to the message being edited. */
+    function attachedKeyOf(view, editing) {
+        return draftKeyOf(view) + (editing ? "\u0000" + editedAt(editing) : "");
+    }
+
+    /** The pictures a message of yours carries, by their numbers in the thread. */
+    function pictureRefs(row) {
+        return [row.plus_picture].concat(Array.isArray(row.plus_more) ? row.plus_more : [])
+            .map(Number).filter(Boolean).map((number) => ({kind: "image", number}));
+    }
+
+    function loadAttached(view, editing) {
         const selection = (view && view.selection) || {};
-        const key = draftKeyOf(view);
+        const key = attachedKeyOf(view, editing);
         if (attachedFiles.loading && attachedFiles.asking === key) return attachedFiles.loading;
         attachedFiles.asking = key;
         const asked = api("/attached?character=" + encodeURIComponent(selection.character || "")
-                          + "&thread=" + encodeURIComponent(selection.thread || "")).then((found) => {
+                          + "&thread=" + encodeURIComponent(selection.thread || "")
+                          + (editing ? "&editing=" + editedAt(editing) : "")).then((found) => {
             if (attachedFiles.asking !== key) return attachedFiles;
             attachedFiles.rows = (Array.isArray(found && found.attached) ? found.attached : [])
                 .filter((one) => one && one.name);
@@ -5814,9 +5833,9 @@
             this.shown = false;
             // The thread last got ready for the next message (`getReady`).
             this.readied = "";
-            this.at = null;
-            this.atRows = [];
-            this.atIndex = 0;
+            // The @ list's boxes: the composer's, and the message editor's while one of
+            // your messages is being edited (`atRoom`, `editTools`).
+            this.atOwn = null;
             this.catalogListener = null;
             // The thread Ask about this was pressed on: `{character, thread, title}`,
             // where Back puts the room (`leaveLearn`).
@@ -6003,9 +6022,9 @@
 
         /** Whether the message being written asks for a LoRA compare: its @ list is then
          *  what can be compared, and the conversation's own list of pictures stays shut. */
-        Plus.prototype.comparing = function () {
+        Plus.prototype.comparing = function (box) {
             const compare = loraCompare();
-            const input = this.nodes && this.nodes.input;
+            const input = box ? box.input : this.nodes && this.nodes.input;
             return !!(compare && input && compare.comparing(input.value));
         };
 
@@ -7322,9 +7341,83 @@
                 placeholder: "Your message’s new words…",
                 picture: this.editPicture(row),
                 textSize: this.typingSize(),
+                hint: "Type @ for your tools.",
+                tools: (text, dialog) => this.editTools(row, text, dialog, {character, thread}),
                 done: (text) => this.sendEdit(row, text, before, character, thread),
             });
             return Promise.resolve(true);
+        };
+
+        /** The room's @ lists over the message editor's box while it is open (2026-12-25:
+         *  "call tools inside of the edit of a previous message. So if I type @f then that
+         *  should start the drop down menu for @forge.lora"): the list of tools, macros,
+         *  LoRAs and files, and the conversation's pictures and videos (mc_media.js), both
+         *  drawn in the dialog -- a modal dialog has the page behind it out of reach -- and
+         *  placed over the box. Answers `{close}`, which takes them away. */
+        Plus.prototype.editTools = function (row, input, dialog, whose) {
+            const doc = input.ownerDocument;
+            const holder = make(doc, "div", "mc-plus-edit-at");
+            const root = holder.attachShadow({mode: "open"});
+            const style = make(doc, "style");
+            style.textContent = EDIT_AT_STYLE;
+            root.appendChild(style);
+            const list = make(doc, "div", "atlist");
+            list.setAttribute("role", "listbox");
+            list.setAttribute("aria-label", "Macros, tools and files");
+            list.hidden = true;
+            root.appendChild(list);
+            dialog.appendChild(holder);
+            const undo = [];
+            const on = (target, type, handler, capture) => {
+                target.addEventListener(type, handler, capture);
+                undo.push(() => target.removeEventListener(type, handler, capture));
+            };
+            const box = {input, list, at: null, rows: [], index: 0, title: null, editing: row};
+            // Over the box, in what is on the glass: a phone's keyboard takes the rest.
+            box.place = () => {
+                if (list.hidden) return;
+                const glass = window.visualViewport;
+                const top = (glass && glass.offsetTop) || 0;
+                const height = (glass && glass.height) || window.innerHeight;
+                const rect = input.getBoundingClientRect();
+                const most = Math.min(Math.max(rect.top - top - 8, 120), height * 0.5, 320);
+                list.style.left = rect.left + "px";
+                list.style.width = rect.width + "px";
+                list.style.maxHeight = most + "px";
+                list.style.top = Math.max(rect.top - 4 - Math.min(list.offsetHeight, most), top + 4) + "px";
+            };
+            const again = () => this.updateAt(box);
+            on(input, "input", again);
+            on(input, "click", again);
+            on(input, "keyup", (event) => {
+                if (["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(event.key) !== -1) again();
+            });
+            on(input, "blur", () => window.setTimeout(() => {
+                if (!box.gone && doc.activeElement !== input) this.closeAt(box);
+            }, 150));
+            // Before the dialog's own: Enter sends the edit, and Escape gives it up.
+            on(dialog, "keydown", (event) => this.atKey(event, box), true);
+            on(list, "mousedown", (event) => event.preventDefault());
+            on(list, "click", (event) => {
+                const chosen = event.target.closest("[data-at]");
+                if (chosen) this.chooseAt(Number(chosen.getAttribute("data-at")), box);
+            });
+            on(window, "resize", box.place);
+            if (window.visualViewport) {
+                on(window.visualViewport, "resize", box.place);
+                on(window.visualViewport, "scroll", box.place);
+            }
+            const media = window.mcMedia;
+            const pictures = media && typeof media.attach === "function"
+                ? media.attach(input, {whose: () => whose, fixed: true, holder: () => dialog, library: false,
+                                       quiet: () => this.comparing(box)}) : null;
+            return {close: () => {
+                this.closeAt(box);
+                box.gone = true;
+                undo.forEach((one) => one());
+                if (pictures) pictures.detach();
+                if (holder.parentNode) holder.parentNode.removeChild(holder);
+            }};
         };
 
         /** Branch and send, or Send here (`here`): refused in the dialog, which stays
@@ -7829,9 +7922,22 @@
 
         // -- the @ list -------------------------------------------------------------------- //
 
+        /** The composer's own @ list: `{input, list, at, rows, index, title, editing}` --
+         *  the text box, the list drawn for it, the word it is open for, its rows, the one
+         *  the keys are on and the line over them. `editing` is the message a box edits,
+         *  null for the composer's. */
+        Plus.prototype.atRoom = function () {
+            if (!this.atOwn) this.atOwn = {at: null, rows: [], index: 0, title: null, editing: null};
+            this.atOwn.input = this.nodes.input;
+            this.atOwn.list = this.nodes.list;
+            return this.atOwn;
+        };
+
         /** The tokens of the message's uploads that have arrived: what an
          *  @object.info.attach of one of them is read from, for the LoRAs it can load. */
-        Plus.prototype.uploadTokens = function () {
+        Plus.prototype.uploadTokens = function (box) {
+            // An edited message keeps the pictures it has, and takes no upload.
+            if (box && box.editing) return [];
             const store = this.store();
             if (!store || typeof store.draft !== "function" || !this.view) return [];
             const draft = store.draft(draftKeyOf(this.view));
@@ -7839,12 +7945,16 @@
                 .map((one) => String(one.token)) : [];
         };
 
-        Plus.prototype.updateAt = function () {
-            const input = this.nodes.input;
-            if (!input) return;
+        /** The list read again for the word before the caret, in `given`'s box or the
+         *  composer's. */
+        Plus.prototype.updateAt = function (given) {
+            const box = given || this.atRoom();
+            const input = box.input;
+            if (!input || box.gone) return;
+            const again = () => this.updateAt(box);
             // In Learn's conversation an @ name is a word asked about.
             if (this.inLearn()) {
-                this.closeAt();
+                this.closeAt(box);
                 return;
             }
             const caret = input.selectionStart === undefined || input.selectionStart === null
@@ -7852,21 +7962,21 @@
             // @media, @image and @video are the conversation's own list, with
             // its pictures (mc_media.js): this list stands aside for them.
             const media = window.mcMedia;
-            const comparing = this.comparing();
+            const comparing = this.comparing(box);
             if (!comparing && media && typeof media.query === "function" && media.query(input.value, caret)) {
-                this.closeAt();
+                this.closeAt(box);
                 return;
             }
             const found = atQuery(input.value, caret);
             if (!found) {
-                this.closeAt();
+                this.closeAt(box);
                 return;
             }
-            if (comparing && this.view && this.compareAt(found, input.value)) return;
-            if (!catalog.at) loadCatalog(false).then(() => this.updateAt()).catch(() => null);
+            if (comparing && this.view && this.compareAt(box, found, input.value, again)) return;
+            if (!catalog.at) loadCatalog(false).then(again).catch(() => null);
             // Forge's LoRAs the macros the message goes to can load: asked for with the
             // message, its uploads among it, and again when what it names changes.
-            const loraKey = this.view ? loraKeyOf(this.view, input.value, this.uploadTokens()) : null;
+            const loraKey = this.view ? loraKeyOf(this.view, input.value, this.uploadTokens(box), box.editing) : null;
             const offered = lorasFor(loraKey);
             // An "@" typed after a LoRA gives it a strength: the strength it is added at
             // unless you type another is offered first.
@@ -7875,12 +7985,12 @@
             const loraing = found.query.indexOf(LORA_WORD + ".") === 0;
             if ((loraing || before) && this.view
                 && (loraFiles.key !== loraKey || Date.now() - loraFiles.at >= CATALOG_FRESH_MS)) {
-                loadLoras(this.view, input.value, this.uploadTokens()).then(() => this.updateAt())
+                loadLoras(this.view, input.value, this.uploadTokens(box), box.editing).then(again)
                     .catch(() => null);
             }
             if (loraing) {
                 const loras = loraMatches(found.query, offered, loraFiles.fallback);
-                this.showAt(found, loras.length ? likeliest(loras).reverse() : [loraNote(loraKey)]);
+                this.showAt(box, found, loras.length ? likeliest(loras).reverse() : [loraNote(loraKey)]);
                 return;
             }
             const wild = wildcardMatches(found.query, wildcardNames.names);
@@ -7888,33 +7998,35 @@
             const objectWildcards = found.query.indexOf(OBJECT_WORD + "." + WILDCARD_WORD + ".") === 0;
             if ((found.query.indexOf(WILDCARD_WORD + ".") === 0 || objectWildcards)
                 && Date.now() - wildcardNames.at >= CATALOG_FRESH_MS) {
-                loadWildcards().then(() => this.updateAt()).catch(() => null);
+                loadWildcards().then(again).catch(() => null);
             }
             if (objecting && !objectWildcards && Date.now() - objectFiles.at >= CATALOG_FRESH_MS) {
-                loadObjects().then(() => this.updateAt()).catch(() => null);
+                loadObjects().then(again).catch(() => null);
             }
             // What you attached in this thread, for "@object.info.attach.": the message
             // being written's own, then the thread's, asked for again a while after.
-            const key = draftKeyOf(this.view);
+            const key = attachedKeyOf(this.view, box.editing);
             if (objecting && !objectWildcards && this.view
                 && (attachedFiles.key !== key || Date.now() - attachedFiles.at >= CATALOG_FRESH_MS)) {
-                loadAttached(this.view).then(() => this.updateAt()).catch(() => null);
+                loadAttached(this.view, box.editing).then(again).catch(() => null);
             }
             const store = this.store();
-            const mine = objecting ? attachments(store && typeof store.draft === "function" ? store.draft(key) : null,
+            const mine = objecting ? attachments(store && !box.editing && typeof store.draft === "function"
+                                                     ? store.draft(key) : null,
                                                  attachedFiles.key === key ? attachedFiles.rows : []) : [];
             const things = objectMatches(found.query, objectFiles.objects, wildcardNames.names, mine);
             if (DEEP_WORD.indexOf(found.query.slice(0, DEEP_WORD.length).toLowerCase()) === 0
                 && (!spatialState.at || Date.now() - spatialState.at >= SPATIAL_FRESH_MS)) {
-                loadSpatial(false).then(() => this.updateAt()).catch(() => null);
+                loadSpatial(false).then(again).catch(() => null);
             }
             const loraWord = loraMatches(found.query, [], loraFiles.fallback).concat(
                 deepMatches(found.query), tokenMatches(found.query),
                 loraCompare() ? loraCompare().wordRow(found.query) : []);
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
-            const manage = naming && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
+            // The manager opens under the editor's dialog: it is the composer's alone.
+            const manage = naming && !box.editing && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
             if (this.view && historyStale(this.view)) {
-                loadHistory(this.view).then(() => this.updateAt()).catch(() => null);
+                loadHistory(this.view).then(again).catch(() => null);
             }
             // Most likely first (`likeliest`), and drawn the other way up: the likeliest
             // nearest the box, where the keys start (2026-12-15).
@@ -7928,34 +8040,37 @@
                                                     true)).slice(0, AT_MOST - words.length).concat(words))
             ).reverse();
             if (strength) rows.push(strength);
-            this.showAt(found, rows);
+            // What saves a macro and sends nothing is a message of its own, never an edit.
+            this.showAt(box, found, box.editing
+                ? rows.filter((row) => row.kind !== "macro-new" && row.kind !== "macro-update") : rows);
         };
 
         /** In a message with @lora.compare, the list of what it can compare: your macros of
          *  Forge's and this conversation's pictures, only those of the model of the one it
          *  names already. False for a word the list has nothing for, which is another
          *  tool's. */
-        Plus.prototype.compareAt = function (found, text) {
+        Plus.prototype.compareAt = function (box, found, text, again) {
             const compare = loraCompare();
             // The word itself, being typed or changed, is the list's own row.
             if (found.query && compare.wordRow(found.query).length) return false;
-            const tokens = this.uploadTokens();
-            const held = this.cards ? this.cards.attachedRefs().filter((ref) => !ref.thread) : [];
+            const tokens = this.uploadTokens(box);
+            const held = box.editing ? pictureRefs(box.editing)
+                : this.cards ? this.cards.attachedRefs().filter((ref) => !ref.thread) : [];
             const key = compareKeyOf(this.view, text, found.start, tokens, held);
             if (compareFiles.key !== key || Date.now() - compareFiles.at >= CATALOG_FRESH_MS) {
-                loadCompare(this.view, key, tokens, held).then(() => this.updateAt()).catch(() => null);
+                loadCompare(this.view, key, tokens, held).then(again).catch(() => null);
             }
             if (compareFiles.key !== key) {
-                this.showAt(found, [{name: "", kind: "note", label: "Reading what can be compared\u2026"}]);
+                this.showAt(box, found, [{name: "", kind: "note", label: "Reading what can be compared\u2026"}]);
                 return true;
             }
             if (compareFiles.error) {
-                this.showAt(found, [{name: "", kind: "note", label: compareFiles.error}]);
+                this.showAt(box, found, [{name: "", kind: "note", label: compareFiles.error}]);
                 return true;
             }
             // Two are named already: there is nothing more to add.
             if (compareFiles.found.full) {
-                this.closeAt();
+                this.closeAt(box);
                 return true;
             }
             const rows = compare.offeredRows(found.query, compareFiles.found);
@@ -7965,47 +8080,47 @@
                     ? "Nothing else here is " + compareFiles.found.label + "."
                     : "You have no macro of Forge's yet: press Macros\u2026 to make one."});
             }
-            this.showAt(found, rows, compare.offeredTitle(compareFiles.found));
+            this.showAt(box, found, rows, compare.offeredTitle(compareFiles.found));
             return true;
         };
 
         /** The list drawn with `rows` for the @ word `found`, or put away when there are
          *  none; `title`, `{text, side}`, over them. */
-        Plus.prototype.showAt = function (found, rows, title) {
-            this.atTitle = title || null;
+        Plus.prototype.showAt = function (box, found, rows, title) {
+            box.title = title || null;
             if (!rows.length) {
-                this.closeAt();
+                this.closeAt(box);
                 return;
             }
             // A list drawn for another word, or new rows, starts on the likeliest: the
             // last, nearest the box.
-            const same = this.at && this.at.query === found.query && this.atRows.length === rows.length
-                && this.atRows.every((row, at) => row.name === rows[at].name && row.kind === rows[at].kind);
-            this.at = found;
-            this.atRows = rows;
-            this.atIndex = same ? Math.min(this.atIndex, rows.length - 1) : rows.length - 1;
-            this.drawAt();
+            const same = box.at && box.at.query === found.query && box.rows.length === rows.length
+                && box.rows.every((row, at) => row.name === rows[at].name && row.kind === rows[at].kind);
+            box.at = found;
+            box.rows = rows;
+            box.index = same ? Math.min(box.index, rows.length - 1) : rows.length - 1;
+            this.drawAt(box);
         };
 
-        Plus.prototype.drawAt = function () {
-            const list = this.nodes.list;
+        Plus.prototype.drawAt = function (box) {
+            const list = box.list;
             const doc = this.doc;
             while (list.firstChild) list.removeChild(list.firstChild);
-            if (this.atTitle) {
+            if (box.title) {
                 const title = make(doc, "div", "at-title");
                 title.setAttribute("aria-hidden", "true");
-                title.appendChild(make(doc, "span", "", this.atTitle.text));
-                title.appendChild(make(doc, "span", "", this.atTitle.side));
+                title.appendChild(make(doc, "span", "", box.title.text));
+                title.appendChild(make(doc, "span", "", box.title.side));
                 list.appendChild(title);
             }
-            this.atRows.forEach((row, at) => {
+            box.rows.forEach((row, at) => {
                 const node = make(doc, "div", "at-row" + (row.kind === "reference" ? " reference" : "")
                     + (row.kind === "wildcard-manage" ? " manage" : "")
                     + (row.kind === "lora" || row.kind === "attached" || row.kind === "compare" ? " named" : "")
                     + (row.kind === "note" ? " note" : ""));
                 node.setAttribute("role", "option");
                 node.setAttribute("data-at", String(at));
-                node.setAttribute("aria-selected", String(at === this.atIndex));
+                node.setAttribute("aria-selected", String(at === box.index));
                 if (row.kind === "note") node.setAttribute("aria-disabled", "true");
                 if (row.kind === "lora") {
                     // A LoRA's picture beside its name (2026-12-11: "the lora search, just
@@ -8071,7 +8186,8 @@
                 list.appendChild(node);
             });
             list.hidden = false;
-            const chosen = list.querySelector("[data-at=\"" + this.atIndex + "\"]");
+            if (box.place) box.place();
+            const chosen = list.querySelector("[data-at=\"" + box.index + "\"]");
             if (chosen && typeof chosen.scrollIntoView === "function") {
                 try {
                     chosen.scrollIntoView({block: "nearest"});
@@ -8079,11 +8195,12 @@
             }
         };
 
-        Plus.prototype.closeAt = function () {
-            this.at = null;
-            this.atRows = [];
-            this.atIndex = 0;
-            const list = this.nodes.list;
+        Plus.prototype.closeAt = function (given) {
+            const box = given || this.atRoom();
+            box.at = null;
+            box.rows = [];
+            box.index = 0;
+            const list = box.list;
             if (list && !list.hidden) {
                 list.hidden = true;
                 while (list.firstChild) list.removeChild(list.firstChild);
@@ -8092,8 +8209,9 @@
 
         /** The list's keys, on the composer's capture phase so they come before its
          *  Enter, which sends. */
-        Plus.prototype.atKey = function (event) {
-            if (!this.at || !this.atRows.length || event.isComposing) return;
+        Plus.prototype.atKey = function (event, given) {
+            const box = given || this.atRoom();
+            if (!box.at || !box.rows.length || event.isComposing) return;
             const take = () => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -8101,37 +8219,38 @@
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 take();
                 const step = event.key === "ArrowDown" ? 1 : -1;
-                this.atIndex = (this.atIndex + step + this.atRows.length) % this.atRows.length;
-                this.drawAt();
+                box.index = (box.index + step + box.rows.length) % box.rows.length;
+                this.drawAt(box);
             } else if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
                 // A note offers nothing to choose: Enter sends, as it would with no list.
-                const row = this.atRows[this.atIndex];
+                const row = box.rows[box.index];
                 if (row && row.kind === "note") {
-                    this.closeAt();
+                    this.closeAt(box);
                     return;
                 }
                 take();
-                this.chooseAt(this.atIndex);
+                this.chooseAt(box.index, box);
             } else if (event.key === "Escape") {
                 take();
-                this.closeAt();
+                this.closeAt(box);
             }
         };
 
-        Plus.prototype.chooseAt = function (index) {
-            const row = this.atRows[index];
-            const found = this.at;
-            const input = this.nodes.input;
+        Plus.prototype.chooseAt = function (index, given) {
+            const box = given || this.atRoom();
+            const row = box.rows[index];
+            const found = box.at;
+            const input = box.input;
             if (!row || !found || !input) return;
             if (row.kind === "note") {
-                this.closeAt();
+                this.closeAt(box);
                 return;
             }
             if (row.kind === "wildcard-manage") {
                 // The manager opens over the room; what is typed stays as it is, and the
                 // names are asked for again at the next "@wildcard.", so a file added
                 // there is offered at once.
-                this.closeAt();
+                this.closeAt(box);
                 wildcardNames.at = 0;
                 const manager = wildcardManager();
                 if (manager) manager.open();
@@ -8151,7 +8270,7 @@
             try {
                 input.setSelectionRange(at, at);
             } catch (error) { /* fine */ }
-            this.closeAt();
+            this.closeAt(box);
             // The input event draws the list again: after "@wildcard.", the names.
             input.dispatchEvent(new Event("input", {bubbles: true}));
             try {
@@ -8253,7 +8372,7 @@
                 if (along(event).indexOf(this.room) === -1) return;
                 const sheets = window.mcSheet;
                 if (sheets && typeof sheets.isOpen === "function" && sheets.isOpen()) return;
-                if (this.at) return;
+                if (this.atRoom().at) return;
                 event.preventDefault();
                 event.stopPropagation();
                 const active = this.root && this.root.activeElement;
@@ -8304,7 +8423,48 @@
     const LEARN_WORDS_ONLY = "Learn's conversation takes words only. Ask in words, or go back to your "
         + "thread to send a picture or a video.";
 
+    // The @ list's own rules: in the room, and over the message editor's box.
+    const AT_STYLE = [
+        ".atlist { flex: 0 0 auto; max-height: min(18em, 40vh); overflow-y: auto; border-radius: 10px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--background-fill-primary, Canvas); }",
+        ".at-row { display: flex; align-items: baseline; gap: 8px; min-height: 34px; padding: 6px 10px;",
+        "  cursor: pointer; }",
+        ".at-row[aria-selected=\"true\"] { background: var(--background-fill-secondary, transparent);",
+        "  box-shadow: inset 3px 0 0 var(--color-accent, currentColor); }",
+        ".at-name { font-weight: 600; white-space: nowrap; }",
+        // An object's small picture, before its name.
+        ".at-thumb { flex: 0 0 auto; align-self: center; width: 28px; height: 28px; object-fit: cover;",
+        "  border-radius: 6px; background: var(--background-fill-secondary, transparent); }",
+        ".at-row.reference .at-name { font-weight: 500; }",
+        // A LoRA's or an attachment's row: its picture, then its name over what it is.
+        ".at-row.named { align-items: center; }",
+        ".at-row.named .at-thumb { width: 40px; height: 40px; }",
+        ".at-words { display: flex; flex-direction: column; min-width: 0; }",
+        ".at-words .at-name { overflow: hidden; text-overflow: ellipsis; }",
+        ".at-initials { display: inline-flex; align-items: center; justify-content: center;",
+        "  font-size: 0.75em; font-weight: 600; color: var(--body-text-color-subdued, inherit); }",
+        ".at-row.note { cursor: default; color: var(--body-text-color-subdued, inherit); }",
+        ".at-row.note .at-name { font-weight: 500; white-space: normal; }",
+        // The Wildcards manager's row stands apart from the names it lists.
+        ".at-row.manage { border-top: 1px solid var(--border-color-primary, currentColor); }",
+        ".at-row.manage .at-name { font-weight: 500; color: var(--color-accent, inherit); }",
+        ".at-title { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; font-size: 0.85em;",
+        "  color: var(--body-text-color-subdued, inherit);",
+        "  border-bottom: 1px solid var(--border-color-primary, currentColor); }",
+        ".at-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
+        "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
+    ].join("\n");
+
+    // The same over the message editor's box, in its dialog (`editTools`).
+    const EDIT_AT_STYLE = [
+        AT_STYLE,
+        ".atlist { position: fixed; z-index: 1050; box-sizing: border-box; font: inherit;",
+        "  color: var(--body-text-color, CanvasText); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28); }",
+    ].join("\n");
+
     const ROOM_STYLE = [
+        AT_STYLE,
         ".studio.plus { gap: 6px; }",
         // In the Conversation tab's column, drawn as it draws its messages, from the
         // Settings page's Model Chain: Forge Assistant (2026-12-11: "why is the
@@ -8448,33 +8608,6 @@
         ".banner-act { min-height: 30px; padding: 2px 12px; }",
         ".clip { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;",
         "  width: 38px; height: 38px; padding: 0; }",
-        ".atlist { flex: 0 0 auto; max-height: min(18em, 40vh); overflow-y: auto; border-radius: 10px;",
-        "  border: 1px solid var(--border-color-primary, currentColor);",
-        "  background: var(--background-fill-primary, Canvas); }",
-        ".at-row { display: flex; align-items: baseline; gap: 8px; min-height: 34px; padding: 6px 10px;",
-        "  cursor: pointer; }",
-        ".at-row[aria-selected=\"true\"] { background: var(--background-fill-secondary, transparent);",
-        "  box-shadow: inset 3px 0 0 var(--color-accent, currentColor); }",
-        ".at-name { font-weight: 600; white-space: nowrap; }",
-        // An object's small picture, before its name.
-        ".at-thumb { flex: 0 0 auto; align-self: center; width: 28px; height: 28px; object-fit: cover;",
-        "  border-radius: 6px; background: var(--background-fill-secondary, transparent); }",
-        ".at-row.reference .at-name { font-weight: 500; }",
-        // A LoRA's or an attachment's row: its picture, then its name over what it is.
-        ".at-row.named { align-items: center; }",
-        ".at-row.named .at-thumb { width: 40px; height: 40px; }",
-        ".at-words { display: flex; flex-direction: column; min-width: 0; }",
-        ".at-words .at-name { overflow: hidden; text-overflow: ellipsis; }",
-        ".at-initials { display: inline-flex; align-items: center; justify-content: center;",
-        "  font-size: 0.75em; font-weight: 600; color: var(--body-text-color-subdued, inherit); }",
-        ".at-row.note { cursor: default; color: var(--body-text-color-subdued, inherit); }",
-        ".at-row.note .at-name { font-weight: 500; white-space: normal; }",
-        // The Wildcards manager's row stands apart from the names it lists.
-        ".at-row.manage { border-top: 1px solid var(--border-color-primary, currentColor); }",
-        ".at-row.manage .at-name { font-weight: 500; color: var(--color-accent, inherit); }",
-        ".at-title { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; font-size: 0.85em;",
-        "  color: var(--body-text-color-subdued, inherit);",
-        "  border-bottom: 1px solid var(--border-color-primary, currentColor); }",
         ".bar-loras { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px;",
         "  margin-left: auto; font: inherit; font-size: 0.9em; color: inherit; cursor: pointer; border-radius: 999px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
@@ -8482,8 +8615,6 @@
         ".bar-loras[hidden] { display: none; }",
         ".bar-loras.chosen { border-color: var(--color-accent, currentColor); }",
         ".bar-loras:disabled { cursor: default; opacity: 0.5; }",
-        ".at-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
-        "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
         // Any message is tapped for its actions here, and the two that lose
         // something stand apart, in the warning colour once armed.
         ".bubble { cursor: pointer; }",

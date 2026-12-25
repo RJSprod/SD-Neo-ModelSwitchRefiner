@@ -1478,8 +1478,7 @@ def _drawn_for(text) -> list:
 
 
 def _branch_from(store, key: Key, expected, index: int, operation_id: str,
-                 issued_at: str, digest: str, edit: str | None = None, loras=None,
-                 version: int | None = None, compare=None):
+                 issued_at: str, digest: str, edit=None, version: int | None = None):
     """The shared half of every branching action. Returns the new conversation.
 
     Used by Branch from here, by mid-thread Regenerate, by Continue on an
@@ -1487,13 +1486,11 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     four pieces of nearly-identical code, one of which deleted the rest of the
     conversation (specification 6.3).
 
-    ``edit``: the words the branch's last message has instead of its own -- an
-    edited message of yours, sent again in a branch (Conversation+'s Edit,
-    2026-12-11: "If I edit my message ... a branch is created and I arrive at
-    that new branch. The old thread stays as is"). Written in the same write
-    that makes the branch, as the message's one version; its pictures stay, and
-    ``loras`` -- what its new words' ``@forge.lora`` add -- and ``compare``, what their
-    ``@lora.compare`` compares, take the old words' place.
+    ``edit``: what gives the branch's last message its new words and what they name
+    (``mc_llm_conversation_ops._Edit.fill``) -- an edited message of yours, sent
+    again in a branch (Conversation+'s Edit, 2026-12-11: "If I edit my message ...
+    a branch is created and I arrive at that new branch. The old thread stays as
+    is"). Called in the same write that makes the branch.
     """
     if _learn(key):
         import mc_plus_learn
@@ -1517,11 +1514,6 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     made = Key(character=key.character, thread_id=identifier)
     receipt = Receipt(operation_id=operation_id, action=BRANCH, issued_at=issued_at,
                       payload_digest=digest, resulting_conversation=identifier)
-    from prompt_master.chat.history import compare_of
-
-    # An edited message's wildcards draw again, as a message sent anew does
-    # (mc_plus.drawn_for); a branch otherwise keeps every message's own lines.
-    drawn = _drawn_for(edit) if edit is not None else None
 
     def branch():
         copy = source.branch(index, identifier)
@@ -1539,12 +1531,7 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
                 ending.versions = [ending.versions[version]]
                 ending.active = 0
         if edit is not None and copy.messages:
-            edited = copy.messages[-1]
-            edited.versions = [edit]
-            edited.active = 0
-            edited.drawn = list(drawn or [])
-            edited.loras = list(loras or [])
-            edited.compare = compare_of(compare)
+            edit(copy.messages[-1])
         return copy
 
     committed = store_module.create(store, made, branch, receipt=receipt)
@@ -1723,6 +1710,14 @@ def snapshot(character: str, thread_id: str, selection_epoch: str = "",
         found["conversation"] = None
         found["messages"] = []
         return found
+    import mc_llm_conversation_ops as ops
+
+    # The reply being written, read before the thread is. Read only after it -- the
+    # counts between the two can take a second -- a reply saved in between was in neither:
+    # not in the messages, and no longer running, so a page took it off the screen until
+    # its next look (2026-12-25).
+    running = ops.for_conversation(key)
+    writing = running.describe() if running is not None else None
     try:
         conversation, raw = store_module.read(store, key)
     except StoreRefusal as refusal:
@@ -1759,11 +1754,9 @@ def snapshot(character: str, thread_id: str, selection_epoch: str = "",
     found["threads"] = threads(character)
     found["characters"] = character_names()
 
-    import mc_llm_conversation_ops as ops
-
+    # As it stands now, or, when it ended meanwhile, as it stood before the thread was read.
     running = ops.for_conversation(key)
-    if running is not None:
-        found["operation"] = running.describe()
+    found["operation"] = running.describe() if running is not None else writing
     # The thread's newest reply, when it failed and nothing has changed the
     # thread since: said, with Send again, in every view that shows it.
     found["failure"] = ops.last_failure(key, found["conversation"]["revision"])

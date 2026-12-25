@@ -672,6 +672,7 @@ alone: it saves a new macro of yours, and nothing goes to the model.
   **Branch and send** makes a new thread with your new words and a new reply.
   The old thread stays as it is. **Send here** keeps you in this thread. It deletes
   every message after yours, then sends your new words.
+- Typing **@** works in an edit too: your macros, LoRAs, files and pictures.
 
 ## How your character writes
 
