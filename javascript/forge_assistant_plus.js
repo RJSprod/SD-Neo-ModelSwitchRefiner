@@ -302,44 +302,39 @@
     // Whether this browser shows the strip over the room's composer.
     const STRIP_KEY = "plus-strip";
     // What the room says once a command has taken it to a branch of its own.
-    /** A bank's threads with each family once, in the bank's order: the thread ``open``
-     *  where it is of that family, else the family's first listed (the newest). */
-    function onePerFamily(threads, open) {
-        const list = Array.isArray(threads) ? threads : [];
-        const familyOf = (thread) => String(thread.family || thread.thread_id || "");
-        const opened = list.find((thread) => thread && String(thread.thread_id) === open);
-        const openFamily = opened ? familyOf(opened) : "";
-        const seen = new Set();
-        const kept = [];
-        list.forEach((thread) => {
+    /** A bank's threads as families -- a thread and its branches -- in the bank's order:
+     *  `[{thread, members}]`, `thread` the one ``open`` where it is of that family, else
+     *  the one that changed last. */
+    function families(threads, open) {
+        const found = new Map();
+        (Array.isArray(threads) ? threads : []).forEach((thread) => {
             if (!thread) return;
-            const family = familyOf(thread);
-            if (openFamily && family === openFamily && String(thread.thread_id) !== open) return;
-            if (seen.has(family)) return;
-            seen.add(family);
-            kept.push(thread);
+            const family = String(thread.family || thread.thread_id || "");
+            if (!found.has(family)) found.set(family, []);
+            found.get(family).push(thread);
         });
-        return kept;
+        return Array.from(found.values()).map((members) => ({members,
+            thread: members.find((one) => String(one.thread_id) === open)
+                || members.reduce((best, one) =>
+                    ((Number(one.updated) || 0) > (Number(best.updated) || 0) ? one : best))}));
+    }
+
+    /** Each family once (:func:`families`). */
+    function onePerFamily(threads, open) {
+        return families(threads, open).map((family) => family.thread);
     }
 
     const BRANCHED = {
         branch: "A branch of the thread, from that message.",
-        continue: "Carried on in a branch of its own.",
-        regenerate: "Written again in a branch of its own.",
-        resend_from_user: "Your edited message, in a branch of its own.",
+        continue: "Carried on in a branch: \u2039 \u203a beside the reply goes back.",
+        regenerate: "Written again: \u2039 \u203a beside the reply goes back to the one before.",
+        resend_from_user: "Sent again: \u2039 \u203a beside your message goes back to the one before.",
     };
-    // What an edit of your message does, said before it is done (2026-12-11), and
-    // the choice to stay in the thread instead (2026-12-14: "I don't want to always
-    // branch ... delete all the messages after and resend the edited message in the
-    // same thread").
-    const EDIT_WARNING = "Branch and send makes a new thread with everything before this message, "
-        + "your new words and a new reply; this thread stays as it is.";
-    function stayWarning(after) {
-        return after > 0
-            ? " Send here keeps this thread: the " + (after === 1 ? "message" : after + " messages")
-              + " after this one " + (after === 1 ? "is" : "are") + " deleted, and a new reply is written."
-            : " Send here keeps this thread and writes a new reply.";
-    }
+    // What an edit of your message does, said before it is done (2026-12-25: "I don't want
+    // the conversation that took place after to disapear, instead, treat it the same as if
+    // I told the LLM to 'retry'").
+    const EDIT_WARNING = "Your message as it is now, and everything after it, is kept: \u2039 \u203a beside it "
+        + "switches between the two.";
     // The room's text sizes, as its Aa keeps them (mc_text_size.js).
     const TEXT_SIZE_VIEW = "plus";
     const STRIP_PATHS = ["M4 4h6.5v6.5H4z", "M13.5 4H20v6.5h-6.5z", "M4 13.5h6.5V20H4z",
@@ -6364,6 +6359,13 @@
             // They go to a line of their own, at its end, where the room is too narrow for
             // them beside the thread list (ROOM_STYLE's `.head`).
             const extras = make(doc, "span", "extras");
+            // Branches: this conversation's, as a tree (2026-12-25), while it has any.
+            const branches = button(doc, "new branches", "Branches", "Every branch of this conversation, as a "
+                + "tree: see where each one starts, and go to it");
+            branches.hidden = true;
+            nodes.branches = branches;
+            this.on(branches, "click", () => openBranches(this, null));
+            extras.appendChild(branches);
             extras.appendChild(manage);
             extras.appendChild(gallery);
             extras.appendChild(macros);
@@ -6881,6 +6883,7 @@
         Plus.prototype.render = function (view) {
             if (!this.root || !view) return;
             base.render.call(this, view);
+            this.paintWays(view);
             this.putForkBack();
             this.renderPlus(view);
             this.renderStrip(view, false);
@@ -7038,6 +7041,10 @@
                 nodes.loras.title = "The LoRAs @" + loras.macro + " runs with in this conversation"
                     + (loras.chosen ? ", as you chose them" : "") + ": see, change or add";
             }
+            const many = thread ? Number(plus.branches) || 0 : 0;
+            nodes.branches.hidden = many < 2;
+            const words = "Branches " + many;
+            if (many > 1 && nodes.branches.textContent !== words) nodes.branches.textContent = words;
             this.renderBanner(view, plus, thread);
         };
 
@@ -7177,11 +7184,11 @@
             }
             if (reply) {
                 add("retry", "Retry", "Write this reply again. The newest reply keeps the one it replaces "
-                    + "behind ‹ ›; an earlier one is written again in a branch of its own");
+                    + "behind ‹ ›, and so does an earlier one, with what came after it");
                 add("continue", "Continue", "Carry this reply on. An earlier reply is carried on in a branch "
                     + "of its own");
             } else {
-                add("edit", "Edit", "Change your message and send it again, in a branch of its own");
+                add("edit", "Edit", "Change your message and send it again. What is here now is kept behind ‹ ›");
             }
             add("branch", "Branch", "A new thread of everything up to and including this message");
             add("new", "New thread", "Start a new Conversation+ thread");
@@ -7202,6 +7209,7 @@
             // message"). A Conversation+ reply's macros run again with it.
             if (name === "retry") return this.command("regenerate", row, {}, true);
             if (name === "edit") return this.editMessage(row);
+            if (name === "branches") return openBranches(this, row.index);
             if (name === "version") return this.turnVersion(row, Number(node && node.dataset.version));
             if (name !== "delete" && name !== "delete_from") return Promise.resolve(false);
             const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
@@ -7274,10 +7282,19 @@
             });
         };
 
-        /** Where a command that was done leaves the room: on the thread it was on, or
-         *  on the branch it made, which is one of the room's own threads. */
-        Plus.prototype.arrived = function (outcome, action, payload, moves, character, here) {
+        /** The room on another thread, the conversation staying on screen until it is read. */
+        Plus.prototype.moveTo = function (character, thread, standIn) {
             const store = this.store();
+            if (store && typeof store.moveTo === "function") {
+                return Promise.resolve(store.moveTo(character, thread, standIn));
+            }
+            return Promise.resolve(store && typeof store.select === "function" ? store.select(character, thread) : null);
+        };
+
+        /** Where a command that was done leaves the room: on the thread it was on, or
+         *  on the branch it made, which is one of the room's own threads. ``standIn`` is
+         *  that branch as it will read, shown until it has been (the store's `moveTo`). */
+        Plus.prototype.arrived = function (outcome, action, payload, moves, character, here, standIn) {
             const made = (outcome && outcome.resulting_conversation) || {};
             const thread = String(made.thread_id || "");
             if (moves && thread && thread !== here) {
@@ -7285,9 +7302,7 @@
                 keep(ROOM_THREAD_KEY + character, thread);
                 this.loadPlusThreads(true);
                 this.tell(BRANCHED[action] || BRANCHED.branch, "info");
-                if (!store || typeof store.select !== "function") return Promise.resolve(true);
-                return Promise.resolve(store.select(String(made.character || character), thread))
-                    .then(() => true);
+                return this.moveTo(String(made.character || character), thread, standIn).then(() => true);
             }
             if (action === "delete_message") this.tell("Deleted.", "info");
             else if (action === "delete_from") {
@@ -7297,21 +7312,15 @@
             return Promise.resolve(true);
         };
 
-        // -- your message edited, in a branch of its own (2026-12-11: "If I edit my
-        //    message, then I should see a pop-up or something that instructs me that
-        //    this could cause a branch. And if I agree, then a branch is created and I
-        //    arrive at that new branch. The old thread stays as is. The new thread
-        //    takes place in a new branch.") ------------------------------------------ //
+        // -- your message edited and sent again, what it replaces a ‹ › away (2026-12-25:
+        //    "treat it the same as if I told the LLM to 'retry'") ---------------------- //
 
         /** The message editor -- the one the Forge Assistant's panel opens -- on one of
-         *  your messages, saying first what each choice does. Branch and send makes a
-         *  branch: everything before the message, the message with its new words and its
-         *  own pictures, and a reply written to it; the room goes there, and this thread
-         *  stays as it is. Send here keeps this thread: every message after this one is
-         *  deleted, the message given its new words, and a reply written after it. */
+         *  your messages. Send again makes a branch: everything before the message, the
+         *  message with its new words and its own pictures, and a reply written to it. The
+         *  room goes there, and what was here is a turn of ‹ › beside the message away
+         *  (`waysOf`), as a reply written again is. */
         Plus.prototype.editMessage = function (row) {
-            // Send here (2026-12-14): the same words sent in this thread, every
-            // message after this one deleted first.
             const editor = window.mcMessageEditor;
             if (!editor || typeof editor.open !== "function") {
                 this.tell("The message editor is not loaded. Reload the page to edit.", "warn");
@@ -7321,22 +7330,13 @@
             const character = String((view.selection && view.selection.character) || "");
             const thread = String((view.selection && view.selection.thread) || "");
             const before = String(row.text || "");
-            const messages = (view.conversation && view.conversation.messages) || [];
-            const after = Math.max(messages.length - row.index - 1, 0);
             this.opened = -1;
             if (this.view) this.render(this.view);
             editor.open({
                 title: "Edit your message",
-                warning: EDIT_WARNING + stayWarning(after),
-                doneLabel: "Branch and send",
-                doneTitle: "Make a branch with these words, and send them",
-                also: {
-                    label: "Send here",
-                    title: after > 0
-                        ? "Delete every message after this one, and send these words in this thread"
-                        : "Send these words in this thread",
-                    done: (text) => this.sendEdit(row, text, before, character, thread, true),
-                },
+                warning: EDIT_WARNING,
+                doneLabel: "Send again",
+                doneTitle: "Send these words; what is there now is kept",
                 text: before,
                 placeholder: "Your message’s new words…",
                 picture: this.editPicture(row),
@@ -7420,11 +7420,10 @@
             }};
         };
 
-        /** Branch and send, or Send here (`here`): refused in the dialog, which stays
-         *  open, when there is nothing to send, nothing changed or the thread is no
-         *  longer the one on screen; else sent -- and, for a branch, the room goes to
-         *  it once it is made. */
-        Plus.prototype.sendEdit = function (row, text, before, character, thread, here) {
+        /** Send again: refused in the dialog, which stays open, when there is nothing to
+         *  send, nothing changed or the thread is no longer the one on screen; else sent,
+         *  and the room goes to its branch once it is made. */
+        Plus.prototype.sendEdit = function (row, text, before, character, thread) {
             if (ramDiskHolds()) {
                 return {ok: false, message: "Your RAM disk is off: the notice says what to do, then send again."};
             }
@@ -7436,8 +7435,7 @@
             const view = this.view || {};
             const now = String((view.selection && view.selection.thread) || "");
             if (!thread || now !== thread) return {ok: false, message: "That thread is not on screen any more."};
-            const envelope = this.envelopeFor("resend_from_user", row,
-                here ? {text: words, in_place: true} : {text: words});
+            const envelope = this.envelopeFor("resend_from_user", row, {text: words});
             const store = this.store();
             if (!envelope || !store) return {ok: false, message: "That thread is not on screen any more."};
             return Promise.resolve(store.send(envelope)).then((outcome) => {
@@ -7445,10 +7443,25 @@
                     return {ok: false, message: (outcome && outcome.error && outcome.error.message)
                         || "That could not be sent."};
                 }
-                if (here) this.tell("Your edited message, sent again in this thread.", "info");
-                else this.arrived(outcome, "resend_from_user", {}, true, character, thread);
+                this.arrived(outcome, "resend_from_user", {}, true, character, thread,
+                             this.editedAhead(row, words, outcome));
                 return {ok: true};
             }, (error) => ({ok: false, message: failure(error, "That could not be sent.")}));
+        };
+
+        /** The branch an edit makes, before it is read: the messages before it and the one
+         *  with its new words, which offers nothing until then. */
+        Plus.prototype.editedAhead = function (row, words, outcome) {
+            const shown = this.view && this.view.conversation;
+            const made = (outcome && outcome.resulting_conversation) || {};
+            if (!shown || !shown.conversation || !Array.isArray(shown.messages)) return null;
+            return Object.assign({}, shown, {
+                conversation: Object.assign({}, shown.conversation, {thread_id: String(made.thread_id || ""),
+                                                                    revision: null}),
+                messages: shown.messages.filter((one) => one.index < row.index)
+                    .concat([Object.assign({}, row, {text: words, versions: [words], active: 0, sending: true})]),
+                plus: Object.assign({}, shown.plus, {ways: {}}),
+            });
         };
 
         /** The edited message's picture for the dialog, fetched with the page's key as
@@ -7476,13 +7489,24 @@
 
         // -- a reply's versions: Retry keeps the one it replaced behind ‹ › ----------- //
 
-        // Drawn with the bubble alone: a bubble is updated in place only while its
-        // revision and its version are the ones it was made for (the studio's `key`),
-        // and a reply's versions change only with a new revision.
+        // Drawn with the bubble, and again whenever the thread's branches change: one made
+        // or deleted from another thread of the family is no new revision of this one, and
+        // the studio makes a bubble again only for that (`paintWays`).
         Plus.prototype.bubble = function (row, acts) {
             const node = base.bubble.call(this, row, acts);
             this.paintVersions(node, row);
             return node;
+        };
+
+        Plus.prototype.paintWays = function (view) {
+            const read = JSON.stringify(this.plusOf(view).ways || null);
+            if (read === this.waysPainted) return;
+            this.waysPainted = read;
+            const messages = (view.conversation && view.conversation.messages) || [];
+            Array.prototype.forEach.call(this.nodes.transcript.children, (node) => {
+                const row = messages.find((one) => String(one.index) === node.dataset.row);
+                if (row && !node.classList.contains("provisional")) this.paintVersions(node, row);
+            });
         };
 
         /** ‹ n/m › beside a message when there is more than one way it goes: a reply's
@@ -7512,7 +7536,7 @@
                 const next = button(doc, "turn next", undefined, "The one after");
                 next.appendChild(turnIcon(doc, false));
                 rail.appendChild(back);
-                rail.appendChild(make(doc, "span", "count"));
+                rail.appendChild(button(doc, "count", undefined, "Every branch of this conversation"));
                 rail.appendChild(next);
                 column.appendChild(rail);
                 node.appendChild(column);
@@ -7530,58 +7554,83 @@
             const said = (active + 1) + "/" + count;
             const label = pager.querySelector(".count");
             if (label.textContent !== said) label.textContent = said;
+            const branches = !!this.plusOf(this.view).ways;
+            label.dataset.act = branches ? "branches" : "";
+            label.dataset.index = String(row.index);
+            label.disabled = !branches;
             const word = options.some((option) => option.thread || option.branch) ? "Way " : "Version ";
             pager.setAttribute("aria-label", word + (active + 1) + " of " + count);
+            label.setAttribute("aria-label", word + (active + 1) + " of " + count
+                + (branches ? ": show every branch" : ""));
             const words = node.querySelector(".text");
             if (words) this.wireSwipe(words, row);
         };
 
-        /** The ways a message goes, in order: each version of it in this thread -- the
-         *  thread of the family that goes on from that version, where one does -- then
-         *  the threads that part here with words of their own. ``here`` marks the one on
-         *  screen. A version that later messages here do not follow is a branch to make. */
+        /** The ways a message goes, in the order every branch lists them (the snapshot's
+         *  `ways`, mc_plus_tree): the versions of it this thread has, and what other
+         *  branches have in its place -- your message with other words, a reply written
+         *  again. ``here`` marks the one on screen, ``thread`` another branch that shows
+         *  it, and ``branch`` a version that later messages here do not follow. A thread
+         *  whose branches are not read has the versions of the message alone. */
         Plus.prototype.waysOf = function (row) {
             if (!row || row.provisional) return [];
-            const plus = this.plusOf(this.view);
-            const forks = (plus.forks && plus.forks[String(row.index)]) || {};
-            const after = forks.versions || {};
-            const others = Array.isArray(forks.others) ? forks.others : [];
             const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
             const last = messages.length ? messages[messages.length - 1].index : -1;
             const shown = Number(row.active) || 0;
-            const ways = [];
-            const versions = row.role === "assistant" ? ((row.versions && row.versions.length) || 1) : 1;
-            for (let version = 0; version < versions; version += 1) {
-                const thread = after[String(version)] ? String(after[String(version)]) : "";
-                ways.push({version, thread: version === shown ? "" : thread,
-                           branch: version !== shown && !thread && row.index < last,
-                           here: version === shown});
+            const read = this.plusOf(this.view).ways;
+            const found = (read && read[String(row.index)]) || null;
+            if (found) {
+                return found.map((way) => {
+                    const own = way.own === undefined ? null : Number(way.own);
+                    return {own, version: way.version === undefined ? own : Number(way.version),
+                            thread: way.here ? "" : String(way.thread || ""), here: !!way.here,
+                            branch: !way.here && !way.thread && row.index < last};
+                });
             }
-            others.forEach((thread) => ways.push({thread: String(thread), here: false}));
+            const versions = row.role === "assistant" ? ((row.versions && row.versions.length) || 1) : 1;
+            const ways = [];
+            for (let version = 0; version < versions; version += 1) {
+                ways.push({own: version, version, thread: "", here: version === shown,
+                           branch: version !== shown && row.index < last});
+            }
             return ways;
         };
 
-        /** Show one of a message's ways (:func:`waysOf`): a version of it here, the thread
-         *  that goes on from it, or a branch made for a version later messages here do not
-         *  follow, kept alone in it -- where your next message goes on from it. */
+        /** Show one of a message's ways (:func:`waysOf`): a version of it here, the branch
+         *  that has it, or a branch made for a version later messages here do not follow,
+         *  kept alone in it -- where your next message goes on from it. */
         Plus.prototype.turnVersion = function (row, wanted) {
             const way = this.waysOf(row)[wanted];
             if (!way || way.here) return Promise.resolve(false);
             const selection = (this.view && this.view.selection) || {};
             const character = String(selection.character || "");
             if (way.thread) {
-                const store = this.store();
-                if (!store || typeof store.select !== "function") return Promise.resolve(false);
                 this.plusThreads.add(way.thread);
                 keep(ROOM_THREAD_KEY + character, way.thread);
                 this.holdForkInPlace(row);
-                return Promise.resolve(store.select(character, way.thread)).then(() => true);
+                return this.moveTo(character, way.thread).then(() => {
+                    if (way.own !== null || way.version === null) return true;
+                    // A version that branch has and does not show is turned to there, once
+                    // the branch is drawn.
+                    return new Promise((done) => window.setTimeout(done, 120))
+                        .then(() => this.turnThere(row.index, way.thread, way.version));
+                });
             }
             if (way.branch) {
                 this.holdForkInPlace(row);
                 return this.command("branch", row, {version: way.version}, true);
             }
             return this.command("select_version", row, {}, false, way.version);
+        };
+
+        /** On `thread`, now on screen, the message at `index` turned to its own `version`. */
+        Plus.prototype.turnThere = function (index, thread, version) {
+            const view = this.view || {};
+            if (String((view.selection && view.selection.thread) || "") !== thread) return Promise.resolve(false);
+            const messages = (view.conversation && view.conversation.messages) || [];
+            const row = messages.find((one) => Number(one.index) === Number(index));
+            const wanted = row ? this.waysOf(row).findIndex((way) => way.own === version) : -1;
+            return wanted < 0 ? Promise.resolve(false) : this.turnVersion(row, wanted);
         };
 
         /** Keep the message a turn was made on where it is on the screen while the room
@@ -7782,15 +7831,13 @@
             const character = String(selection.character || "");
             const thread = String(item.thread || "");
             const index = Number(item.index);
-            const version = Number(item.version) || 0;
+            const version = item.version === undefined ? null : Number(item.version) || 0;
             const show = () => {
                 const transcript = this.nodes && this.nodes.transcript;
                 const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
                 const row = messages.find((one) => Number(one.index) === index);
-                if (row && row.role === "assistant" && (Number(row.active) || 0) !== version) {
-                    const ways = this.waysOf(row);
-                    const wanted = ways.findIndex((way) => way.version === version);
-                    if (wanted >= 0) this.turnVersion(row, wanted);
+                if (row && row.role === "assistant" && version !== null && (Number(row.active) || 0) !== version) {
+                    this.turnThere(index, String((this.view.selection && this.view.selection.thread) || ""), version);
                 }
                 const node = transcript && transcript.querySelector('[data-row="' + index + '"]');
                 if (node && typeof node.scrollIntoView === "function") {
@@ -7805,7 +7852,7 @@
             }
             this.plusThreads.add(thread);
             keep(ROOM_THREAD_KEY + character, thread);
-            return Promise.resolve(store.select(character, thread)).then(() => {
+            return this.moveTo(character, thread).then(() => {
                 setTimeout(show, 120);
                 return true;
             });
@@ -7864,7 +7911,7 @@
                 this.plusListed = Array.isArray(found.listed) ? found.listed
                     : (found.threads || []).map((id) => ({thread_id: String(id), title: ""}));
                 this.plusLoaded = character;
-                threadsAhead(this.store(), this.plusListed);
+                threadsAhead(this.store(), onePerFamily(this.plusListed, ""));
                 this.headKey = "";
                 if (this.view) this.render(this.view);
                 return true;
@@ -8669,7 +8716,12 @@
         ".ways { position: absolute; top: 0; bottom: 0; width: 36px; pointer-events: none;",
         "  display: flex; flex-direction: column; justify-content: flex-end; }",
         ".reply > .ways { left: 100%; margin-left: 6px; }",
-        ".mine > .ways { right: 100%; margin-right: 6px; }",
+        // Yours in a row: a line of words is one button tall, and the reply over it would
+        // be under a column of three.
+        ".mine > .ways { right: 100%; margin-right: 6px; width: 100px; }",
+        ".mine > .ways .versions { flex-direction: row; justify-content: flex-end; gap: 2px; }",
+        ".studio.plus .bubble.mine.has-ways { max-width: min(var(--forge-assistant-bubble, 75%), calc(100% - 110px)); }",
+        ".studio.plus .bubble.mine.has-ways[data-compare] { max-width: calc(100% - 110px); }",
         ".versions { position: sticky; bottom: 4px; display: flex; flex-direction: column; align-items: center;",
         "  gap: 4px; pointer-events: auto; font-size: 0.8em; color: var(--body-text-color-subdued, inherit); }",
         ".versions .turn { display: inline-flex; align-items: center; justify-content: center;",
@@ -8677,8 +8729,11 @@
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--button-secondary-background-fill, transparent); }",
         ".versions .turn:disabled { opacity: 0.35; cursor: default; }",
-        ".versions .count { text-align: center; line-height: 1.2; white-space: nowrap;",
-        "  font-variant-numeric: tabular-nums; }",
+        ".versions .count { text-align: center; line-height: 1.2; white-space: nowrap; font: inherit;",
+        "  font-variant-numeric: tabular-nums; min-width: 32px; min-height: 24px; padding: 0; margin: 0;",
+        "  border: 0; background: none; color: inherit; cursor: pointer; }",
+        ".versions .count:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }",
+        ".versions .count:disabled { cursor: default; opacity: 1; }",
     ].join("\n");
 
     // -- the cards' style: in the room's shadow root, the studio's, and one of each
@@ -9355,14 +9410,24 @@
             .map((one) => ({kind: one.kind === "video" ? "video" : "image", url: String(one.url)}));
     }
 
-    /** The list as the server answers it, as the sheet draws it. */
-    function threadRows(listed) {
-        return (Array.isArray(listed) ? listed : []).map((one) => ({
-            thread_id: String((one && one.thread_id) || ""), title: String((one && one.title) || ""),
-            updated: Number(one && one.updated) || 0, pinned: !!(one && one.pinned),
-            revision: one && one.revision !== undefined ? one.revision : null,
-            pictures: threadPictures(one),
-        })).filter((one) => one.thread_id);
+    /** The list as the server answers it, as the sheet draws it: a thread with its
+     *  branches is one row, standing for the one `open` where it is of them, else the one
+     *  that changed last. `members` is every thread of the row, its own last: what a
+     *  rename, a star or a delete goes through. */
+    function threadRows(listed, open) {
+        const one = (thread) => ({
+            thread_id: String(thread.thread_id || ""), title: String(thread.title || ""),
+            updated: Number(thread.updated) || 0, pinned: !!thread.pinned,
+            revision: thread.revision !== undefined ? thread.revision : null,
+        });
+        return families((Array.isArray(listed) ? listed : []).filter((thread) => thread && thread.thread_id), open)
+            .map((family) => {
+                const members = family.members.filter((thread) => thread !== family.thread)
+                    .concat([family.thread]).map(one);
+                return Object.assign(one(family.thread), {members, pictures: threadPictures(family.thread),
+                    pinned: members.some((member) => member.pinned),
+                    updated: Math.max.apply(null, members.map((member) => member.updated))});
+            });
     }
 
     /** A revision as a command is sent against it: a number, or an older file's
@@ -9593,7 +9658,9 @@
                 open.addEventListener("click", () => openRow(row));
                 words.appendChild(open);
                 const when = threadWhen(row.updated);
-                const said = [when ? "Changed " + when : "", here ? "Open now" : ""].filter(Boolean).join(" · ");
+                const many = row.members.length > 1;
+                const said = [when ? "Changed " + when : "", many ? row.members.length + " branches" : "",
+                              here ? "Open now" : ""].filter(Boolean).join(" · ");
                 if (said) words.appendChild(docMake("span", "mc-plus-thread-when", said));
                 const renaming = docButton("mc-plus-thread-rename", "Rename", "Change this thread's title");
                 renaming.setAttribute("data-act", "rename");
@@ -9604,8 +9671,10 @@
                     draw({thread: row.thread_id, act: "title"});
                 });
                 const armed = state.armed === row.thread_id;
-                const remove = docButton("mc-plus-thread-delete", armed ? "Delete? Press again" : "Delete",
-                    armed ? "Press again to delete this thread" : "Delete this thread: it asks a second press");
+                const whole = many ? "this thread and its " + row.members.length + " branches" : "this thread";
+                const remove = docButton("mc-plus-thread-delete", !armed ? "Delete"
+                    : (many ? "Delete all " + row.members.length + " branches? Press again" : "Delete? Press again"),
+                    armed ? "Press again to delete " + whole : "Delete " + whole + ": it asks a second press");
                 remove.setAttribute("data-act", "delete");
                 if (armed) remove.setAttribute("data-armed", "1");
                 remove.addEventListener("click", () => pressDelete(row));
@@ -9636,7 +9705,7 @@
             const stale = () => sheet.closed || asked !== state.asked;
             return api("/threads?character=" + encodeURIComponent(character)).then((found) => {
                 if (stale()) return false;
-                const rows = threadRows(found && found.listed);
+                const rows = threadRows(found && found.listed, roomThread());
                 // What the next open shows at once.
                 if (room.plusLoaded === character && Array.isArray(found && found.listed)) {
                     room.plusListed = found.listed;
@@ -9661,8 +9730,9 @@
             });
         };
 
-        /** What a change to `row` is sent against: the newer of the room's reading of
-         *  it -- replies are written there while the sheet is over it -- and this list's. */
+        /** What a change to `row`, or one thread of it, is sent against: the newer of the
+         *  room's reading of it -- replies are written there while the sheet is over it --
+         *  and this list's. */
         const revisionOf = (row) => {
             const conversation = room.view && room.view.conversation;
             const about = conversation && conversation.conversation;
@@ -9672,9 +9742,15 @@
             return mine;
         };
 
-        /** One of the conversation's commands on `row`'s thread, against `expected`: its
-         *  outcome when it was done, else null, its refusal said and the list read again. */
-        const send = (row, action, payload, expected) => {
+        /** `change` made to each thread of `row`, one after another, its own last: the last
+         *  outcome, or null from the first that was not done. */
+        const eachOf = (row, change) => row.members.reduce(
+            (before, member) => before.then((done) => (done ? change(member) : null)), Promise.resolve(true));
+
+        /** One of the conversation's commands on `row`'s thread -- or `thread`, another of
+         *  its branches -- against `expected`: its outcome when it was done, else null, its
+         *  refusal said and the list read again. */
+        const send = (row, action, payload, expected, thread) => {
             const store = room.store();
             if (!store || typeof store.envelope !== "function" || typeof store.send !== "function") {
                 sheet.say("The conversation is not connected yet.", "warn");
@@ -9686,7 +9762,7 @@
             // in a reading of its own.
             state.asked += 1;
             draw();
-            const envelope = store.envelope(action, {conversation: {character, thread_id: row.thread_id},
+            const envelope = store.envelope(action, {conversation: {character, thread_id: thread || row.thread_id},
                                                      expected_revision: expected, payload: payload || {}});
             const settle = () => {
                 state.busy.delete(row.thread_id);
@@ -9714,7 +9790,11 @@
             if (state.busy.has(row.thread_id)) return Promise.resolve(false);
             const wanted = !row.pinned;
             row.pinned = wanted;
-            return send(row, "set_favourite", {favourite: wanted}, null).then((outcome) => {
+            // The row's own thread is starred; every one of them loses its star.
+            const change = wanted ? send(row, "set_favourite", {favourite: true}, null)
+                : eachOf(row, (one) => (one.pinned
+                    ? send(row, "set_favourite", {favourite: false}, null, one.thread_id) : true));
+            return change.then((outcome) => {
                 if (!outcome) {
                     row.pinned = !wanted;
                     draw();
@@ -9733,14 +9813,14 @@
                 draw({thread: row.thread_id, act: "rename"});
                 return Promise.resolve(false);
             }
-            const expected = revisionToken(revisionOf(row));
-            if (!expected) {
+            if (!row.members.every((one) => revisionToken(revisionOf(one)))) {
                 sheet.say("That thread could not be read just now, so its title was not changed. Try again.",
                           "warn");
                 read();
                 return Promise.resolve(false);
             }
-            return send(row, "rename_thread", {title}, expected).then((outcome) => {
+            return eachOf(row, (one) => (one.title === title && one.thread_id !== row.thread_id ? true
+                : send(row, "rename_thread", {title}, revisionToken(revisionOf(one)), one.thread_id))).then((outcome) => {
                 // Refused: the box keeps what was typed, for another press once the list
                 // is read again.
                 if (!outcome) return false;
@@ -9774,8 +9854,7 @@
          *  room, when it was on it, goes to the next thread in the list -- the one before
          *  it when it was the last -- or to a new one when none is left. */
         const remove = (row) => {
-            const expected = revisionToken(revisionOf(row));
-            if (!expected) {
+            if (!row.members.every((one) => revisionToken(revisionOf(one)))) {
                 sheet.say("That thread could not be read just now, so it was not deleted. Try again.", "warn");
                 read();
                 return Promise.resolve(false);
@@ -9783,11 +9862,11 @@
             const at = state.rows.indexOf(row);
             const rest = state.rows.filter((one) => one !== row);
             const next = rest.length ? rest[Math.min(Math.max(at, 0), rest.length - 1)] : null;
-            const payload = {confirm_title: row.title};
             // Whether the room was on it is asked as it is sent: a reading that lands
             // meanwhile may already have moved the room off a thread that is gone.
-            const wasHere = roomThread() === row.thread_id;
-            return send(row, "delete_thread", payload, expected).then((outcome) => {
+            const wasHere = row.members.some((one) => one.thread_id === roomThread());
+            return eachOf(row, (one) => send(row, "delete_thread", {confirm_title: one.title},
+                                             revisionToken(revisionOf(one)), one.thread_id)).then((outcome) => {
                 if (!outcome) return false;
                 const was = wasHere && String(selection().character || "") === character;
                 state.rows = state.rows.filter((one) => one.thread_id !== row.thread_id);
@@ -9815,9 +9894,264 @@
         };
 
         // The room's last reading, at once: nothing to wait for while the list is read.
-        if (room.plusLoaded === character) state.rows = threadRows(room.plusListed);
+        if (room.plusLoaded === character) state.rows = threadRows(room.plusListed, roomThread());
         if (state.rows.length) draw();
         read();
+        return sheet;
+    }
+
+    // -- Branches: this conversation as a tree, on the pop-over (docs/28 §116) ------------- //
+    //
+    // 2026-12-25: "need a way to navigate all of these internal to thread branches ... a
+    // special tree / branch layout I can trigger to see all the branches and I can tap at
+    // once each node to see what message that branch spawned from". A row a stretch of
+    // messages with no parting in it, drawn under the row it goes on from, its lines and
+    // dots down the left -- the branch on screen in the accent. A tap on a row opens it: the
+    // message it branches from, marked in the tree too, its own words, and Go to this
+    // message. Read at each open and after a delete, nothing held open.
+
+    let branchesOpen = null;
+
+    /** Branches, for the thread on screen; with the message at `index`, that message's row
+     *  open. The one open already when it is. */
+    function openBranches(room, index) {
+        const sheets = sheetApi();
+        if (!sheets) {
+            logged("The pop-over did not load, so the branches cannot be shown. Reload the page.", "warn");
+            return null;
+        }
+        if (branchesOpen && !branchesOpen.closed) return branchesOpen;
+        const selection = () => (room.view && room.view.selection) || {};
+        const character = String(selection().character || "");
+        const thread = String(selection().thread || "");
+        if (!character || !thread) return null;
+        const about = (room.view.conversation && room.view.conversation.conversation) || {};
+        const state = {rows: [], threads: {}, open: "", armed: "", lapse: 0, busy: false, asked: 0};
+        const sheet = sheets.open({name: "plus-branches", title: "Branches", subtitle: String(about.title || ""),
+                                   kind: "plus"});
+        branchesOpen = sheet;
+        const note = docMake("p", "mc-plus-note mc-plus-branches-note", "Reading the branches…");
+        const list = docMake("ul", "mc-plus-branches");
+        list.setAttribute("aria-label", "This conversation’s branches");
+        sheet.body.appendChild(note);
+        sheet.body.appendChild(list);
+        const done = docButton("mc-sheet-done", "Done");
+        done.addEventListener("click", () => sheet.close("done"));
+        sheet.end.appendChild(done);
+
+        const byId = (id) => state.rows.find((row) => row.id === id) || null;
+        const speaker = (role) => (role === "user" ? "You" : character);
+        const under = (row) => state.rows.filter((one) => one.parent === row.id);
+
+        /** The lines down the left of `row`: one up to the row it goes on from, one down to
+         *  those that go on from it, and those of the rows above whose others come later;
+         *  in the accent along the branch on screen. */
+        const railsFor = (row) => {
+            const rails = docMake("span", "mc-plus-branch-rails");
+            rails.setAttribute("aria-hidden", "true");
+            const line = (kind, column, here) => {
+                const node = docMake("span", "mc-plus-branch-line " + kind + (here ? " here" : ""));
+                node.style.setProperty("--column", String(column));
+                rails.appendChild(node);
+            };
+            const at = state.rows.indexOf(row);
+            for (let one = row; one && one.parent; one = byId(one.parent)) {
+                const later = under(byId(one.parent)).filter((other) => state.rows.indexOf(other) > at);
+                const column = one.depth - 1;
+                if (one === row) {
+                    line("up", column, row.here || later.some((other) => other.here));
+                    line("across", column, row.here);
+                }
+                if (later.length) line(one === row ? "on" : "through", column, later.some((other) => other.here));
+            }
+            const next = under(row);
+            if (next.length) line("down", row.depth, next.some((other) => other.here));
+            const dot = docMake("span", "mc-plus-branch-dot");
+            dot.style.setProperty("--column", String(row.depth));
+            rails.appendChild(dot);
+            return rails;
+        };
+
+        const metaOf = (row) => {
+            const said = [];
+            if (row.now) said.push("You are here");
+            if (row.count > 1) said.push(row.count + " messages");
+            if (row.children > 1) said.push("splits into " + row.children);
+            else if (!row.children && row.version !== undefined) said.push("nothing written after it");
+            if (!row.children && threadWhen(row.updated)) said.push(threadWhen(row.updated));
+            return said.join(" · ");
+        };
+
+        /** What an open row says: the message it branches from, its own words in full, and
+         *  where to go from it. */
+        const detailsFor = (row) => {
+            const box = docMake("div", "mc-plus-branch-more");
+            const from = docMake("div", "mc-plus-branch-from");
+            if (row.from) {
+                from.appendChild(docMake("span", "mc-plus-branch-label", "Branches from"));
+                const said = docButton("mc-plus-branch-source", undefined, "Show it in the tree");
+                said.appendChild(docMake("b", "", speaker(row.from.role) + ": "));
+                said.appendChild(document.createTextNode(row.from.text || "a picture"));
+                said.addEventListener("click", () => {
+                    const node = list.querySelector('[data-row="' + row.parent + '"]');
+                    if (node) node.scrollIntoView({block: "center"});
+                });
+                from.appendChild(said);
+            } else {
+                from.appendChild(docMake("span", "mc-plus-branch-label", "The start of the conversation"));
+            }
+            box.appendChild(from);
+            // In full where its row, two lines, cannot show it.
+            if (row.role && (row.text.length > 80 || row.text.indexOf("\n") !== -1)) {
+                box.appendChild(docMake("p", "mc-plus-branch-words", row.text));
+            }
+            const acts = docMake("div", "mc-plus-branch-acts");
+            const go = docButton("mc-plus-branch-go", "Go to this message", "Show this branch, at this message");
+            go.addEventListener("click", () => {
+                if (state.busy) return;
+                sheet.close("go");
+                const to = {thread: row.thread, index: row.index};
+                if (row.version !== undefined) to.version = row.version;
+                room.goToMessage(to);
+            });
+            acts.appendChild(go);
+            if (row.only) {
+                const armed = state.armed === row.id;
+                const remove = docButton("mc-plus-branch-delete", armed ? "Delete? Press again" : "Delete this branch",
+                    armed ? "Press again to delete this branch" : "Delete this branch and everything written in "
+                        + "it alone: it asks a second press");
+                if (armed) remove.setAttribute("data-armed", "1");
+                remove.addEventListener("click", () => pressDelete(row));
+                acts.appendChild(remove);
+            }
+            box.appendChild(acts);
+            return box;
+        };
+
+        const rowFor = (row) => {
+            const open = state.open === row.id;
+            const item = docMake("li", "mc-plus-branch");
+            item.setAttribute("data-row", row.id);
+            item.style.setProperty("--depth", String(row.depth));
+            if (row.here) item.classList.add("here");
+            if (row.now) item.setAttribute("aria-current", "true");
+            if (!row.role || row.version !== undefined) item.classList.add("loose");
+            const opened = byId(state.open);
+            if (opened && opened.parent === row.id) item.classList.add("source");
+            if (open) item.classList.add("open");
+            item.appendChild(railsFor(row));
+            const body = docMake("div", "mc-plus-branch-body");
+            const head = docButton("mc-plus-branch-head", undefined);
+            head.setAttribute("aria-expanded", String(open));
+            const words = docMake("span", "mc-plus-branch-said");
+            const line = docMake("span", "mc-plus-branch-text");
+            if (row.role) line.appendChild(docMake("b", "", speaker(row.role) + ": "));
+            line.appendChild(document.createTextNode(row.text || "a picture"));
+            words.appendChild(line);
+            const meta = metaOf(row);
+            if (meta) words.appendChild(docMake("span", "mc-plus-branch-meta", meta));
+            head.appendChild(words);
+            const store = room.store();
+            threadPictures(row).forEach((one) => {
+                const still = docMake("img", "mc-plus-branch-still");
+                still.alt = "";
+                still.draggable = false;
+                still.addEventListener("error", () => still.remove());
+                head.appendChild(still);
+                const kept = threadStills.get(one.url);
+                if (kept && kept.made) still.src = kept.made;
+                else if (store) whenNear(still, () => threadStill(store, one.url).then((made) => {
+                    still.src = made;
+                }, () => still.remove()));
+            });
+            head.addEventListener("click", () => {
+                state.open = open ? "" : row.id;
+                state.armed = "";
+                draw(row.id);
+            });
+            body.appendChild(head);
+            if (open) body.appendChild(detailsFor(row));
+            item.appendChild(body);
+            return item;
+        };
+
+        const draw = (focus) => {
+            if (sheet.closed) return;
+            while (list.firstChild) list.removeChild(list.firstChild);
+            list.style.setProperty("--deepest", String(Math.max(1, ...state.rows.map((row) => row.depth))));
+            state.rows.forEach((row) => list.appendChild(rowFor(row)));
+            const target = focus && list.querySelector('[data-row="' + focus + '"] .mc-plus-branch-head');
+            if (target) target.focus({preventScroll: true});
+        };
+
+        const read = (at) => {
+            state.asked += 1;
+            const asked = state.asked;
+            const stale = () => sheet.closed || asked !== state.asked;
+            return api("/tree?character=" + encodeURIComponent(character) + "&thread="
+                       + encodeURIComponent(String(selection().thread || thread))).then((found) => {
+                if (stale()) return false;
+                state.rows = Array.isArray(found && found.rows) ? found.rows : [];
+                state.threads = (found && found.threads) || {};
+                note.textContent = state.rows.length > 1 ? "Tap a message to see where it branches from."
+                    : "This conversation has no branches yet. Edit a message of yours or Retry a reply, and "
+                        + "both ways are kept here.";
+                const begins = state.rows.filter((row) => row.here && row.index === at && row.role)[0];
+                state.open = begins ? begins.id : "";
+                draw();
+                const near = begins || state.rows.filter((row) => row.now)[0];
+                const node = near && list.querySelector('[data-row="' + near.id + '"]');
+                if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({block: "nearest"});
+                return true;
+            }, (error) => {
+                if (stale()) return false;
+                note.textContent = "";
+                sheet.say(failure(error, "The branches could not be read."), "warn");
+                return false;
+            });
+        };
+
+        const pressDelete = (row) => {
+            if (state.busy) return;
+            window.clearTimeout(state.lapse);
+            if (state.armed !== row.id) {
+                state.armed = row.id;
+                state.lapse = window.setTimeout(() => {
+                    state.armed = "";
+                    draw();
+                }, THREAD_ARM_MS);
+                draw(row.id);
+                return;
+            }
+            state.armed = "";
+            const held = state.threads[row.only] || {};
+            const store = room.store();
+            const expected = revisionToken(held.revision);
+            if (!store || typeof store.envelope !== "function" || !expected) {
+                sheet.say("That branch could not be read just now, so it was not deleted. Try again.", "warn");
+                return;
+            }
+            const wasHere = String(selection().thread || "") === row.only;
+            state.busy = true;
+            Promise.resolve(store.send(store.envelope("delete_thread", {
+                conversation: {character, thread_id: row.only}, expected_revision: expected,
+                payload: {confirm_title: String(held.title || "")}}))).then((outcome) => {
+                state.busy = false;
+                if (!outcome || !outcome.ok) {
+                    sheet.say((outcome && outcome.error && outcome.error.message) || "That could not be done.", "warn");
+                    return read(null);
+                }
+                sheet.say("That branch is deleted.");
+                room.loadPlusThreads(true);
+                const moved = wasHere && row.instead ? room.moveTo(character, row.instead) : null;
+                return Promise.resolve(moved).then(() => read(null));
+            }).catch((error) => {
+                state.busy = false;
+                sheet.say(failure(error, "That could not be done."), "warn");
+            });
+        };
+
+        read(index);
         return sheet;
     }
 
@@ -9925,7 +10259,8 @@
     function galleryAttacher(item, group, room) {
         const kind = item.kind === "video" ? "video" : "image";
         const number = Number(item.number) || 0;
-        const thread = String((group && group.thread_id) || "");
+        // A group is a thread with its branches: each item says which it came in.
+        const thread = String(item.thread || (group && group.thread_id) || "");
         const title = String((group && group.title) || "Untitled thread");
         const view = () => room.view || {};
         const here = () => {

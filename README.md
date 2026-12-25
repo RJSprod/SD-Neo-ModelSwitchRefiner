@@ -6370,39 +6370,47 @@ the panel and Conversation+ alike. **Aa** in Conversation+'s composer has its ow
 
 **A message's actions.** Tap a message in Conversation+ for its row: **Retry** and
 **Continue** on a reply (an earlier reply is carried on in a branch of its own),
-**Edit** on a message of yours, then **Branch** (a new thread of everything up to
+**Edit** on a message of yours, then **Branch** (a branch of everything up to
 it), **New thread**, **Copy**, **Delete** and **Delete from here**. The two deletes
 ask for a second press within three seconds (*Delete 2? Press again*). Branch, and
-Continue on an earlier reply, open the new thread.
+Continue on an earlier reply, open the new branch.
 
-**Edit can make a branch** (2026-12-11: "If I edit my message, then I should see a
-pop-up or something that instructs me that this could cause a branch. And if I
-agree, then a branch is created and I arrive at that new branch. The old thread
-stays as is."). Edit opens the message editor with your words and, above them,
-a note saying what each choice does. **Branch
-and send** makes a branch, sends your new words in it and takes you there;
-Cancel leaves everything as it was. Words left as they were, or no words and no
-picture, keep the editor open with the reason.
+**Edit sends your message again, and keeps what was there** (2026-12-25: "When I choose
+to send again by editing my message, I don't want the conversation that took place after
+to disapear, instead, treat it the same as if I told the LLM to 'retry'. So I should see
+that ability to switch between the different versions of the message I sent, with the same
+control to switch between them that the replies have"). Edit opens the message editor with
+your words and one way to finish, **Send again**: a reply is written to the new words, and
+your message as it was, with everything after it, is a **‹** away beside it. It is a branch
+underneath -- everything before the message, copied -- but the same conversation on screen,
+under the same title. Words left as they were, or no words and no picture, keep the editor
+open with the reason. Until then the editor had a second way, **Send here**, which deleted
+every message after yours; to delete them, press **Delete from here**. The conversation
+stays on screen all the way to the new branch, on a slow connection too: a branch this page
+has not read is drawn from what is already on it until it has (`Store.moveTo`)
+([docs/28 §116](docs/28-conversation-plus.md)).
 
-**Or Send here, in the same thread** (2026-12-14: "I don't want to always branch ...
-If i perform an edit, it should give me option to start a new branch, or delete all
-the messages after and resend the edited message in the same thread"). Beside
-**Branch and send** the editor has **Send here**, and its note says what each does:
-*Branch and send makes a new thread with everything before this message, your new
-words and a new reply; this thread stays as it is. Send here keeps this thread: the 3
-messages after this one are deleted, and a new reply is written.* Send here deletes
-every message after yours, gives yours the new words as its one version and writes the
-reply after it, in one write against the revision on screen, so an edit made after the
-thread moved in another window deletes nothing. You stay in the thread; Enter is still
-Branch and send. The thread's context window keeps pointing at the messages left
-([docs/28 §30](docs/28-conversation-plus.md)).
+**Branches** (2026-12-25: "need a way to navigate all of these internal to thread branches.
+I can think of there being a special tree / branch layout I can trigger to see all the
+branches and I can tap at once each node to see what message that branch spawned from").
+While a conversation has more than one, **Branches** and their number are in the room's top
+bar, and the *2/3* beside a message opens the same view on that message. It is the
+conversation as a tree: a row a stretch of messages with nothing parting in it, under the
+row it goes on from, with the branch on screen in the accent down to *You are here*. A tap on
+a row says the message it branches from, and marks it in the tree; shows its own words in
+full; and offers **Go to this message** and, for a branch no other shares, **Delete this
+branch**, which asks a second press. A reply's versions that nothing goes on from are there
+too, and so are a row's newest pictures. Every branch lists the ways beside a message in the
+same order, so *2/3* is the same one wherever you are. **Threads…** and the Gallery have a
+thread and its branches as one: Rename, the star and Delete go to all of them, and Delete
+says how many ([docs/28 §116](docs/28-conversation-plus.md)).
 
 **Your tools in an edit** (2026-12-25: "add the ability for me to call tools inside of
 the edit of a previous message. So if I type @f then that should start the drop down
 menu for @forge.lora"). Typing **@** in the editor opens the lists it opens in the
 composer, over its box: macros, `@forge.lora`, `@object`, `@wildcard`, `@deepvision` and
 the rest, and with `@image` or `@video` the conversation's pictures and videos. The edited
-words are then read as a new message's are, whichever way they are sent: a picture they
+words are then read as a new message's are: a picture they
 name is attached after the message's own, a file is read again, a LoRA is added, and a
 name that cannot be used is refused in the editor, nothing sent. A picture that was on the
 message only because its old words named it goes when the new ones do not. `@NAME.update`
@@ -6411,8 +6419,8 @@ and the picture notes open from the composer
 ([docs/28 §115](docs/28-conversation-plus.md)).
 
 **Retry** writes a reply again. The newest is written again where it is, and the
-one it replaced is kept behind ‹ › beside the reply (*1/2*); an earlier reply is
-written again in a branch of its own, which opens. A retried reply's macros run
+one it replaced is kept behind ‹ › beside the reply (*1/2*); so is an earlier one,
+with everything that came after it, in a branch. A retried reply's macros run
 again ([docs/28 §30](docs/28-conversation-plus.md)).
 
 **One gallery a reply** (2026-12-21: "I have only one sub component "in reply card"
@@ -6545,9 +6553,9 @@ i am navigating them in one page"). Beside a message with more than one way on -
 a reply, to the left of yours -- ‹ n/m › is always drawn at the message's foot, held at the
 view's foot down a long message (2026-12-17: "something that is always present, that does not
 require me to tap anything to see it"; "I want it to be lower on the screen. That's where my
-finger actually is"); it and a sideways swipe on the words move through them: the reply's versions, then the threads of its
-family that part from this one there (a branch keeps where it came from, `mc_plus.note_branch`,
-`forks`). Turning to a version later messages do not follow makes a branch of everything before
+finger actually is"); it and a sideways swipe on the words move through them: the reply's versions, and what the other
+branches have in its place, your message sent again among them (`mc_plus_tree.ways`). Beside yours
+the three are in a row, one line tall, so they never cover the reply above. Turning to a version later messages do not follow makes a branch of everything before
 it and that version alone, and the room goes there; a version another thread already goes on
 from opens that thread. The message you turned stays where it was on the screen, and the
 room's thread list shows a family once ([docs/28 §74](docs/28-conversation-plus.md)).

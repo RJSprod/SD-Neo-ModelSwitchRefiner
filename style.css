@@ -9927,12 +9927,6 @@
     gap: 0.5em;
 }
 
-/* A second way to finish (`also`: Conversation+'s Send here), shown only when
-   the opener asks for one, whatever a theme says of a button's display. */
-.mc-message-editor-also[hidden] {
-    display: none !important;
-}
-
 /* The buttons are a finger tall: this is the one place in the edit
    somebody has to hit something, and on a phone it is under a keyboard. */
 .mc-message-editor-action {
@@ -16679,6 +16673,163 @@ div.form > div.mc-lv-launch {
 .mc-sheet-plus .mc-plus-thread-acts button:disabled {
     cursor: default;
     opacity: 0.5;
+}
+
+/* -- Branches: a conversation as a tree, on the pop-over (docs/28 §116) --------- */
+
+.mc-sheet-plus .mc-plus-branches {
+    container-type: inline-size;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+/* A column a depth, narrower where the tree is deep: never more than a third of the row. */
+.mc-sheet-plus .mc-plus-branch {
+    --step: clamp(8px, calc(33cqw / var(--deepest, 1)), 24px);
+    position: relative;
+    display: flex;
+    padding: 0 0 6px calc(var(--depth) * var(--step) + 24px);
+}
+.mc-sheet-plus .mc-plus-branch-rails {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+/* The dot's middle is 22 px down its row and 9 px along its column. */
+.mc-sheet-plus .mc-plus-branch-line {
+    position: absolute;
+    left: calc(var(--column) * var(--step) + 8px);
+    width: 2px;
+    background: var(--border-color-primary, currentColor);
+}
+.mc-sheet-plus .mc-plus-branch-line.up { top: 0; height: 23px; }
+.mc-sheet-plus .mc-plus-branch-line.on { top: 22px; bottom: 0; }
+.mc-sheet-plus .mc-plus-branch-line.through { top: 0; bottom: 0; }
+.mc-sheet-plus .mc-plus-branch-line.down { top: 22px; bottom: 0; }
+.mc-sheet-plus .mc-plus-branch-line.across { top: 21px; width: var(--step); height: 2px; }
+.mc-sheet-plus .mc-plus-branch-line.here { z-index: 1; background: var(--color-accent, currentColor); }
+.mc-sheet-plus .mc-plus-branch-dot {
+    position: absolute;
+    z-index: 2;
+    top: 16px;
+    left: calc(var(--column) * var(--step) + 3px);
+    box-sizing: border-box;
+    width: 12px;
+    height: 12px;
+    border-radius: 999px;
+    border: 2px solid var(--body-text-color-subdued, currentColor);
+    background: var(--background-fill-primary, transparent);
+}
+.mc-sheet-plus .mc-plus-branch.loose .mc-plus-branch-dot { border-style: dashed; }
+.mc-sheet-plus .mc-plus-branch.here .mc-plus-branch-dot {
+    border-color: var(--color-accent, currentColor);
+    background: var(--color-accent, currentColor);
+}
+.mc-sheet-plus .mc-plus-branch-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--background-fill-secondary, transparent);
+}
+.mc-sheet-plus .mc-plus-branch[aria-current="true"] .mc-plus-branch-body {
+    border-color: var(--color-accent, currentColor);
+}
+/* The row the open one branches from. */
+.mc-sheet-plus .mc-plus-branch.source .mc-plus-branch-body {
+    outline: 2px solid var(--color-accent, currentColor);
+    outline-offset: -2px;
+}
+.mc-sheet-plus .mc-plus-branch-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 5px 8px;
+    font: inherit;
+    text-align: left;
+    color: inherit;
+    cursor: pointer;
+    border: 0;
+    background: none;
+}
+.mc-sheet-plus .mc-plus-branch-said {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    gap: 1px;
+    min-width: 0;
+}
+.mc-sheet-plus .mc-plus-branch-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+.mc-sheet-plus .mc-plus-branch-meta,
+.mc-sheet-plus .mc-plus-branch-label {
+    font-size: 0.85em;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-branch-still {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    margin: 0;
+    object-fit: cover;
+    object-position: 50% 25%;
+    border-radius: 6px;
+    background: var(--background-fill-primary, transparent);
+}
+.mc-sheet-plus .mc-plus-branch-still:not([src]) { visibility: hidden; }
+.mc-sheet-plus .mc-plus-branch-more {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 2px 8px 8px;
+}
+.mc-sheet-plus .mc-plus-branch-from { display: flex; flex-direction: column; gap: 2px; }
+.mc-sheet-plus .mc-plus-branch-source {
+    width: 100%;
+    margin: 0;
+    padding: 4px 8px;
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+    color: inherit;
+    cursor: pointer;
+    border: 0;
+    border-left: 3px solid var(--color-accent, currentColor);
+    background: var(--background-fill-primary, transparent);
+}
+.mc-sheet-plus .mc-plus-branch-words {
+    margin: 0;
+    max-height: 12em;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.mc-sheet-plus .mc-plus-branch-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.mc-sheet-plus .mc-plus-branch-acts button {
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--button-secondary-background-fill, transparent);
+    color: var(--button-secondary-text-color, inherit);
+    cursor: pointer;
+}
+.mc-sheet-plus .mc-plus-branch-acts .mc-plus-branch-go {
+    font-weight: 600;
+    border-color: var(--color-accent, currentColor);
+}
+.mc-sheet-plus .mc-plus-branch-delete[data-armed="1"] {
+    color: var(--color-orange-600, currentColor);
+    border-color: var(--color-orange-600, currentColor);
 }
 
 /* -- the Gallery: every picture and video of a character's Conversation+ threads,

@@ -529,3 +529,57 @@ class TestTheServersOwnEvents:
             console.log(JSON.stringify(drawn()));
         """)
         assert found["rows"][3:] == [[3, "assistant", "Another try.", False, True]]
+
+
+class TestMovingToAnotherBranch:
+    """2026-12-25: an edited message is sent again in a branch, a thread the page has not
+    read, and the conversation was gone from the screen until it had: "seems like what was
+    previously below the message disappears"."""
+
+    HERE = """
+        store.refresh(); await answer(0, before);
+        const seen = [];
+        store.subscribeState(() => { const now = store.snapshot();
+            seen.push([now.selection.thread, now.conversation ? now.conversation.messages.length : null]); });
+        const other = Object.assign({}, thread(9, ["Hi", "Hello", "Bigger", "Done"]), {
+            conversation: {character: "Ada", thread_id: "t2", revision: 9}});
+    """
+
+    def test_a_thread_not_read_yet_is_read_before_it_is_moved_to(self):
+        found = scenario(self.HERE + """
+            store.moveTo("Ada", "t2"); await settle();
+            const waiting = [store.selection.thread, drawn().rows.length];
+            await answer(1, other); await settle();
+            console.log(JSON.stringify({waiting, path: asked[1].path.split("&")[1], seen,
+                now: [store.selection.thread, drawn().rows.length]}));
+        """)
+        assert found["waiting"] == ["t1", 2] and found["path"] == "thread=t2"
+        assert found["now"] == ["t2", 4]
+        assert None not in [count for _, count in found["seen"]]
+
+    def test_one_read_before_is_moved_to_at_once(self):
+        found = scenario(self.HERE + """
+            store.moveTo("Ada", "t2"); await settle(); await answer(1, other); await settle();
+            store.moveTo("Ada", "t1");
+            console.log(JSON.stringify([store.selection.thread, drawn().rows.length]));
+        """)
+        assert found == ["t1", 2]
+
+    def test_a_reader_who_moved_elsewhere_meanwhile_stays_there(self):
+        found = scenario(self.HERE + """
+            store.moveTo("Ada", "t2"); await settle();
+            store.select("Ada", "t3"); await answer(1, other); await settle();
+            console.log(JSON.stringify(store.selection.thread));
+        """)
+        assert found == "t3"
+
+    def test_a_stand_in_is_drawn_until_the_thread_is_read_and_never_after(self):
+        found = scenario(self.HERE + """
+            store.moveTo("Ada", "t2", Object.assign({}, thread(null, ["Hi", "Hello", "Bigger"])));
+            const first = [store.selection.thread, drawn().rows.map((row) => row[2])];
+            await answer(1, other); await settle();
+            console.log(JSON.stringify({first, then: drawn().rows.map((row) => row[2]), seen}));
+        """)
+        assert found["first"] == ["t2", ["Hi", "Hello", "Bigger"]]
+        assert found["then"] == ["Hi", "Hello", "Bigger", "Done"]
+        assert None not in [count for _, count in found["seen"]]

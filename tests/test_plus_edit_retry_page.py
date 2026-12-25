@@ -3,8 +3,9 @@
 2026-12-11, the user: "For number 6, let's keep it simple. If I edit my message,
 then I should see a pop-up or something that instructs me that this could cause a
 branch. And if I agree, then a branch is created and I arrive at that new branch.
-The old thread stays as is. The new thread takes place in a new branch." And a
-reply retried: the newest written again where it is, the one it replaced kept
+The old thread stays as is. The new thread takes place in a new branch." And, 2026-12-25:
+"I don't want the conversation that took place after to disapear, instead, treat it the
+same as if I told the LLM to 'retry'." And a reply retried: the newest written again where it is, the one it replaced kept
 behind ‹ ›; an earlier one written again in a branch.
 
 The room is drawn by its real scripts against the stand-in store of
@@ -22,10 +23,8 @@ from test_llm_studio_sheet_taps_js import _launch  # noqa: E402
 from test_plus_page import FAKES, PAGE, ROOT, SCRIPTS, settle, tap  # noqa: E402
 
 EDITOR = ROOT / "javascript" / "mc_message_editor.js"
-# 2026-12-14: Send here beside Branch and send, each said before anything is sent.
-WARNING = ("Branch and send makes a new thread with everything before this message, "
-           "your new words and a new reply; this thread stays as it is. Send here keeps "
-           "this thread: the message after this one is deleted, and a new reply is written.")
+WARNING = ("Your message as it is now, and everything after it, is kept: ‹ › beside it switches "
+           "between the two.")
 
 
 @pytest.fixture(scope="module")
@@ -63,8 +62,6 @@ def editor(page):
                 warning: warning.hidden ? null : warning.textContent,
                 text: dialog.querySelector('.mc-message-editor-text').value,
                 done: dialog.querySelector('.mc-message-editor-done').textContent,
-                also: dialog.querySelector('.mc-message-editor-also').hidden ? null
-                    : dialog.querySelector('.mc-message-editor-also').textContent,
                 hint: dialog.querySelector('.mc-message-editor-hint').textContent,
                 note: dialog.querySelector('.mc-message-editor-note').textContent};
     }""")
@@ -94,7 +91,7 @@ def branch_to(page, thread):
 
 # -- Edit -------------------------------------------------------------------------- #
 
-def test_edit_says_it_makes_a_branch_before_anything_is_sent(page):
+def test_edit_says_what_was_there_is_kept_before_anything_is_sent(page):
     page.evaluate("openPlus()")
     settle(page, 120)
     tap(page, ".bubble.mine")
@@ -103,15 +100,15 @@ def test_edit_says_it_makes_a_branch_before_anything_is_sent(page):
     settle(page, 80)
     assert editor(page) == {
         "open": True, "heading": "Edit your message", "warning": WARNING, "text": "Make a cat.",
-        "done": "Branch and send", "also": "Send here",
-        "hint": "Enter is Branch and send. Shift+Enter starts a new line. Type @ for your tools.",
+        "done": "Send again",
+        "hint": "Enter is Send again. Shift+Enter starts a new line. Type @ for your tools.",
         "note": ""}
     # Nothing is sent by opening it, and the message's actions are put away.
     assert sent(page) == []
     assert page.evaluate("$$('.actions').length") == 0
 
 
-def test_branch_and_send_sends_the_new_words_and_the_room_goes_to_the_branch(page):
+def test_the_new_words_are_sent_and_the_room_goes_to_their_branch(page):
     branch_to(page, "t7")
     page.evaluate("openPlus()")
     settle(page, 120)
@@ -126,43 +123,29 @@ def test_branch_and_send_sends_the_new_words_and_the_room_goes_to_the_branch(pag
         line: $('.status .line').textContent, on: $('.threads').value,
         kept: localStorage.getItem('forge-assistant:/:plus-room-thread:Ada'),
         open: document.querySelector('dialog.mc-message-editor').open})""")
-    assert found == {"moves": [["Ada", "t7"]], "line": "Your edited message, in a branch of its own.",
+    assert found == {"moves": [["Ada", "t7"]], "line": "Sent again: ‹ › beside your message goes back to the one before.",
                      "on": "t7", "kept": "t7", "open": False}
 
 
-def test_send_here_sends_the_new_words_in_this_thread_and_the_room_stays(page):
-    """2026-12-14: "I don't want to always branch ... delete all the messages after and
-    resend the edited message in the same thread." """
+def test_until_its_branch_is_read_the_room_shows_what_came_before_and_the_new_words(page):
+    """2026-12-25: "seems like what was previously below the message disappears"."""
+    branch_to(page, "t7")
+    page.evaluate("""() => { fake.view.conversation.messages.unshift({index: 0, role: "user", text: "Hi."},
+            {index: 1, role: "assistant", text: "Hello."});
+        fake.view.conversation.messages.forEach((row, at) => { row.index = at; });
+        fake.moveTo = (character, thread, standIn) => { window.stood = standIn; return Promise.resolve(null); }; }""")
     page.evaluate("openPlus()")
     settle(page, 120)
-    tap(page, ".bubble.mine")
+    page.evaluate("$$('.bubble.mine')[1].querySelector('.text').click()")
     settle(page, 80)
     page.evaluate("$('.bubble.mine .actions .edit').click()")
     settle(page, 80)
-    type_and_press(page, "  Make a dog.  ", "also")
-    settle(page, 200)
-    assert sent(page) == [["resend_from_user", {"index": 0},
-                           {"text": "Make a dog.", "in_place": True}]]
-    found = page.evaluate("""() => ({moves: calls.filter((c) => c[0] === 'select').length,
-        line: $('.status .line').textContent, on: $('.threads').value,
-        open: document.querySelector('dialog.mc-message-editor').open})""")
-    assert found == {"moves": 0, "line": "Your edited message, sent again in this thread.",
-                     "on": "t1", "open": False}
-
-
-def test_send_here_counts_the_messages_it_deletes(page):
-    page.evaluate("""() => {
-        fake.view.conversation.messages.push({index: 2, role: "user", text: "Bigger."},
-                                             {index: 3, role: "assistant", text: "Bigger it is."});
-    }""")
-    page.evaluate("openPlus()")
-    settle(page, 120)
-    tap(page, ".bubble.mine")
-    settle(page, 80)
-    page.evaluate("$('.bubble.mine .actions .edit').click()")
-    settle(page, 80)
-    warning = editor(page)["warning"]
-    assert warning.endswith("the 3 messages after this one are deleted, and a new reply is written.")
+    type_and_press(page, "Make a dog.")
+    settle(page, 150)
+    found = page.evaluate("""() => ({thread: stood.conversation.thread_id, revision: stood.conversation.revision,
+        rows: stood.messages.map((row) => [row.index, row.text, !!row.sending])})""")
+    assert found == {"thread": "t7", "revision": None,
+                     "rows": [[0, "Hi.", False], [1, "Hello.", False], [2, "Make a dog.", True]]}
 
 
 def test_an_edit_that_changes_nothing_or_leaves_nothing_is_refused_in_the_dialog(page):
@@ -293,7 +276,7 @@ def test_retry_on_an_earlier_reply_goes_to_the_branch_it_is_written_in(page):
     found = page.evaluate("""() => ({moves: calls.filter((c) => c[0] === 'select').map((c) => c.slice(1)),
         line: $('.status .line').textContent, on: $('.threads').value})""")
     assert sent(page) == [["regenerate", {"index": 1}, {}]]
-    assert found == {"moves": [["Ada", "t8"]], "line": "Written again in a branch of its own.", "on": "t8"}
+    assert found == {"moves": [["Ada", "t8"]], "line": "Written again: ‹ › beside the reply goes back to the one before.", "on": "t8"}
 
 
 # -- a reply's versions -------------------------------------------------------------- #
@@ -400,7 +383,7 @@ def test_your_messages_ways_are_to_its_left(page):
     page.evaluate("openPlus()")
     settle(page, 120)
     page.evaluate("""() => setPlus(Object.assign({}, fake.view.conversation.plus || {on: true, jobs: {}},
-        {forks: {"0": {versions: {}, others: ["t9"]}}}))""")
+        {ways: {"0": [{own: 0, here: true}, {thread: "t9"}]}}))""")
     settle(page, 160)
     found = page.evaluate("""() => { const node = $('.bubble.mine'); const rail = node.querySelector('.versions');
         const a = node.getBoundingClientRect(); const b = rail.getBoundingClientRect();

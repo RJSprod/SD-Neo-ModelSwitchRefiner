@@ -36,6 +36,8 @@ wrote into it), each a request and its answer -- nothing is held open
                                             or ``forge`` (Forge's Save folder)
     GET    {PREFIX}/guide                   Learn's guide, ``guides/conversation-plus.md``,
                                             as written: ``{ok, text}``
+    GET    {PREFIX}/tree?character&thread   the Branches view: the thread's family as a tree
+                                            (``mc_plus_tree.tree``)
     GET    {PREFIX}/strip?character&thread  the strip over the composer: every picture and
                                             video of the thread's family, by your message
                                             (``mc_llm_media.strip``)
@@ -152,6 +154,7 @@ SAVE_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}/save"
 GUIDE_ROUTE = f"{PREFIX}/guide"
 GALLERY_ROUTE = f"{PREFIX}/gallery"
 STRIP_ROUTE = f"{PREFIX}/strip"
+TREE_ROUTE = f"{PREFIX}/tree"
 WILDCARDS_ROUTE = f"{PREFIX}/wildcards"
 OBJECTS_ROUTE = f"{PREFIX}/objects"
 OBJECT_PICTURE_ROUTE = f"{PREFIX}/objects/picture"
@@ -1132,6 +1135,23 @@ def strip(query: dict) -> tuple:
     return 200, {"ok": True, "groups": mc_llm_media.strip(key)}
 
 
+def tree(query: dict) -> tuple:
+    """The branches of a thread's family as a tree (:func:`mc_plus_tree.tree`): the
+    room's Branches view."""
+    import mc_plus_tree
+
+    try:
+        key = _key(query.get("character"), query.get("thread"))
+    except Refused as said:
+        return _error(str(said))
+    try:
+        found = mc_plus_tree.tree(key)
+    except Exception:
+        logger.warning("Model Chain: a thread's branches could not be read", exc_info=True)
+        return _error("This conversation's branches could not be read.")
+    return 200, {"ok": True, **found}
+
+
 # ------------------------------------------------------------------ the jobs --
 
 
@@ -1652,6 +1672,12 @@ def install(_demo=None, app=None) -> bool:
             return refused
         return answered(await _offload(strip, dict(request.query_params)))
 
+    async def tree_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(tree, dict(request.query_params)))
+
     async def gallery_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1826,6 +1852,7 @@ def install(_demo=None, app=None) -> bool:
                                        (GUIDE_ROUTE, guide_route, ["GET"]),
                                        (GALLERY_ROUTE, gallery_route, ["GET"]),
                                        (STRIP_ROUTE, strip_route, ["GET"]),
+                                       (TREE_ROUTE, tree_route, ["GET"]),
                                        (WILDCARDS_ROUTE, wildcards_route, ["GET"]),
                                        (OBJECTS_ROUTE, objects_route, ["GET"]),
                                        (OBJECT_PICTURE_ROUTE, object_picture_route, ["GET"]),

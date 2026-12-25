@@ -1,7 +1,7 @@
 """The @ names of an edited message, and the snapshot taken as a reply is saved.
 
 2026-12-25: "add the ability for me to call tools inside of the edit of a previous
-message." An edit sent again -- Branch and send, or Send here -- reads its new words as
+message." An edit sent again reads its new words as
 Send reads a new message's: a picture or video of the thread, a file of the objects
 folder, a LoRA, a wildcard. ``@image`` and ``@object`` were words alone in an edit until
 then. The real conversation service and store; the model is a stand-in.
@@ -33,14 +33,14 @@ def folder(store, monkeypatch):
     return found
 
 
-def edit(conversation, text, at=-1, here=True, operation_id="op-edit"):
+def edit(conversation, text, at=-1, operation_id="op-edit"):
     """Your message ``at`` of yours edited to ``text`` and sent again: the outcome, and
     the message as the thread it went to keeps it."""
     from test_conversation_service import envelope
 
     before = current(conversation)
     index = [place for place, message in enumerate(before.messages) if message.role == "user"][at]
-    payload = {"text": text, "in_place": True} if here else {"text": text}
+    payload = {"text": text}
     outcome = service.submit(envelope("resend_from_user", before, index=index, payload=payload,
                                       operation_id=operation_id))
     assert ops.drain(timeout=10)
@@ -68,63 +68,62 @@ def pictured(plus, monkeypatch):
     return model
 
 
-@pytest.mark.parametrize("here", [True, False])
 class TestAPictureNamedInAnEdit:
-    def test_it_is_attached_as_a_new_messages_is(self, plus, pictured, here):
-        outcome, message = edit(plus, "look at @image.1 again", here=here)
+    def test_it_is_attached_as_a_new_messages_is(self, plus, pictured):
+        outcome, message = edit(plus, "look at @image.1 again")
         assert outcome["ok"], outcome
         assert message.text == "look at @image.1 again"
         assert numbers(outcome, message) == [1]
         assert "image_url" in str(pictured.requests[-1].messages[-1]["content"])
 
-    def test_it_goes_after_the_messages_own_picture(self, plus, pictured, here):
-        outcome, message = edit(plus, "like @image.1", at=-2, here=here)
+    def test_it_goes_after_the_messages_own_picture(self, plus, pictured):
+        outcome, message = edit(plus, "like @image.1", at=-2)
         assert numbers(outcome, message) == [2, 1]
 
-    def test_the_messages_own_is_never_attached_twice(self, plus, pictured, here):
-        outcome, message = edit(plus, "@image.2 but better", at=-2, here=here)
+    def test_the_messages_own_is_never_attached_twice(self, plus, pictured):
+        outcome, message = edit(plus, "@image.2 but better", at=-2)
         assert numbers(outcome, message) == [2]
 
-    def test_one_the_new_words_no_longer_name_goes(self, plus, pictured, here):
+    def test_one_the_new_words_no_longer_name_goes(self, plus, pictured):
         send(plus, "compare @image.1 and @image.2", "op-4")
-        outcome, message = edit(plus, "just @image.2", here=here)
+        outcome, message = edit(plus, "just @image.2")
         assert numbers(outcome, message) == [2]
 
     def test_a_number_the_thread_has_not_given_is_refused_and_changes_nothing(
-            self, plus, pictured, here):
+            self, plus, pictured):
         before = [message.text for message in current(plus).messages]
-        outcome, _ = edit(plus, "look at @image.9", here=here)
+        outcome, _ = edit(plus, "look at @image.9")
         assert outcome["ok"] is False
         assert "@image.9" in outcome["error"]["message"]
         assert [message.text for message in current(plus).messages] == before
 
-    def test_an_objects_words_go_with_the_edited_message(self, plus, pictured, here):
-        outcome, message = edit(plus, "follow @object.manual.txt", here=here)
+    def test_an_objects_words_go_with_the_edited_message(self, plus, pictured):
+        outcome, message = edit(plus, "follow @object.manual.txt")
         assert [entry["name"] for entry in message.objects] == ["manual.txt"]
         assert "Step one: open the box." in str(pictured.requests[-1].messages[-1]["content"])
 
-    def test_an_objects_picture_is_attached_and_numbered(self, plus, pictured, here):
-        outcome, message = edit(plus, "like @object.cary.png", here=here)
+    def test_an_objects_picture_is_attached_and_numbered(self, plus, pictured):
+        outcome, message = edit(plus, "like @object.cary.png")
         # Numbered before the reply's own prompt is built, which names it.
         assert "@image.3" in str(pictured.requests[-1].messages[-1]["content"])
         assert numbers(outcome, message) == [3]
         # Edited once more, the object no longer named: its picture goes with its name.
-        if here:
-            outcome, message = edit(plus, "never mind", operation_id="op-again")
-            assert message.records == [] and message.objects == []
+        branch = ops.store_module.read(service.chats(), ops.Key(
+            character="Ada", thread_id=outcome["resulting_conversation"]["thread_id"]))[0]
+        outcome, message = edit(branch, "never mind", operation_id="op-again")
+        assert message.records == [] and message.objects == []
 
 
-@pytest.mark.parametrize("here", [True, False])
-def test_what_an_edit_adds_is_numbered_in_the_thread_it_ends_in(plus, pictured, monkeypatch, here):
+def test_what_an_edit_adds_is_numbered_in_the_thread_it_ends_in(plus, pictured, monkeypatch):
     """Said outright, as Send does: a video has no other place that numbers it before the
     reply reads it."""
     told = []
     monkeypatch.setattr(ops, "_number_media", lambda key, record, video: told.append(
         (key.thread_id, record, video)))
-    outcome, message = edit(plus, "like @object.cary.png", here=here)
+    outcome, message = edit(plus, "like @object.cary.png")
     where = outcome["resulting_conversation"]["thread_id"]
     assert told == [(where, message.image_path, False)]
-    assert (where == plus.identifier) is here
+    assert where != plus.identifier
 
 
 def test_the_settings_of_the_messages_own_picture_can_be_asked_for(plus, monkeypatch, forge):

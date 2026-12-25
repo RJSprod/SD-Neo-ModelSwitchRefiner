@@ -31,7 +31,7 @@ The room's head and its bar are one top bar over the top of the conversation. Th
 
 ### The room's head
 
-From left to right: **☰** (LLM Studio's workspaces), the character's name, the list of the room's threads, **New thread**, **⚙**, then **Threads…**, **Gallery**, **Macros…**, **Learn** and the model chip. On a narrow room the character's name is left out, so the thread list keeps its room. On a narrow room the last four move to a line of their own; the gear stays beside **New thread**.
+From left to right: **☰** (LLM Studio's workspaces), the character's name, the list of the room's threads, **New thread**, **⚙**, then **Branches** while the conversation has any, **Threads…**, **Gallery**, **Macros…**, **Learn** and the model chip. On a narrow room the character's name is left out, so the thread list keeps its room. On a narrow room the last four move to a line of their own; the gear stays beside **New thread**.
 
 - **New thread** starts a new Conversation+ thread with this character. The line under the conversation says:
 
@@ -755,11 +755,26 @@ Ask again, or name the macro.
 ### Swiping between replies and branches
 
 - Beside a message with more than one way on -- to the right of a reply, to the left of yours -- **‹**, its number ("1/3") and **›** are always shown, with nothing to tap first. They stay in view while you read down a long message. A swipe sideways on the message's words does the same as **‹ ›**; up and down still scrolls.
-- The ways are the reply's versions, then the threads of its family that part from this one there.
+- The ways are the reply's versions, and what the conversation's other branches have in the message's place, such as your message sent again. Every branch lists them in the same order.
+- The number opens **Branches** on that message.
 - A version that later messages do not follow is made a branch when you turn to it: everything before it, and that version alone. The room goes there, and your next message goes on from it.
-- A version another thread already goes on from opens that thread.
+- A version another branch already goes on from opens that branch.
 - The message you turned stays where it is on the screen while the other line is drawn under it.
-- The room's thread list shows a family of branches once: the one you are on, else the newest.
+- The room's thread list, **Threads…** and the Gallery show a thread and its branches once: the one you are on, else the newest.
+
+### Branches
+
+**Branches**, in the room's top bar with how many there are, opens a sheet titled **Branches** with the conversation as a tree. It is there while the conversation has more than one branch.
+
+> Tap a message to see where it branches from.
+
+- Each row is a stretch of messages that nothing parts from: its first message, and how many there are. The rows that go on from it are under it, one step in. The branch you are on is in the accent color, and its end says "You are here".
+- A tap on a row opens it: "Branches from" and the message it goes on from, which is marked in the tree too, then its own words in full. The first row says "The start of the conversation".
+- **Go to this message** opens that branch at that message.
+- **Delete this branch** deletes a branch that no other shares, with everything written in it alone. It asks a second press. If you were on it, the room goes to the branch beside it.
+- A version of a reply that nothing goes on from says "nothing written after it". A branch just made says:
+
+> Nothing written here yet
 
 ### The strip
 
@@ -1635,6 +1650,7 @@ The sentences of `@object.info`, `@object.info.attach` and `@forge.lora` apply t
 
 - Starred threads come first, then the newest. A box at the top, "Find a thread by its title", keeps the threads whose title holds every word typed.
 - Each row: a star, the title, when it changed ("Changed today 14:05", "yesterday", "3 Dec", "3 Dec 2025"), **Open now** on the one the room is on, **Rename** and **Delete**.
+- A thread and its branches are one row, saying how many ("3 branches"): the one the room is on, else the newest. **Rename** and **Delete** go to all of them, and Delete says so: "Delete all 3 branches? Press again". One branch alone is deleted in **Branches**.
 - Up to 2 pictures: the first from each of the 2 newest replies that made any, else one's first 2. Videos: their first frame. Never the user's attachments. An old thread shows its own while their files are still there.
 - Tap a title or the pictures to open that thread in the room.
 - The star keeps a thread at the top. Tap it again to take the star off.
@@ -1664,9 +1680,9 @@ Tap a message to show its buttons:
 
 What each does:
 
-- **Retry** writes the newest reply again in its place. The old version stays behind **‹** and **›** beside it ("1/2"). On an earlier reply, Retry writes it again in a branch. A reply written again runs its macros again.
+- **Retry** writes the newest reply again in its place. The old version stays behind **‹** and **›** beside it ("1/2"). On an earlier reply, Retry writes it again in a branch, and everything that came after stays with the old one. A reply written again runs its macros again.
 - **Continue** carries the reply on. An earlier reply is carried on in a branch.
-- **Branch** makes a new thread of everything up to and including this message, and the room goes there.
+- **Branch** makes a branch of everything up to and including this message, and the room goes there.
 - **New thread** starts a new Conversation+ thread.
 - **Copy** copies the reply or your message.
 - **Delete** deletes this message. **Delete from here** deletes it and every message after it. Both need a second press within 3 seconds: "Delete? Press again", or with a count, such as "Delete 3? Press again".
@@ -1675,28 +1691,25 @@ The room says where it went:
 
 > A branch of the thread, from that message.
 
-> Carried on in a branch of its own.
+> Carried on in a branch: ‹ › beside the reply goes back.
 
-> Written again in a branch of its own.
+> Written again: ‹ › beside the reply goes back to the one before.
 
-> Your edited message, in a branch of its own.
+> Sent again: ‹ › beside your message goes back to the one before.
 
 > Deleted.
 
-### Edit: a branch, or the same thread
+### Edit: your message sent again
 
-**Edit** on your message opens the editor titled **Edit your message**, with a note that starts:
+**Edit** on your message opens the editor titled **Edit your message**, with a note:
 
-> Branch and send makes a new thread with everything before this message, your new words and a new reply; this thread stays as it is.
+> Your message as it is now, and everything after it, is kept: ‹ › beside it switches between the two.
 
-- **Branch and send** makes the branch: everything before the message, the message with its new words and its own pictures, and a new reply. The room goes there. Enter is Branch and send.
-- **Send here** stays in this thread. Every message after yours is deleted, the note saying how many, and a new reply is written. The room says:
-
-> Your edited message, sent again in this thread.
-
+- **Send again** sends the new words, and a new reply is written to them. It is a branch: everything before the message, the message with its new words and its own pictures, and the reply. The room goes there. Enter is Send again.
+- The message as it was, and every message after it, stays. **‹** and **›** beside your message switch between them, and so does a sideways swipe on its words. To delete what came after instead, use **Delete from here**.
 - **Cancel** keeps everything as it was.
 - Typing `@` in the editor opens the same lists as in the message box, over the editor's box. The hint under it says "Type @ for your tools."
-- The new words are read as a new message's are: macros, `@forge.lora`, `@lora.compare`, `@object`, `@wildcard`, `@deepvision`, and `@image.N` and `@video.N`, which are attached after the message's own pictures. A name that cannot be used is refused in the editor, and nothing is sent or deleted.
+- The new words are read as a new message's are: macros, `@forge.lora`, `@lora.compare`, `@object`, `@wildcard`, `@deepvision`, and `@image.N` and `@video.N`, which are attached after the message's own pictures. A name that cannot be used is refused in the editor, and nothing is sent.
 - The message keeps its own pictures. One that was on it only because its old words named it goes when the new words do not.
 - An edit does not offer `.update` or `.new`: those save a macro and send nothing, so they go in a message of their own.
 
@@ -1926,7 +1939,7 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 
 ### Threads
 
-- **Edit** with **Branch and send** makes a branch, and the calls of its new reply run there.
+- **Edit** makes a branch, and the calls of its new reply run there.
 - **Retry** runs the reply's macros again.
 - A branch keeps the thread's bar settings, its picture numbers and its macros of objects.
 
@@ -2083,7 +2096,7 @@ Replies that called it keep what it made.
 
 ### What happens when I edit a message?
 
-A branch is made with your new words and a new reply. The old thread stays as it is.
+A new reply is written to your new words. Your old message and everything after it are kept, a **‹** away beside your message.
 
 ### Where are my pictures?
 

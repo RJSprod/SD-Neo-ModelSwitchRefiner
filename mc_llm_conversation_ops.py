@@ -2049,9 +2049,9 @@ def _plan_resend(store, envelope) -> dict:
     this could cause a branch. And if I agree, then a branch is created and I
     arrive at that new branch. The old thread stays as is"): the branch holds
     everything before the message, the message with these words and its own
-    pictures, and the reply written to it. With ``in_place`` as well it stays in
-    its thread (2026-12-14: "I don't want to always branch"): every message after
-    it is deleted and the reply written after it (:func:`_edited_in_place`).
+    pictures, and the reply written to it. Conversation+ shows the two as one
+    conversation with ‹ › beside the message (:mod:`mc_plus_tree`, 2026-12-25: "I don't
+    want the conversation that took place after to disapear").
     """
     from prompt_master.chat.history import USER
 
@@ -2078,8 +2078,6 @@ def _plan_resend(store, envelope) -> dict:
                                   "Your message needs words or a picture.")
         edit = _edit_planned(envelope, conversation, index, edited)
         try:
-            if envelope.payload.get("in_place"):
-                return _edited_in_place(store, envelope, index, edit)
             made, revision = _branched(store, envelope, index, edit=edit)
         finally:
             edit.let_go()
@@ -2283,53 +2281,6 @@ def _own_pictures(key: Key, message, text: str) -> list:
             continue
         found.append(SimpleNamespace(kind=kind, number=number, record=record, video=clip))
     return found
-
-
-def _edited_in_place(store, envelope, index: int, edit: _Edit) -> dict:
-    """An edited message of yours sent again in its own thread: everything after it
-    deleted, the message given these words as its one version, and the reply
-    written after it -- in one write, so the thread is never seen half done
-    (2026-12-14: "If i perform an edit, it should give me option to start a new
-    branch, or delete all the messages after and resend the edited message in the
-    same thread"). What its new words name takes the old words' place (:class:`_Edit`), and
-    its wildcards draw again, as a message sent anew does. The thread's context window
-    keeps pointing at the messages it has left (:func:`mc_llm_window.removed`)."""
-    import mc_llm_conversation_service as service
-
-    key = envelope.conversation
-    receipt = Receipt(operation_id=envelope.operation_id, action=envelope.action,
-                      issued_at=envelope.issued_at, payload_digest=envelope.digest())
-    removed = {"count": 0}
-
-    def change(conversation):
-        if not 0 <= index < len(conversation.messages):
-            raise service.Refused(service.STALE_REVISION, "That message is not there any more.")
-        removed["count"] = len(conversation.messages) - index - 1
-        conversation.truncate_after(index)
-        edit.fill(conversation.messages[index])
-        return True
-
-    committed = store_module.transaction(store, key, envelope.expected_revision, change,
-                                         receipt=receipt)
-    made = committed.conversation
-    if committed.written:
-        edit.number(key)
-    _history_used(key, edit.text)
-    if committed.written and removed["count"]:
-        try:
-            import mc_llm_window
-
-            mc_llm_window.removed(key.character, key.thread_id, index + 1, removed["count"],
-                                  len(made.messages))
-        except Exception:
-            logger.debug("Model Chain: could not keep a thread's window after an edit",
-                         exc_info=True)
-    logger.info("Model Chain: LLM conversation — an edited message is sent again in its "
-                "thread, %d message(s) after it deleted", removed["count"])
-    service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
-    return _capture(envelope, key, len(made.messages), APPEND, 0, committed.revision,
-                    list(made.messages), made.response_prefix, persisted=True,
-                    result_revision=committed.revision)
 
 
 def _branched(store, envelope, index: int, edit: _Edit | None = None):

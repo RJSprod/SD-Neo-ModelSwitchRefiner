@@ -598,7 +598,8 @@
      *  meanwhile was drawn in its place. A reply that ended was likewise gone
      *  until the snapshot with it saved arrived. */
     Store.prototype.drawnConversation = function (key) {
-        const shown = this.snapshots.get(key) || null;
+        const shown = this.snapshots.get(key)
+            || (this.standIn && this.standIn.key === key ? this.standIn.conversation : null);
         if (!shown || !Array.isArray(shown.messages)) return shown;
         const sent = this.sent.get(key);
         const pending = sent && !holdsSent(shown, sent) ? sent : null;
@@ -1322,13 +1323,16 @@
     // -- snapshots --------------------------------------------------------- //
 
     Store.prototype.refresh = function () {
-        const character = this.selection.character;
-        const thread = this.selection.thread;
-        const epoch = this.selection.epoch;
+        return this.readThread(this.selection.character, this.selection.thread, this.selection.epoch);
+    };
+
+    /** One thread's snapshot asked for and kept: the selected one's with its `epoch`, or
+     *  another's with none, which is drawn nowhere until it is selected (`moveTo`). */
+    Store.prototype.readThread = function (character, thread, epoch) {
         if (!character || !thread) return Promise.resolve(null);
         const path = "/snapshot?character=" + encodeURIComponent(character)
             + "&thread=" + encodeURIComponent(thread)
-            + "&selection_epoch=" + encodeURIComponent(epoch);
+            + "&selection_epoch=" + encodeURIComponent(epoch || "");
         // What the snapshot can know of is what had happened by the time it was
         // asked for, so that is the time it is kept with (`failureFor`).
         const asked = Date.now();
@@ -1468,6 +1472,19 @@
         this.clearUnread();
         this.announce();
         return this.refresh();
+    };
+
+    /** `select`, with the conversation never leaving the screen on the way (2026-12-25): a
+     *  thread this page has not read shows `standIn` until it has -- a conversation as the
+     *  caller knows it will be -- or, with none, is read first and moved to then, unless
+     *  the reader has moved elsewhere meanwhile. */
+    Store.prototype.moveTo = function (character, thread, standIn) {
+        const key = conversationKey(String(character || ""), String(thread || ""));
+        if (standIn && !this.snapshots.get(key)) this.standIn = {key, conversation: standIn};
+        if (standIn || this.snapshots.get(key)) return this.select(character, thread);
+        const from = this.selection.epoch;
+        return this.readThread(String(character || ""), String(thread || ""), "").then((found) => (
+            this.selection.epoch === from ? this.select(character, thread) : found));
     };
 
     // -- drafts ------------------------------------------------------------ //

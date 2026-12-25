@@ -974,3 +974,45 @@ def test_the_find_box_stays_at_the_top_and_the_marks_are_in_the_accent(page):
     assert found["ground"] == "rgb(1, 2, 3)", "what scrolls under it is hidden by the sheet's own ground"
     assert found["starred"] == "rgb(4, 5, 6)" != found["unstarred"]
     assert found["here"] == "rgb(4, 5, 6)", "the thread the room is on is marked in the accent"
+
+
+# -- a thread and its branches, one row (docs/28 §116) ------------------------------------ #
+
+def branched():
+    """Cats has two branches, one of them starred and the one the room is on not the newest."""
+    return rows(t1={"updated": NOW - 3 * DAYS}) + [
+        {"thread_id": "t7", "title": "Cats", "updated": NOW - 30, "pinned": True, "revision": 9, "family": "t1"},
+        {"thread_id": "t8", "title": "Cats (branch)", "updated": NOW - DAYS, "pinned": False, "revision": 3,
+         "family": "t1"}]
+
+
+def test_a_thread_with_its_branches_is_one_row_for_the_one_the_room_is_on(page):
+    opened(page, branched())
+    listed = page.evaluate(LIST)
+    assert [(row["thread"], row["title"], row["star"]) for row in listed] == [
+        ("t1", "Cats", "true"), ("t3", "Birds", "true"), ("t5", "Fish market", "false"),
+        ("t6", "Fish soup", "false")]
+    assert listed[0]["when"] == "Changed " + when(NOW - 30) + " · 3 branches · Open now"
+
+
+def test_a_rename_a_star_off_and_a_delete_go_to_every_branch(page):
+    opened(page, branched())
+    press(page, "t1", "star")
+    assert [entry[:1] + [entry[2]] for entry in sent(page)] == [["set_favourite", {"favourite": False}]]
+    assert page.evaluate("server.rows.filter((row) => row.pinned).map((row) => row.thread_id)") == ["t3"]
+    press(page, "t1", "rename")
+    page.evaluate(f"""() => {{ const box = {LAYER}.querySelector('.mc-plus-thread-title');
+        box.value = "Kittens"; box.dispatchEvent(new Event('input', {{bubbles: true}}));
+        {LAYER}.querySelector('.mc-plus-thread-save').click(); }}""")
+    settle(page, 200)
+    assert page.evaluate("server.rows.filter((row) => row.title === 'Kittens').map((row) => row.thread_id).sort()") \
+        == ["t1", "t7", "t8"]
+    press(page, "t1", "delete")
+    assert page.evaluate(LIST)[-1]["remove"] == "Delete"
+    assert "Delete all 3 branches? Press again" in [row["remove"] for row in page.evaluate(LIST)]
+    press(page, "t1", "delete")
+    settle(page, 250)
+    assert page.evaluate("server.rows.map((row) => row.thread_id).sort()") == ["t3", "t5", "t6"]
+    assert "t1" not in [row["thread"] for row in page.evaluate(LIST)]
+    # The room was on one of them: it goes on to a thread that is left.
+    assert page.evaluate("fake.view.selection.thread") in ("t3", "t5", "t6")

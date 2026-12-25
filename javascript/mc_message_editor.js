@@ -42,7 +42,7 @@
 // ----------------------------------
 //   window.mcMessageEditor.open({title, text, placeholder, done, cancel,
 //                                picture, textSize, warning, doneLabel,
-//                                doneTitle, also, hint, tools})
+//                                doneTitle, hint, tools})
 //
 // `picture` is the message's picture, shown above the words (2026-12-06:
 // "add the attached image to the edit pop up when i edit a message i
@@ -57,17 +57,9 @@
 //
 // `warning` is a line over the words saying what Done will do when it is more
 // than a change of words, and `doneLabel` and `doneTitle` name Done for it:
-// Conversation+'s Edit makes a branch (2026-12-11: "If I edit my message, then
-// I should see a pop-up or something that instructs me that this could cause
-// a branch. And if I agree, then a branch is created and I arrive at that new
-// branch"), and its Done is "Branch and send". The hint under the box names
-// the same word. Left out, the dialog is as it always was.
-//
-// `also` is a second way to finish, `{label, title, done(text)}`, drawn before
-// Done and answered as Done is; Enter stays Done. Conversation+'s Edit offers
-// Send here beside Branch and send (2026-12-14: "it should give me option to
-// start a new branch, or delete all the messages after and resend the edited
-// message in the same thread"). Left out, there is no second button.
+// Conversation+'s Edit sends the message again and keeps what was there
+// (2026-12-25), and its Done is "Send again". The hint under the box names the
+// same word. Left out, the dialog is as it always was.
 //
 // `tools(box, dialog)` is called once the dialog shows, with its text box and
 // itself, and answers `{close}`, called as the dialog goes: Conversation+'s @
@@ -164,10 +156,7 @@
         // told it was given up -- its Done can no longer come.
         if (this.shown && this.request) this.giveUp();
         this.dropTools();
-        const also = options.also && typeof options.also.done === "function"
-            ? options.also : null;
-        this.request = {done: options.done, cancel: options.cancel,
-                        also: also ? also.done : null};
+        this.request = {done: options.done, cancel: options.cancel};
         const c = this.controls;
         c.heading.textContent = options.title || "Edit message";
         c.text.value = String(options.text === undefined || options.text === null
@@ -182,9 +171,6 @@
         c.done.title = String(options.doneTitle || "Replace the message with these words");
         c.hint.textContent = "Enter is " + label + ". Shift+Enter starts a new line."
             + (options.hint ? " " + options.hint : "");
-        c.also.hidden = !also;
-        c.also.textContent = also ? String(also.label || "") : "";
-        c.also.title = also ? String(also.title || "") : "";
         this.setTextSize(options.textSize);
         this.showPicture(options.picture);
         this.note("", "info");
@@ -242,13 +228,11 @@
     /** Done. The words go to whoever asked, and the dialog waits for the
      *  answer with Done greyed out: `{ok: false, message}` keeps it open and
      *  says why under the box; anything else closes it. */
-    Editor.prototype.done = function (also) {
+    Editor.prototype.done = function () {
         if (!this.shown || this.busy) return Promise.resolve(false);
         const request = this.request;
         const text = this.controls.text.value;
-        // The second way to finish, when the opener gave one (`also`).
-        const finish = request && (also ? request.also : request.done);
-        if (also && typeof finish !== "function") return Promise.resolve(false);
+        const finish = request && request.done;
         this.setBusy(true);
         this.note("", "info");
         let answer;
@@ -360,7 +344,6 @@
         this.busy = !!on;
         const c = this.controls;
         if (c.done) c.done.disabled = this.busy;
-        if (c.also) c.also.disabled = this.busy;
         if (this.dialog) this.dialog.dataset.busy = String(this.busy);
     };
 
@@ -515,14 +498,9 @@
                               "Cancel", "Keep the message as it was");
         const done = button("mc-message-editor-action mc-message-editor-done",
                             "Done", "Replace the message with these words");
-        // A second way to finish (`also`), between them; hidden unless asked for.
-        const also = button("mc-message-editor-action mc-message-editor-also", "", "");
-        also.hidden = true;
         cancel.addEventListener("click", () => this.cancel());
-        also.addEventListener("click", () => this.done(true));
         done.addEventListener("click", () => this.done());
         foot.appendChild(cancel);
-        foot.appendChild(also);
         foot.appendChild(done);
         sheet.appendChild(foot);
 
@@ -541,7 +519,7 @@
             this.cancel();
         });
 
-        Object.assign(c, {heading, warning, figure, picture, text, hint, note, cancel, also, done});
+        Object.assign(c, {heading, warning, figure, picture, text, hint, note, cancel, done});
         document.body.appendChild(dialog);
         this.dialog = dialog;
     };
