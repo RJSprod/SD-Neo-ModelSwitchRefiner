@@ -97,8 +97,8 @@ class TestTheFamilyPager:
 
     def test_a_version_with_a_thread_of_its_own_opens_that_thread(self, page):
         page.evaluate(THREE)
-        page.evaluate("""() => { fake.view.conversation.plus.forks = {"1": {versions: {"1": "t8"},
-            others: ["t9"]}}; }""")
+        page.evaluate("""() => { fake.view.conversation.plus.ways = {"1": [{own: 0, here: true},
+            {own: 1, thread: "t8"}, {own: 2}, {thread: "t9"}]}; }""")
         page.evaluate("openPlus()")
         settle(page, 120)
         assert versions(page)[1] == {"count": "1/4", "back": False, "next": True, "label": "Way 1 of 4"}
@@ -106,6 +106,50 @@ class TestTheFamilyPager:
         settle(page, 200)
         assert selected(page)[-1] == ["Ada", "t8"]
         assert sent(page) == []
+
+    def test_a_version_only_another_branch_has_is_turned_to_there(self, page):
+        """2026-12-25: every branch lists the same ways, so one can be a version of another
+        thread's reply that the thread does not show."""
+        page.evaluate("""() => { fake.view.conversation.plus.ways = {"1": [{thread: "t8", version: 0},
+            {own: 0, here: true}]};
+            window.threads = {t8: {conversation: {character: "Ada", thread_id: "t8", title: "Cats", revision: 3},
+                messages: [{index: 0, role: "user", text: "Make a cat."},
+                           {index: 1, role: "assistant", text: "Two.", versions: ["One.", "Two."], active: 1}],
+                threads: [], plus: {on: true, ways: {"1": [{own: 0}, {own: 1, here: true}]}}}}; }""")
+        page.evaluate("openPlus()")
+        settle(page, 120)
+        page.evaluate("$('.bubble.reply .versions .back').click()")
+        settle(page, 350)
+        assert selected(page)[-1] == ["Ada", "t8"]
+        assert sent(page) == [["select_version", {"index": 1, "version": 0}, {}]]
+
+    def test_your_message_turns_as_a_reply_does_its_ways_beside_it_in_a_row(self, page):
+        """2026-12-25: "with the same control to switch between them that the replies have,
+        but instead for the message I sent"."""
+        page.evaluate("""() => { fake.view.conversation.plus.ways = {"0": [{thread: "t8"}, {own: 0, here: true}]}; }""")
+        page.evaluate("openPlus()")
+        settle(page, 120)
+        assert versions(page)[0] == {"count": "2/2", "back": True, "next": False, "label": "Way 2 of 2"}
+        box = page.evaluate("""() => { const node = $('.bubble.mine').getBoundingClientRect();
+            const rail = $('.bubble.mine .versions').getBoundingClientRect();
+            const t = $('.transcript').getBoundingClientRect();
+            return {left: rail.right <= node.left, tall: rail.height <= 34, inside: rail.left >= t.left}; }""")
+        assert box == {"left": True, "tall": True, "inside": True}
+        page.evaluate("$('.bubble.mine .versions .back').click()")
+        settle(page, 200)
+        assert selected(page)[-1] == ["Ada", "t8"]
+
+    def test_a_branch_made_elsewhere_shows_with_no_new_revision(self, page):
+        page.evaluate("openPlus()")
+        settle(page, 120)
+        assert versions(page) == [None, None]
+        page.evaluate("""() => { fake.view.conversation.plus = {on: true, branches: 2,
+            ways: {"0": [{thread: "t8"}, {own: 0, here: true}]}}; fake.announce(); }""")
+        settle(page, 80)
+        assert versions(page)[0]["count"] == "2/2"
+        page.evaluate("() => { fake.view.conversation.plus = {on: true, branches: 1, ways: {}}; fake.announce(); }")
+        settle(page, 80)
+        assert versions(page) == [None, None]
 
     def test_a_version_later_messages_do_not_follow_is_made_a_branch(self, page):
         page.evaluate(THREE)

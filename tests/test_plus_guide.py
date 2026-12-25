@@ -57,7 +57,7 @@ LABELS = (
     ("room", "💾 Save"), ("room", "Changed: "), ("room", "Hide controls"),
     # A tapped message, Edit's branch, and the room's text sizes.
     ("room", "Continue"), ("room", "Branch"), ("room", "Copy"), ("room", "Delete from here"),
-    ("room", "Retry"), ("room", "Branch and send"), ("room", "Aa"),
+    ("room", "Retry"), ("room", "Send again"), ("room", "Branches"), ("room", "Aa"),
     # The Gallery.
     ("room", "Gallery"), ("room", "Per row"), ("room", "Open thread"), ("room", "Clip"),
     # Threads…: the room's threads, found, opened, starred, renamed and deleted.
@@ -220,7 +220,7 @@ class TestWhatTheGuideSays:
                       "What Ada saw", "brings its prompt along", "Tap a message", "second press",
                       "Settings → **WanGP**", "never sees the others", "*3 of 17*",
                       "Swipe a reply sideways", "**Go to message**", "same seed",
-                      "**Shift + ← →**", "a thread at a time", "makes a branch",
+                      "**Shift + ← →**", "a thread at a time", "every way this conversation went",
                       "**Model Chain: Forge Assistant**", "have no names under them",
                       "starred threads first", "needs a second press",
                       "the character you are talking to", "in its own voice", "words only"):
@@ -271,7 +271,7 @@ class TestWhatTheGuideSays:
         # And for MOSS Ref macros, and @lora.compare (2026-12-22). And for the pictures in
         # Threads… and a video of someone in a picture (2026-12-23). And for a card that
         # says the conversation filled the model's context (2026-12-24).
-        assert len(GUIDE.split()) < 7500
+        assert len(GUIDE.split()) < 7600
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

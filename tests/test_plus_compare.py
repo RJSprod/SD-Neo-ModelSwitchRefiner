@@ -855,12 +855,15 @@ class TestKept:
         macro("moss.third", family="moss", loras=weights(wide=1.0))
         ask(plus, monkeypatch, "@lora.compare @moss.photo @moss.city")
         Model(monkeypatch, reply="ok")
-        run("resend_from_user", current(plus), index=2, operation_id="op-e1",
-            payload={"text": "@lora.compare @moss.photo @moss.third", "in_place": True})
-        assert yours(plus).compare["b"]["word"] == "@moss.third"
-        run("resend_from_user", current(plus), index=2, operation_id="op-e2",
-            payload={"text": "never mind", "in_place": True})
-        assert yours(plus).compare is None
+
+        def edited(text, operation_id):
+            made = run("resend_from_user", current(plus), index=2, operation_id=operation_id,
+                       payload={"text": text})["resulting_conversation"]["thread_id"]
+            return service.store_module.read(service.chats(), type(key_of(plus))(
+                character="Ada", thread_id=made))[0].messages[2]
+
+        assert edited("@lora.compare @moss.photo @moss.third", "op-e1").compare["b"]["word"] == "@moss.third"
+        assert edited("never mind", "op-e2").compare is None
 
     def test_an_edit_in_a_branch_compares_too_its_pictures_with_it(self, plus, photo, city, monkeypatch,
                                                                     forge):

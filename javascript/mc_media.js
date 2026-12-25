@@ -522,11 +522,12 @@ window.mcMedia = window.mcMedia || (function () {
 
     /** Where the list is drawn: beside the box, or -- `fixed`, for a box in a
      *  container that clips (Gradio writes `overflow: hidden` on a text box's
-     *  block) -- on the page's body, placed over the box by its rect. */
+     *  block) -- on the page's body, or in `holder` (a modal dialog, which has the rest of
+     *  the page out of reach), placed over the box by its rect. */
     List.prototype.holder = function () {
-        if (this.options.fixed) return this.doc.body || this.doc.documentElement;
         const given = typeof this.options.holder === "function" ? this.options.holder() : null;
-        return given || this.box.parentNode;
+        if (given) return given;
+        return this.options.fixed ? this.doc.body || this.doc.documentElement : this.box.parentNode;
     };
 
     /** A fixed list placed over its box, as wide as it, inside the window. */
@@ -712,13 +713,15 @@ window.mcMedia = window.mcMedia || (function () {
         });
         const foot = this.foot;
         while (foot.firstChild) foot.removeChild(foot.firstChild);
-        if (this.found && this.found.word !== "image") {
+        // `library: false`: their sheets would open under the dialog the box is in.
+        const libraries = this.options.library !== false;
+        if (libraries && this.found && this.found.word !== "image") {
             const library = make(doc, "button", CLASS + "-library", "Video descriptions…");
             library.type = "button";
             library.setAttribute("data-library", "");
             foot.appendChild(library);
         }
-        if (this.found && this.found.word !== "video") {
+        if (libraries && this.found && this.found.word !== "video") {
             const notes = make(doc, "button", CLASS + "-library", "Picture notes…");
             notes.type = "button";
             notes.setAttribute("data-library", "notes");
@@ -1227,6 +1230,8 @@ window.mcMedia = window.mcMedia || (function () {
         this.bar = null;
         this.foot = null;
         this.watching = false;
+        // The box may be given a list again: the message editor's is one box for every edit.
+        attached.delete(this.box);
     };
 
     const attached = new WeakMap();

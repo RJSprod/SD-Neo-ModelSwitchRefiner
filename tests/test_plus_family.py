@@ -4,9 +4,9 @@ The user, 2026-12-17: "set it to 3, and i get back the three replies, and i resp
 of them. Like, those response could exist as branches in the same conversation view. Even
 though they are really different threads, i am navigating them in one page."
 
-A branch keeps where it came from; a thread's snapshot says, at each message where a
-thread of its family parts from it, which thread goes on from each of that message's
-versions and which part with words of their own.
+A branch keeps where it came from; a thread's snapshot says, at each message that goes more
+than one way in its family, which they are (``mc_plus_tree``, whose own tests are in
+``test_plus_tree.py``).
 """
 
 from __future__ import annotations
@@ -63,26 +63,20 @@ class TestABranchKeepsItsPlace:
         shown = counted(plus, monkeypatch)
         index = len(shown.messages) - 1
         one = branch(plus, index, version=1, operation_id="op-b1")
-        forks = snapshot(plus)["plus"]["forks"]
-        assert forks == {str(index): {"versions": {"1": one}, "others": []}}
+        assert snapshot(plus)["plus"]["ways"] == {str(index): [
+            {"own": 0}, {"own": 1, "thread": one}, {"own": 2, "here": True}]}
 
-    def test_from_the_branch_the_thread_it_came_from_parts_at_the_same_reply(self, plus,
-                                                                            monkeypatch):
-        shown = counted(plus, monkeypatch)
-        index = len(shown.messages) - 1
-        one = branch(plus, index, version=1, operation_id="op-b1")
-        found = mc_plus.forks(service.Key(character=plus.character, thread_id=one))
-        assert found == {index: [plus.identifier]}
-
-    def test_a_branch_through_a_message_parts_after_it(self, plus, monkeypatch):
+    def test_a_branch_through_a_message_parts_from_nothing_until_it_is_written_in(self, plus,
+                                                                                  monkeypatch):
         counted(plus, monkeypatch, count=1)
-        made = branch(plus, 0)
-        assert mc_plus.forks(key_of(plus)) == {1: [made]}
+        branch(plus, 0)
+        found = snapshot(plus)["plus"]
+        assert found["ways"] == {} and found["branches"] == 2
 
     def test_a_plain_thread_has_no_family(self, thread, monkeypatch):
         mc_plus.set_state(key_of(thread), on=False)
         made = branch(thread, 0)
-        assert mc_plus.forks(key_of(thread)) == {}
+        assert mc_plus.family(key_of(thread)) == [thread.identifier]
         assert "branch_of" not in (mc_plus._read()["threads"].get(
             mc_plus.thread_key(thread.character, made)) or {})
 

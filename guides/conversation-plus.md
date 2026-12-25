@@ -653,6 +653,7 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 - Each shows up to two pictures its newest replies made, never ones you attached.
 - Tap a title or its pictures to open that thread. The one you are on says
   **Open now**.
+- A thread and its branches are one row. Rename and Delete go to all of them.
 - The **star** keeps a thread at the top. Tap it again to take the star off.
 - **Rename** changes a title right there. **Enter** saves it, and **Escape**
   keeps the old one.
@@ -666,12 +667,16 @@ alone: it saves a new macro of yours, and nothing goes to the model.
   thread, Copy, Delete and Delete from here. Yours has Edit and the same, without
   Retry and Continue. The two deletes need a second press.
 - **Retry** writes the newest reply again, in its place. **‹ ›** beside it turns
-  between the old and the new. On an earlier reply, Retry makes a branch.
+  between the old and the new. An earlier reply keeps what came after it too.
 - A reply written again runs its macros again.
-- **Edit** your message to change its words. A note says what each choice does.
-  **Branch and send** makes a new thread with your new words and a new reply.
-  The old thread stays as it is. **Send here** keeps you in this thread. It deletes
-  every message after yours, then sends your new words.
+- **Edit** your message to change its words, then **Send again**. You get a new
+  reply. Your old message, and all that came after it, is kept: **‹ ›** beside
+  your message switches between them.
+- **Branches** shows every way this conversation went, as a tree. Tap a message
+  to see where it branches from, then **Go to this message**. The number beside
+  **‹ ›** opens it too.
+- **Delete this branch** removes one way and leaves the others.
+- Typing **@** works in an edit too: your macros, LoRAs, files and pictures.
 
 ## How your character writes
 

@@ -938,7 +938,7 @@ def test_continue_on_an_earlier_reply_goes_to_the_branch_it_is_carried_on_in(pag
         line: $('.status .line').textContent, on: $('.threads').value,
         kept: localStorage.getItem('forge-assistant:/:plus-room-thread:Ada')})""")
     assert found == {"sent": [["continue", {"index": 1}]], "moves": [["Ada", "t8"]],
-                     "line": "Carried on in a branch of its own.", "on": "t8", "kept": "t8"}
+                     "line": "Carried on in a branch: ‹ › beside the reply goes back.", "on": "t8", "kept": "t8"}
 
 
 def test_delete_and_delete_from_here_ask_for_a_second_press(page):

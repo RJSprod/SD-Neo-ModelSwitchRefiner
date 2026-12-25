@@ -7207,3 +7207,97 @@ context was full before the call was finished -- and the card was not open. `til
 `error` in an ended tile's state, `fillTile` writes it under *Nothing made* (`.strip-why`) and in the
 tile's title; a frame under 160 px has it in the title alone.
 `tests/test_plus_row_first_page.py`.
+
+## 115. The @ lists in an edit (2026-12-25)
+
+> "Let's add the ability for me to call tools inside of the edit of a previous message. So if I
+> type @f then that should start the drop down menu for @forge.lora"
+
+Edit's dialog is modal: it is in the browser's top layer and everything outside it is inert, the
+room's @ list and `mc_media.js`'s list on the body among it. And the server read an edit's macros,
+wildcards, LoRAs and compare, but `@image.N`, `@video.N` and `@object` in it were words.
+
+- **One list, two boxes.** The room's list is drawn for a *box* (`{input, list, at, rows, index,
+  title, editing}`): the composer's (`atRoom`) or the editor's (`editTools`). Every method of it takes
+  the box. The editor's list is in a shadow root inside the dialog, `position: fixed` over its text
+  box (`box.place`, in the visual viewport); `mc_media.js`'s `attach` takes a `holder` with `fixed`, and
+  `library: false` leaves out what would open a sheet under the dialog. `detach` lets the box be given a
+  list again: the message editor is one box for every edit.
+- **`mc_message_editor.js`** gains `tools(box, dialog)`, answering `{close}`, and `hint`. It knows
+  nothing of what they are. The list's keys are taken on the dialog's capture phase, before its Enter
+  and Escape.
+- **What an edit is not offered:** `.update` and `.new`, which save and send nothing, and
+  **Wildcards…**.
+- **What the lists are asked with:** `editing`, the message's place, so `/plus/loras` and
+  `/plus/attached` read the thread up to it (`mc_plus_api._up_to`), as Send does.
+- **The server** (`mc_llm_conversation_ops._edit_planned`, `_Edit`): both ways of sending an edit read
+  the new words through the functions Send uses, everything refused before anything is written, and one
+  `fill` gives the message what they bring in the write that saves it. Its own pictures stay
+  (`_own_pictures`), but one named by the old words and not the new goes, and an object's comes again
+  with its name or not at all. What was added is numbered in the thread the message ended in.
+
+The Forge Assistant's panel and LLM Studio edit words in place and send nothing: unchanged.
+
+Checks: `tests/test_plus_edit_tools.py`, `tests/test_plus_edit_tools_page.py`.
+
+## 116. Your message sent again, kept both ways; Branches (2026-12-25)
+
+> "When I choose to send again by editing my message, I don't want the conversation that took place
+> after to disapear, instead, treat it the same as if I told the LLM to "retry". So I should see that
+> ability to switch between the different versions of the message I sent, with the same control to
+> switch between them that the replies have, but instead for the message I sent."
+>
+> "Also need a way to navigate all of these internal to thread branches. I can think of there being a
+> special tree / branch layout I can trigger to see all the branches and I can tap at once each node to
+> see what message that branch spawned from"
+
+**Send here is gone** (§30): it deleted every message after yours, which is what the user saw. Edit has
+one way to finish, **Send again**, a branch as Branch and send was. A page loaded before the update may
+still send `in_place`; the server takes it and makes a branch. `Delete from here` deletes on purpose.
+
+**One tree** (`mc_plus_tree`). The storage is as it was -- a branch is a thread, `branch_of` says where
+it came from (§74) -- but where the family parts is read from its messages now, not worked out from how
+much each copied (`mc_plus.forks`, `_shared`, removed):
+
+- `_line` reads a thread as its messages' versions, each known by a hash of its words and pictures; a
+  thread's file is parsed again only once it has changed (`FileMemo`). `_grown` puts the family's
+  threads into one tree, the oldest first. A reply's versions that nothing goes on from are nodes too.
+- **What is not a difference.** A result line is written into a reply after a branch copied it, and is
+  left out of the hash. A call can be written again too (the refine pass): in the part a branch copied,
+  two replies that differ in their calls alone are the same message. Past it they are two, as a Retry
+  that says the same words with another prompt is.
+- `ways`, in the snapshot's `plus` as `ways` and `branches`: at each message with more than one, all of
+  them, **in one order from every branch**, which `versions`/`others` was not (the branch on screen was
+  always the first). A way is `{here}`, or where to go: `thread`, with `version` when that thread has it
+  and shows another; `own` is its place among this message's own versions.
+- `tree`, `GET …/plus/tree`: the Branches view's rows.
+
+**The room.** `waysOf` reads `ways`; `turnThere` turns to a version of the branch gone to. A branch made
+or deleted elsewhere in the family is no new revision of the thread on screen, and the studio draws a
+bubble again only for one, so `paintWays` paints ‹ n/m › whenever `ways` changes: the first run on the
+real service showed 2/2 where there were three. Beside yours the control is a row one line tall; in a
+column it covered the foot of the reply above.
+
+**Nothing leaves the screen on the way.** A branch the page had not read was drawn as nothing until its
+snapshot came: 0.6 s with 0.3 s added each way. `Store.moveTo` reads such a thread before it is
+selected, or draws a stand-in at once: an edit's is the messages before it and the new words
+(`editedAhead`).
+
+**Branches** (`openBranches`, the pop-over `plus-branches`). A row is a stretch of messages with no
+parting in it. The lines and dots are drawn by CSS from each row's depth, a column 24 px wide or a third
+of the row shared out where the tree is deep. A tap opens a row: `from`, the message it goes on from,
+whose row is outlined. **Delete this branch** is there for a row one thread alone shows (`only`), and the
+room goes to the one that read as it did furthest down (`instead`).
+
+**A family is one thread wherever threads are listed.** A Conversation+ branch keeps its thread's title
+(LLM Studio's own is still named *(branch)*). Threads… is a row a family, and its Rename, star and Delete
+go through its members one at a time, its own last. The Gallery is a group a family, each item with its
+own `thread`. A thread deleted from the middle hands its branches to the one it came from
+(`mc_plus._closed_up`). And since every edit now goes to a branch, `last_run` and `newest_made` read the
+runs of the replies it copied: `@NAME.update`, `seed="same"` and "what seed was that?" would otherwise
+have found none.
+
+Checks: `tests/test_plus_tree.py`, `tests/test_plus_branches_page.py`, and tests added to
+`tests/test_plus_family_page.py`, `tests/test_plus_threads_page.py` and
+`tests/test_assistant_sticks_js.py`. The whole of it was run on the real service behind the real room
+with a stand-in model, every frame recorded, with and without lag.

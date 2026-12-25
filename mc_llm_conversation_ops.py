@@ -2049,9 +2049,9 @@ def _plan_resend(store, envelope) -> dict:
     this could cause a branch. And if I agree, then a branch is created and I
     arrive at that new branch. The old thread stays as is"): the branch holds
     everything before the message, the message with these words and its own
-    pictures, and the reply written to it. With ``in_place`` as well it stays in
-    its thread (2026-12-14: "I don't want to always branch"): every message after
-    it is deleted and the reply written after it (:func:`_edited_in_place`).
+    pictures, and the reply written to it. Conversation+ shows the two as one
+    conversation with ‹ › beside the message (:mod:`mc_plus_tree`, 2026-12-25: "I don't
+    want the conversation that took place after to disapear").
     """
     from prompt_master.chat.history import USER
 
@@ -2076,24 +2076,13 @@ def _plan_resend(store, envelope) -> dict:
         if not edited and not conversation.messages[index].attached:
             raise service.Refused(service.INVALID_INPUT,
                                   "Your message needs words or a picture.")
-        said = (_update_refusal(envelope, envelope.conversation, edited)
-                or _new_refusal(envelope, envelope.conversation, edited))
-        if said:
-            raise service.Refused(service.INVALID_INPUT, said)
-        # The LoRAs its new words add, read as a message sent anew reads them.
-        loras = _loras_planned(envelope, envelope.conversation, edited,
-                               list(conversation.messages[:index]), None)
-        # And what they compare, its own pictures among it.
-        compared = _compare_planned(envelope, envelope.conversation, edited,
-                                    list(conversation.messages[:index + 1]),
-                                    own=_numbers_of(envelope.conversation, conversation.messages[index]))
-        if compared is not None:
-            import mc_plus_compare
-
-            mc_plus_compare.finish(compared, {})
-        if envelope.payload.get("in_place"):
-            return _edited_in_place(store, envelope, index, edited, loras, compared)
-        made, revision = _branched(store, envelope, index, edit=edited, loras=loras, compare=compared)
+        edit = _edit_planned(envelope, conversation, index, edited)
+        try:
+            made, revision = _branched(store, envelope, index, edit=edit)
+        finally:
+            edit.let_go()
+        edit.number(_key_of(made))
+        _history_used(_key_of(made), edited)
         return _capture(envelope, _key_of(made), len(made.messages), APPEND, 0, revision,
                         list(made.messages), made.response_prefix, persisted=True,
                         result_revision=revision)
@@ -2110,69 +2099,198 @@ def _plan_resend(store, envelope) -> dict:
                     result_revision=revision)
 
 
-def _edited_in_place(store, envelope, index: int, edited: str, loras, compared=None) -> dict:
-    """An edited message of yours sent again in its own thread: everything after it
-    deleted, the message given these words as its one version, and the reply
-    written after it -- in one write, so the thread is never seen half done
-    (2026-12-14: "If i perform an edit, it should give me option to start a new
-    branch, or delete all the messages after and resend the edited message in the
-    same thread"). Its pictures stay; ``loras`` and ``compared`` take the old words' place, and its
-    wildcards draw again, as a message sent anew does. The thread's context window
-    keeps pointing at the messages it has left (:func:`mc_llm_window.removed`)."""
+class _Edit:
+    """An edited message of yours as it is sent again: its new words, and everything their
+    @ names bring, read as a message sent anew reads them (:func:`_edit_planned`)."""
+
+    def __init__(self, key: Key, text: str):
+        self.key = key
+        self.text = text
+        self.loras = None
+        self.compared = None
+        self.planned = None
+        """Its objects (:class:`mc_plus_objects.Planned`), or None."""
+        self.kept = []
+        """The pictures it had and keeps: ``{path, name, made_from}``, first to last."""
+        self.found = []
+        """What its new words attach (:class:`mc_llm_media.Found`), after those."""
+        self.made = []
+        self.shown_as = ""
+        self.added = []
+        """``(record, is a video)`` for each of ``found``, once kept (:meth:`fill`)."""
+
+    def fill(self, message) -> None:
+        """``message`` given the new words as its one version and what they bring, in the
+        write that saves it."""
+        import mc_llm_media
+        from prompt_master.chat.history import (compare_of, infos_of, loras_of, made_from_of,
+                                                more_images_of, objects_of)
+
+        import mc_llm_conversation_service as service
+
+        pictures = list(self.kept)
+        for each, made in zip(self.found, self.made):
+            record = mc_llm_media.keep(each, self.key, self.key.character)
+            item = getattr(each, "object_item", None)
+            if item is not None:
+                item.record = record
+            if not record:
+                continue
+            pictures.append({"path": record, "name": each.word, "made_from": made})
+            self.added.append((record, bool(each.video)))
+        message.versions = [self.text]
+        message.active = 0
+        message.drawn = list(service._drawn_for(self.text) or [])
+        message.loras = loras_of(self.loras)
+        message.compare = compare_of(self.compared)
+        message.objects = objects_of(self.planned.entries() if self.planned is not None else None)
+        if message.image and not message.image_path:
+            # A picture an old chat holds inside itself: its message's one picture.
+            return
+        first = pictures[0] if pictures else {}
+        message.image_path = first.get("path") or ""
+        message.image_name = first.get("name") or ""
+        message.made_from = made_from_of(first.get("made_from"))
+        message.more_images = more_images_of(pictures[1:]) if pictures else []
+        message.shown_as = self.shown_as
+        held = set(message.records)
+        message.infos = infos_of([entry for entry in message.infos if entry.get("record") in held])
+
+    def number(self, key: Key) -> None:
+        """What was added numbered in the thread the message is in now, before its reply's
+        prompt is built."""
+        for record, video in self.added:
+            _number_media(key, record, video)
+
+    def let_go(self) -> None:
+        for each in self.found:
+            _let_go(each)
+        _objects_released(self.planned)
+
+
+def _edit_planned(envelope, conversation, index: int, text: str) -> _Edit:
+    """What an edited message of yours is sent with (2026-12-25: "add the ability for me to
+    call tools inside of the edit of a previous message"): every @ name of its new words
+    read as Send reads a new message's -- a wildcard, a LoRA, a compare, a file of the
+    objects folder, a picture or video of the thread -- and refused in Send's sentences,
+    nothing written, the words kept in the editor.
+
+    Its own pictures stay. One that was on it only because its old words named it, or an
+    object's, goes when the new words do not name it."""
+    from types import SimpleNamespace
+
     import mc_llm_conversation_service as service
+    import mc_llm_media
 
     key = envelope.conversation
-    receipt = Receipt(operation_id=envelope.operation_id, action=envelope.action,
-                      issued_at=envelope.issued_at, payload_digest=envelope.digest())
-    drawn = service._drawn_for(edited)
-    removed = {"count": 0}
+    message = conversation.messages[index]
+    before = list(conversation.messages[:index])
+    said = (_wildcard_refusal(envelope, key, text) or _update_refusal(envelope, key, text)
+            or _new_refusal(envelope, key, text))
+    if said:
+        raise service.Refused(service.INVALID_INPUT, said)
+    edit = _Edit(key, text)
+    edit.shown_as = message.shown_as
+    plus = _plus_thread(envelope, key)
+    own = _own_pictures(key, message, text) if plus else [
+        SimpleNamespace(kind="image", number=0, record=record, video=None)
+        for record in message.records]
+    held = {each.record for each in own}
+    entries = [{"path": message.image_path, "name": message.image_name,
+                "made_from": message.made_from}] + list(message.more_images)
+    edit.kept = [entry for entry in entries if entry["path"] and entry["path"] in held]
+    if not edit.kept:
+        edit.shown_as = ""
+    try:
+        edit.planned = _objects_planned(envelope, key, text,
+                                        attached=_attached([], before + [message], text))
+        edit.loras = _loras_planned(envelope, key, text, before, edit.planned)
+        edit.compared = _compare_planned(envelope, key, text, before + [message],
+                                         planned=edit.planned,
+                                         own=[each.number for each in own if each.number])
+        if edit.compared is not None:
+            import mc_plus_compare
 
-    def change(conversation):
-        if not 0 <= index < len(conversation.messages):
-            raise service.Refused(service.STALE_REVISION, "That message is not there any more.")
-        removed["count"] = len(conversation.messages) - index - 1
-        conversation.truncate_after(index)
-        message = conversation.messages[index]
-        message.versions = [edited]
-        message.active = 0
-        message.drawn = list(drawn or [])
-        message.loras = list(loras or [])
-        message.compare = _comparable(compared)
-        return True
+            mc_plus_compare.finish(edit.compared, {})
+        has_own = bool(own) or message.attached and not message.image_path
+        if plus and not (edit.compared and not _sees()):
+            edit.found.extend(_named_all(key, text, has_own, own))
+        if edit.planned is not None:
+            import mc_plus_objects
 
-    committed = store_module.transaction(store, key, envelope.expected_revision, change,
-                                         receipt=receipt)
-    made = committed.conversation
-    if committed.written and removed["count"]:
-        try:
-            import mc_llm_window
+            edit.found.extend(mc_plus_objects.found_of(edit.planned))
+        if edit.found and message.image and not message.image_path:
+            raise service.Refused(service.INVALID_INPUT,
+                                  "This message's picture is kept inside an older conversation, "
+                                  "which holds one a message: send the others in a new message.")
+        if not text and not edit.kept and not edit.found and not message.image:
+            raise service.Refused(service.INVALID_INPUT, "Your message needs words or a picture.")
+        _one_video_alone(own, edit.found)
+        if len(own) + len(edit.found) > MAX_PICTURES:
+            raise service.Refused(service.INVALID_INPUT,
+                                  f"A message carries at most {MAX_PICTURES} pictures.")
+        edit.made = [_made_by(key, each) for each in edit.found]
+        clip = edit.found[0] if edit.found and edit.found[0].meta is not None else None
+        if clip is not None:
+            edit.shown_as = _decided(key.character, clip.meta, clip.record, again=bool(clip.again))
+            refusal = "" if edit.shown_as == "description" else _video_refusal()
+            if refusal:
+                raise service.Refused(service.VISION_UNAVAILABLE, refusal)
+        elif edit.found and not _sees():
+            raise service.Refused(service.VISION_UNAVAILABLE,
+                                  "The model running has no vision projector, so the pictures "
+                                  "these words name cannot be sent to it. Choose one in Setup, "
+                                  "or take their names out.")
+        elif own and own[0].video is not None and any(
+                each["again"] and each["number"] == own[0].number
+                for each in mc_llm_media.references(text)):
+            # The video it has, asked to be watched again by its new words.
+            edit.shown_as = _decided(key.character, own[0].video, own[0].record, again=True)
+    except BaseException:
+        edit.let_go()
+        raise
+    return edit
 
-            mc_llm_window.removed(key.character, key.thread_id, index + 1, removed["count"],
-                                  len(made.messages))
-        except Exception:
-            logger.debug("Model Chain: could not keep a thread's window after an edit",
-                         exc_info=True)
-    logger.info("Model Chain: LLM conversation — an edited message is sent again in its "
-                "thread, %d message(s) after it deleted", removed["count"])
-    service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
-    return _capture(envelope, key, len(made.messages), APPEND, 0, committed.revision,
-                    list(made.messages), made.response_prefix, persisted=True,
-                    result_revision=committed.revision)
+
+def _own_pictures(key: Key, message, text: str) -> list:
+    """The pictures, or the video, a message keeps as its words become ``text``: ``{kind,
+    number, record, video}`` each, ``video`` its clip's numbers or None."""
+    from types import SimpleNamespace
+
+    import mc_llm_media
+    import mc_llm_video
+    import mc_plus
+
+    state = mc_plus.state(key)
+    names = {message.image_path: message.image_name}
+    names.update((entry["path"], entry.get("name") or "") for entry in message.more_images)
+    objects = {entry.get("record") for entry in message.objects
+               if entry.get("record") and not entry.get("attach")}
+    said = {(each["kind"], each["number"]) for each in mc_llm_media.references(message.text)}
+    says = {(each["kind"], each["number"]) for each in mc_llm_media.references(text)}
+    found = []
+    for record in message.records:
+        clip = mc_llm_video.meta_of(record)
+        kind = "video" if clip is not None else "image"
+        number = (state.get("videos" if clip is not None else "pictures") or {}).get(record) or 0
+        if record in objects:
+            # An object's comes again with its name, read from its folder as it is now.
+            continue
+        named = str(names.get(record) or "").startswith("@") and (kind, number) in said
+        if named and (kind, number) not in says:
+            continue
+        found.append(SimpleNamespace(kind=kind, number=number, record=record, video=clip))
+    return found
 
 
-def _comparable(compared) -> dict | None:
-    from prompt_master.chat.history import compare_of
-
-    return compare_of(compared)
-
-
-def _branched(store, envelope, index: int, edit: str | None = None, loras=None, compare=None):
+def _branched(store, envelope, index: int, edit: _Edit | None = None):
     import mc_llm_conversation_service as service
 
     committed = service._branch_from(store, envelope.conversation,
                                      envelope.expected_revision, index,
                                      envelope.operation_id, envelope.issued_at,
-                                     envelope.digest(), edit=edit, loras=loras, compare=compare)
+                                     envelope.digest(),
+                                     edit=edit.fill if edit is not None else None)
     made = committed.conversation
     service.publish(service.THREAD_CREATED, _key_of(made), revision=committed.revision,
                     branched_from=envelope.conversation.thread_id)

@@ -936,7 +936,8 @@ def gallery(character) -> list:
     thread (2026-12-11: "a media gallery view for all the media grouped by its
     thread"): ``[{thread_id, title, updated, items}]``, the threads newest first as
     the room lists them, and each one's media in the order they came, oldest first --
-    :func:`listing`'s items. A thread with none is left out, and so is one that
+    :func:`listing`'s items, each with the ``thread`` it came in: a thread's branches are
+    one group. A thread with none is left out, and so is one that
     cannot be read."""
     import mc_llm_conversation_service as service
     import mc_llm_conversation_store as store_module
@@ -973,12 +974,20 @@ def gallery(character) -> list:
                 seen.add(same)
             mine_now.append(item)
         kept[thread_id] = mine_now
-    groups = []
+    # A thread's branches are one conversation (mc_plus_tree), so they are one group: under
+    # the one that changed last, each item with the thread it came in, whose number it has.
+    families = {}
     for thread, thread_id, _ in listed:
-        items = kept.get(thread_id) or []
+        families.setdefault(str(thread.get("family") or thread_id), []).append(thread)
+    groups = []
+    for members in families.values():
+        items = [{**item, "thread": thread_id}
+                 for thread_id in sorted(str(thread["thread_id"]) for thread in members)
+                 for item in (kept.get(thread_id) or [])[::-1]]
         if items:
-            groups.append({"thread_id": thread_id, "title": str(thread.get("title") or ""),
-                           "updated": thread.get("updated") or 0, "items": items[::-1]})
+            newest = max(members, key=lambda thread: thread.get("updated") or 0)
+            groups.append({"thread_id": str(newest["thread_id"]), "title": str(newest.get("title") or ""),
+                           "updated": newest.get("updated") or 0, "items": items})
     return groups
 
 

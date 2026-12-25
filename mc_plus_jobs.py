@@ -2945,11 +2945,13 @@ def _resolve_seed(job: dict, asked) -> tuple:
 
 
 def _last_seed(job: dict) -> int | None:
-    """The seed the newest run of ``job``'s macro in its thread used, before it."""
+    """The seed the newest run of ``job``'s macro in its thread used, before it: a branch's
+    among the replies it copied too."""
+    shown = _shown_in(_key(job))
     with _lock:
         mine = [other for other in _jobs.values()
-                if other.get("character") == job.get("character")
-                and other.get("thread_id") == job.get("thread_id")
+                if ((other.get("character") == job.get("character")
+                     and other.get("thread_id") == job.get("thread_id")) or other["id"] in shown)
                 and other.get("macro_id") == job.get("macro_id") and other["id"] != job["id"]
                 and isinstance(other.get("seed"), int) and not isinstance(other.get("seed"), bool)]
     mine = mine or [other for other in _older(_key(job))
@@ -3033,11 +3035,14 @@ def media_size(key, kind: str, number: int) -> dict | None:
 def newest_made(key) -> dict | None:
     """The newest run of ``key``'s thread that made something, by when it ended, as the
     room's Last line takes it: ``{macro, size, outputs: [{kind, number, seed}]}`` --
-    ``size`` ``{width, height, shape}`` or None -- or None."""
+    ``size`` ``{width, height, shape}`` or None -- or None. A branch's runs are those of
+    the replies it copied too."""
     _load()
+    shown = _shown_in(key)
     with _lock:
         found = [job for job in _jobs.values()
-                 if job.get("character") == key.character and job.get("thread_id") == key.thread_id
+                 if ((job.get("character") == key.character and job.get("thread_id") == key.thread_id)
+                     or job["id"] in shown)
                  and job.get("outputs")]
         found = found or [job for job in _older(key) if job.get("outputs")]
         if not found:
@@ -4004,11 +4009,13 @@ def last_run(key, macro_id: str) -> dict | None:
     ``@NAME.update`` saves into the macro: ``{size, size_asked, seed, seed_fixed,
     seed_asked, seed_here, changes, loras, at}`` -- ``at`` when it started, ``loras`` None for
     a WanGP run, whose LoRAs are its macro's own -- or None for a macro that has not run
-    there."""
+    there. A branch's runs are those of the replies it copied too."""
     _load()
+    shown = _shown_in(key)
     with _lock:
         mine = [job for job in _jobs.values()
-                if job.get("character") == key.character and job.get("thread_id") == key.thread_id
+                if ((job.get("character") == key.character and job.get("thread_id") == key.thread_id)
+                    or job["id"] in shown)
                 and job.get("macro_id") == macro_id
                 and (isinstance(job.get("ran"), dict) or isinstance(job.get("ran_loras"), list))]
     mine = mine or [job for job in _older(key) if job.get("macro_id") == macro_id

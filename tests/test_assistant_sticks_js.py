@@ -25,6 +25,8 @@ answers the store's requests itself, in the order the test says.
 
 from __future__ import annotations
 
+import json
+
 from test_assistant_js import run
 
 # A store on Ada's thread t1, its requests held until the scenario answers them.
@@ -60,9 +62,13 @@ const accepted = {ok: true, operation_id: "op1", phase: "accepted", revision: 5,
                   resulting_conversation: {character: "Ada", thread_id: "t1"},
                   target: {index: 3, kind: "append", version: 0}, speech_turn_id: ""};
 let cursor = 0;
-const event = (kind, payload, id) => store.apply({protocol_version: 2, server_epoch: "e",
-    stream_cursor: ++cursor, kind, operation_id: id || "op1", operation_seq: cursor,
-    conversation: {character: "Ada", thread_id: "t1"}, payload});
+// As the server sends one: the revision beside the payload, never in it
+// (mc_llm_conversation_feed; TestTheServersOwnEvents holds the two together).
+const event = (kind, said, id) => { const {revision, ...payload} = said;
+    return store.apply({protocol_version: 2, server_epoch: "e",
+        stream_cursor: ++cursor, kind, operation_id: id || "op1", operation_seq: cursor,
+        conversation_revision: revision === undefined ? null : revision,
+        conversation: {character: "Ada", thread_id: "t1"}, payload}); };
 // Ada's thread at revision 4: your first message and its reply.
 const before = thread(4, ["Hi", "Hello"]);
 const after = thread(5, ["Hi", "Hello", "And now?"],
@@ -422,3 +428,158 @@ class TestTheReplysWordsStay:
         """)
 
         assert found["text"] == "Let me" and found["target"] == 3
+
+
+class TestTheServersOwnEvents:
+    """2026-12-25: "the reply component shows up and disappears and shows up again when
+    I'm waiting for a reply." The page read a reply's revision off the event's payload,
+    where these tests' stand-in put it; the server says it beside the payload, so on a real
+    page every reply left the screen as it ended, until the next snapshot landed, and the
+    line said "Your last message has no reply." These are the server's own events."""
+
+    @staticmethod
+    def served(tmp_path, monkeypatch):
+        """A reply's life as the real service publishes it, one page's feed read to its
+        end, with the send's answer and the threads before and after."""
+        import mc_llm_conversation_feed as feed
+        import mc_llm_conversation_ops as ops
+        import mc_llm_conversation_service as service
+        import mc_llm_conversation_store as store_module
+        import mc_llm_paths
+        import mc_llm_sessions as sessions
+        from prompt_master.chat.characters import Character, CharacterStore
+        from prompt_master.chat.history import ASSISTANT, USER, ChatStore
+        from test_conversation_service import envelope
+
+        monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path)
+        monkeypatch.setattr(ops, "_context_size", lambda: 8192)
+        for reset in (service.reset, store_module.registry.reset, ops.reset, feed.reset):
+            reset()
+        CharacterStore(tmp_path / "characters").save(Character(name="Ada", context="a painter"))
+        chats = ChatStore(tmp_path / "chats")
+        thread = chats.new("Ada")
+        thread.append(USER, "Hi")
+        thread.append(ASSISTANT, "Hello")
+        chats.save(thread)
+        monkeypatch.setattr(sessions, "conversation", lambda request, cancel: iter(
+            [sessions.Event(sessions.CHUNK, "Let me see."), sessions.Event(sessions.DONE, "Let me see.")]))
+        page = feed.subscribe("page")
+        try:
+            before = service.snapshot("Ada", thread.identifier)
+            accepted = service.submit(envelope("send", thread, payload={"text": "And now?"}))
+            assert ops.drain(timeout=10)
+            events = [event if isinstance(event, dict) else event.describe() for event in page.poll()]
+            return before, accepted, events, service.snapshot("Ada", thread.identifier)
+        finally:
+            for reset in (ops.reset, service.reset, store_module.registry.reset, feed.reset):
+                reset()
+
+    def test_the_reply_is_drawn_from_its_end_until_the_saved_one_lands(self, tmp_path, monkeypatch):
+        before, accepted, events, saved = self.served(tmp_path, monkeypatch)
+        assert events[-2]["kind"] == "operation_terminal"
+        found = run(SETUP.replace('"e";', json.dumps(events[0]["server_epoch"]) + ";", 1) + """
+(async () => {
+            const [before, accepted, events, saved] = %s;
+            const at = before.conversation;
+            store.selection = {character: at.character, thread: at.thread_id, epoch: "x"};
+            store.refresh(); await answer(0, before);
+            store.setDraftText("And now?");
+            const sent = store.submit(); await settle();
+            await answer(1, accepted); await sent;
+            const shown = [];
+            // The feed was opened after what it says already: its cursor is where it began.
+            store.cursor = events[0].stream_cursor - 1;
+            events.forEach((event) => { store.apply(event);
+                const view = store.snapshot();
+                const rows = view.conversation.messages;
+                const live = view.operation && view.operation.text;
+                shown.push([event.kind, live || rows[rows.length - 1].text, !!view.unanswered]); });
+            asked.slice(2).forEach((one) => one.resolve(saved)); await settle();
+            console.log(JSON.stringify({shown, landed: drawn().rows.slice(-1)[0]}));
+})();
+""" % json.dumps([before, accepted, events, saved]), sources=("store",))
+
+        words = [entry for entry in found["shown"] if entry[1] == "Let me see."]
+        # From its first word on, whatever the server says next, its words are drawn, and
+        # your message is never said to have no answer.
+        assert found["shown"][-len(words):] == words and len(words) >= 3
+        assert not any(entry[2] for entry in words)
+        assert found["landed"] == [3, "assistant", "Let me see.", False, False]
+
+    def test_your_message_is_not_unanswered_while_the_reply_that_ended_is_drawn(self):
+        found = scenario("""
+            store.refresh(); await answer(0, after);
+            event("operation_terminal", {phase: "completed", text: "Let me see.", revision: 6, target_index: 3});
+            const ended = store.snapshot().unanswered;
+            // One that failed with nothing written leaves it unanswered, as before.
+            store.operations.clear();
+            console.log(JSON.stringify({ended, failed: store.snapshot().unanswered}));
+        """)
+        assert found == {"ended": None, "failed": {"index": 2, "version": 0}}
+
+    def test_a_reply_only_asked_after_keeps_its_words_too(self):
+        """A page whose feed was closed as the reply began hears of it by asking: where it
+        began is what the answer says it was accepted at."""
+        found = scenario("""
+            store.refresh(); await answer(0, thread(5, ["Hi", "Hello", "And now?", "First."]));
+            store.noteProgress({operation_id: "op2", operation_seq: 3, phase: "generating", target_index: 3,
+                                generated_text: "Another", accepted_revision: 5, result_revision: null}, key, false);
+            store.noteProgress({operation_id: "op2", operation_seq: 9, phase: "completed", target_index: 3,
+                                generated_text: "Another try.", accepted_revision: 5, result_revision: 6}, key, true);
+            console.log(JSON.stringify(drawn()));
+        """)
+        assert found["rows"][3:] == [[3, "assistant", "Another try.", False, True]]
+
+
+class TestMovingToAnotherBranch:
+    """2026-12-25: an edited message is sent again in a branch, a thread the page has not
+    read, and the conversation was gone from the screen until it had: "seems like what was
+    previously below the message disappears"."""
+
+    HERE = """
+        store.refresh(); await answer(0, before);
+        const seen = [];
+        store.subscribeState(() => { const now = store.snapshot();
+            seen.push([now.selection.thread, now.conversation ? now.conversation.messages.length : null]); });
+        const other = Object.assign({}, thread(9, ["Hi", "Hello", "Bigger", "Done"]), {
+            conversation: {character: "Ada", thread_id: "t2", revision: 9}});
+    """
+
+    def test_a_thread_not_read_yet_is_read_before_it_is_moved_to(self):
+        found = scenario(self.HERE + """
+            store.moveTo("Ada", "t2"); await settle();
+            const waiting = [store.selection.thread, drawn().rows.length];
+            await answer(1, other); await settle();
+            console.log(JSON.stringify({waiting, path: asked[1].path.split("&")[1], seen,
+                now: [store.selection.thread, drawn().rows.length]}));
+        """)
+        assert found["waiting"] == ["t1", 2] and found["path"] == "thread=t2"
+        assert found["now"] == ["t2", 4]
+        assert None not in [count for _, count in found["seen"]]
+
+    def test_one_read_before_is_moved_to_at_once(self):
+        found = scenario(self.HERE + """
+            store.moveTo("Ada", "t2"); await settle(); await answer(1, other); await settle();
+            store.moveTo("Ada", "t1");
+            console.log(JSON.stringify([store.selection.thread, drawn().rows.length]));
+        """)
+        assert found == ["t1", 2]
+
+    def test_a_reader_who_moved_elsewhere_meanwhile_stays_there(self):
+        found = scenario(self.HERE + """
+            store.moveTo("Ada", "t2"); await settle();
+            store.select("Ada", "t3"); await answer(1, other); await settle();
+            console.log(JSON.stringify(store.selection.thread));
+        """)
+        assert found == "t3"
+
+    def test_a_stand_in_is_drawn_until_the_thread_is_read_and_never_after(self):
+        found = scenario(self.HERE + """
+            store.moveTo("Ada", "t2", Object.assign({}, thread(null, ["Hi", "Hello", "Bigger"])));
+            const first = [store.selection.thread, drawn().rows.map((row) => row[2])];
+            await answer(1, other); await settle();
+            console.log(JSON.stringify({first, then: drawn().rows.map((row) => row[2]), seen}));
+        """)
+        assert found["first"] == ["t2", ["Hi", "Hello", "Bigger"]]
+        assert found["then"] == ["Hi", "Hello", "Bigger", "Done"]
+        assert None not in [count for _, count in found["seen"]]

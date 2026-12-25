@@ -598,7 +598,8 @@
      *  meanwhile was drawn in its place. A reply that ended was likewise gone
      *  until the snapshot with it saved arrived. */
     Store.prototype.drawnConversation = function (key) {
-        const shown = this.snapshots.get(key) || null;
+        const shown = this.snapshots.get(key)
+            || (this.standIn && this.standIn.key === key ? this.standIn.conversation : null);
         if (!shown || !Array.isArray(shown.messages)) return shown;
         const sent = this.sent.get(key);
         const pending = sent && !holdsSent(shown, sent) ? sent : null;
@@ -635,7 +636,10 @@
      *  older than, in the order they were heard of. A reply that is running is
      *  none of them: the views draw that one themselves, after these. */
     Store.prototype.writtenFor = function (key, shown) {
-        const revision = revisionOf(shown);
+        // A thread never written through the guarded store says its bytes' fingerprint
+        // for its revision (mc_llm_conversation_store.token_of): older than any number.
+        const said = shown && shown.conversation && shown.conversation.revision;
+        const revision = typeof said === "string" ? 0 : revisionOf(shown);
         if (revision === null) return [];
         const found = [];
         this.operations.forEach((operation) => {
@@ -686,6 +690,8 @@
         const shown = this.snapshots.get(key);
         const messages = shown && shown.messages;
         if (!messages || !messages.length) return null;
+        // Answered: the reply that just ended is on screen, its snapshot on the way.
+        if (this.writtenFor(key, shown).length) return null;
         const last = messages[messages.length - 1];
         if (!last || last.role !== "user") return null;
         const index = typeof last.index === "number" ? last.index : messages.length - 1;
@@ -1290,8 +1296,10 @@
         operation.heard = operation.heard || Date.now();
         // The revision it began at, and the one it ended at: past the first, its
         // reply was written, and is drawn until a snapshot that old arrives
-        // (`writtenFor`).
-        noteRevision(operation, event.payload && event.payload.revision, terminal);
+        // (`writtenFor`). The server says it on the event itself, beside the payload
+        // (mc_llm_conversation_feed.Event): read off the payload until 2026-12-25, it
+        // was never there, and every reply left the screen as it ended.
+        noteRevision(operation, event.conversation_revision, terminal);
         // When this page heard how it ended (`failureFor`).
         if (terminal) operation.ended = operation.ended || Date.now();
         this.operations.set(event.operation_id, operation);
@@ -1315,13 +1323,16 @@
     // -- snapshots --------------------------------------------------------- //
 
     Store.prototype.refresh = function () {
-        const character = this.selection.character;
-        const thread = this.selection.thread;
-        const epoch = this.selection.epoch;
+        return this.readThread(this.selection.character, this.selection.thread, this.selection.epoch);
+    };
+
+    /** One thread's snapshot asked for and kept: the selected one's with its `epoch`, or
+     *  another's with none, which is drawn nowhere until it is selected (`moveTo`). */
+    Store.prototype.readThread = function (character, thread, epoch) {
         if (!character || !thread) return Promise.resolve(null);
         const path = "/snapshot?character=" + encodeURIComponent(character)
             + "&thread=" + encodeURIComponent(thread)
-            + "&selection_epoch=" + encodeURIComponent(epoch);
+            + "&selection_epoch=" + encodeURIComponent(epoch || "");
         // What the snapshot can know of is what had happened by the time it was
         // asked for, so that is the time it is kept with (`failureFor`).
         const asked = Date.now();
@@ -1461,6 +1472,19 @@
         this.clearUnread();
         this.announce();
         return this.refresh();
+    };
+
+    /** `select`, with the conversation never leaving the screen on the way (2026-12-25): a
+     *  thread this page has not read shows `standIn` until it has -- a conversation as the
+     *  caller knows it will be -- or, with none, is read first and moved to then, unless
+     *  the reader has moved elsewhere meanwhile. */
+    Store.prototype.moveTo = function (character, thread, standIn) {
+        const key = conversationKey(String(character || ""), String(thread || ""));
+        if (standIn && !this.snapshots.get(key)) this.standIn = {key, conversation: standIn};
+        if (standIn || this.snapshots.get(key)) return this.select(character, thread);
+        const from = this.selection.epoch;
+        return this.readThread(String(character || ""), String(thread || ""), "").then((found) => (
+            this.selection.epoch === from ? this.select(character, thread) : found));
     };
 
     // -- drafts ------------------------------------------------------------ //
@@ -2564,6 +2588,9 @@
         }
         known.since = known.since || Date.now();
         known.heard = known.heard || Date.now();
+        // Where it began, for a reply heard of only by asking (a count's next one, one
+        // started elsewhere): no event says so to a page whose feed was closed.
+        noteRevision(known, found.accepted_revision, false);
         noteRevision(known, found.result_revision, !!ended || TERMINAL.indexOf(known.phase) >= 0);
         known.terminal = !!ended || TERMINAL.indexOf(known.phase) >= 0;
         known.provisional = !known.terminal;

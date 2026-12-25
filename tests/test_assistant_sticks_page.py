@@ -42,9 +42,11 @@ window.thread = (revision, texts, operation) => ({
     messages: texts.map((text, index) => message(index, index % 2 ? "assistant" : "user", text)),
     operation: operation || null, failure: null, characters: ["Ada"]});
 let cursor = 0;
-window.event = (kind, payload) => store.apply({protocol_version: 2, server_epoch: "e",
-    stream_cursor: ++cursor, kind, operation_id: "op1", operation_seq: cursor,
-    conversation: {character: "Ada", thread_id: "t1"}, payload});
+window.event = (kind, said) => { const {revision, ...payload} = said;
+    return store.apply({protocol_version: 2, server_epoch: "e",
+        stream_cursor: ++cursor, kind, operation_id: "op1", operation_seq: cursor,
+        conversation_revision: revision === undefined ? null : revision,
+        conversation: {character: "Ada", thread_id: "t1"}, payload}); };
 window.bubbles = () => [...document.querySelectorAll("#forge-assistant-root .forge-assistant-bubble")]
     .map((node) => ({mine: node.classList.contains("forge-assistant-mine"),
                      text: node.querySelector(".forge-assistant-text").textContent.trim(),
