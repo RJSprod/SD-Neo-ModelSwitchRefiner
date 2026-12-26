@@ -6689,11 +6689,14 @@ once, and its card says so. The bar is the thread's whose card was pressed, a br
 branch ([docs/28 §79](docs/28-conversation-plus.md)).
 
 **How far it has got.** A Forge macro's card shows Forge's progress and its live
-preview. A WanGP macro's card shows WanGP's, while WanGP makes the video: *Step 12
-of 30 · Denoising · 40% · 0:42, about 1:03 left*, over a bar that fills, or moves
-while WanGP has said no share; nothing while the job waits in WanGP's queue. It needs
-Mini Paint NEO's bridge 1.22.0, reinstalled from the WanGP tab once; an older bridge
-shows WanGP's stage alone, as before ([docs/28 §25](docs/28-conversation-plus.md)).
+preview. A WanGP macro's card shows how far the whole video is, while WanGP makes it:
+*Step 4 of 8 · First pass of 2 · 22% · 0:42, about 1:03 left*, over a bar that fills,
+or moves while WanGP has said no share. WanGP counts each phase on its own -- the prompt,
+each pass, the decoding -- and each goes to 100%; here each is its part of the video, so
+the share only grows and is at most 99% until the video is there. The shares are
+estimates ([docs/28 §119](docs/28-conversation-plus.md)). It shows nothing while the
+job waits in WanGP's queue. It needs Mini Paint NEO's bridge 1.22.0, reinstalled from
+the WanGP tab once; an older bridge shows WanGP's stage alone, as before ([docs/28 §25](docs/28-conversation-plus.md)).
 
 **Saving.** A picture a card made has the gallery's two buttons: at its top left
 **⬇ Download**, or **⬇ Folder** when the Gallery Quadrant saves to a folder

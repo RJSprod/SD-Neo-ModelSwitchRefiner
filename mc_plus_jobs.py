@@ -3378,7 +3378,7 @@ def progress_of(raw, elapsed=None) -> dict | None:
     elapsed, left}`` -- from what a lane says: Mini Paint NEO's ``status()`` of a
     WanGP job (bridge 1.22.0), or how far llama-server has read for a re-rolled
     prompt. None for nothing to draw. ``left`` is worked out from the time so far
-    once a twentieth is done."""
+    once a twentieth is done, unless ``raw`` says one, None included."""
     if not isinstance(raw, dict):
         return None
 
@@ -3412,7 +3412,7 @@ def progress_of(raw, elapsed=None) -> dict | None:
     took = amount(raw.get("elapsed") if elapsed is None else elapsed)
     took = took if took is not None and took >= 0 else None
     left = amount(raw.get("left"))
-    if left is None and took is not None and fraction is not None and 0.05 <= fraction < 1.0:
+    if "left" not in raw and took is not None and fraction is not None and 0.05 <= fraction < 1.0:
         left = took * (1.0 - fraction) / fraction
     left = round(left, 1) if left is not None and left >= 0 else None
     if fraction is None and not text and took is None:
@@ -4166,6 +4166,7 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
     ``size`` its ``resolution``, ``seed`` its ``seed``."""
     import mc_plus
     import mc_plus_macros as macros
+    import mc_plus_video_progress
     import mc_wangp
 
     mini = mc_wangp.macros_module()
@@ -4205,6 +4206,8 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
     wangp_job = str(answer.get("job_id") or "")
     _set(job, wangp_job=wangp_job, status="In WanGP's queue")
     deadline = time.monotonic() + WANGP_LIMIT_SECONDS
+    # WanGP counts each phase of a video on its own: here, how far the whole of it is.
+    video = mc_plus_video_progress.Video()
     while True:
         if stop is not None and stop.is_set():
             said = mini.cancel(wangp_job)
@@ -4227,8 +4230,8 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
         stage = " ".join(str(found.get("stage") or "").split())[:160]
         status = stage or ("WanGP is making it…" if phase == "running" else "In WanGP's queue")
         # How far WanGP has got, while it makes it (Mini Paint NEO's bridge 1.22.0):
-        # its steps, its own status line and the time it has taken, drawn as Forge's is.
-        progress = progress_of(found.get("progress")) if phase == "running" else None
+        # its steps, the phase it is in and the time it has taken, drawn as Forge's is.
+        progress = progress_of(video.read(found.get("progress"))) if phase == "running" else None
         if status != job.get("status"):
             _set(job, status=status, progress=progress)
         else:

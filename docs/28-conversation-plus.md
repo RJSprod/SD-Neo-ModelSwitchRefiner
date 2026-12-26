@@ -7362,3 +7362,25 @@ pixels and leaves the shape the reference's (`size_mode`).
 
 Checks: `tests/test_plus_reference_video.py` (`TestItsShapeIsItsReferences`) and `tests/test_plus_page.py`.
 Not run against a real WanGP.
+
+## 119. How far the whole video is, not one phase of it (2026-12-26)
+
+> "I don't find the conversation+ reporting of wan2gp video generation to be accurate. Wan2gp has
+> multiple steps that go to 100% before the final video is done, this is for LTX 2.3, 2.5, and
+> Minimax."
+
+WanGP counts every phase from nothing to its full count: the text encoder's layers, each denoising
+pass, the decoder's tiles. The card drew that count as the video's, and a tile, which never goes back
+(§99), was at 100% from the first phase that ended -- the prompt's reading -- to the video.
+
+`mc_plus_video_progress.Video`, one a job, reads the words beside the count and answers the share of
+the whole: loading, the prompt, one pass or two, the sound refined, decoding, what WanGP does after,
+saving (`SPANS`, estimates of the work). A job of several windows, samples or prompts is that many
+parts. The share only grows and stops at 99%. The time left is worked out from the first pass on, so
+a model's loading is no part of it. Two things in WanGP's words are allowed for: *VAE Decoding* is
+said at the last step of every pass, the first included; and Mini Paint's bridge keeps a phase's last
+count while the next one counts nothing. Nothing changed in Mini Paint NEO: the bridge stays.
+
+Checks: `tests/test_plus_video_progress.py`, with WanGP's own lines in its pipelines' order. The words
+are read from Wan2GP of 2026-12-26; a WanGP that words a phase otherwise leaves the share at the stage
+before it. Not run against a real WanGP.
