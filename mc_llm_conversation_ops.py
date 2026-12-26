@@ -5415,7 +5415,8 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
                                                drafted=_reply_layout(operation, plan, whole),
                                                chosen=_layout_chosen(operation, plan),
                                                each=_one_each(plus),
-                                               frames=bool(plus.get("frames", True)))
+                                               frames=bool(plus.get("frames", True)),
+                                               shaped=bool(plus.get("shaped", True)))
         for note in notes:
             logger.info("Model Chain: Conversation+: %s", note)
         for call in found:

@@ -124,7 +124,8 @@ class TestWhatWanGPIsHanded:
         carried = pictures(key, 1)
         done, sent = run(key, monkeypatch, carried=carried, picture="@image.1")
         assert widths(sent) == {"references": [1]}
-        # The video the snapshot continued stays; its KI, whose size is the picture's, is I.
+        # The video the snapshot continued stays, and its shape is the video's: its KI, which
+        # would stretch the reference to it, is I.
         assert flags(sent) == ("V", "V-UI")
 
     def test_reference_image_1_and_make_image_2_the_last_image(self, key, monkeypatch):
@@ -441,3 +442,159 @@ class TestNoReference:
         made()
         assert mc_plus_refer._worked_from('<macro name="mini.ref" picture="none">x</macro>') == ("none", [])
         assert mc_plus_refer._worked_from('<macro name="mini.ref">x</macro>') == ("unknown", [])
+
+
+RESOLUTIONS = {"block": 32, "locked": False, "max_width": 1920, "max_height": 1920, "min_pixels": 0,
+               "budget": 0, "presets": [
+                   {"value": "1024x1024", "label": "1024x1024 (1:1)", "recommended": True},
+                   {"value": "1344x768", "label": "1344x768 (16:9)", "recommended": True},
+                   {"value": "768x1344", "label": "768x1344 (9:16)", "recommended": True},
+                   {"value": "640x640", "label": "640x640 (1:1)", "recommended": True}]}
+
+
+class TestItsShapeIsItsReferences:
+    """2026-12-26: a wide picture came out as a perfect square, and "i want our reference
+    macro to use first reference image as output dimensions"."""
+
+    @pytest.fixture
+    def wide(self, key):
+        """``@image.1``, 2100 by 900."""
+        from PIL import Image
+
+        mc_plus.keep_original("wide.jpg", Image.new("RGB", (2100, 900), "red"))
+        mc_plus.number_pictures(key, ["wide.jpg"])
+        return ["@image.1"]
+
+    @staticmethod
+    def square(**fields):
+        record = macros.create(target="wangp", family="minimax_h3", kind="ref_video", name="mini.ref",
+                               settings=settings(resolution="1024x1024", image_prompt_type=""),
+                               sheet=macros.wangp_sheet(settings(resolution="1024x1024")["snapshot"]["settings"]), **fields)
+        return macros.update(record["id"], {"resolutions": RESOLUTIONS})
+
+    @staticmethod
+    def sent_for(key, monkeypatch, wide, call_, files=()):
+        mini = Mini(monkeypatch, ["done"], list(files))
+        (found,) = jobs.create(key, [call_], [jobs.new_id()], named=["mini.ref"], pictures=wide)
+        jobs._work(jobs._next("wangp"))
+        return job(found["id"]), mini.submitted[0]
+
+    def test_a_square_macro_makes_a_wide_picture_a_wide_video(self, key, monkeypatch, wide):
+        self.square()
+        done, sent = self.sent_for(key, monkeypatch, wide, call("mini.ref", "she dances", picture="@image.1"))
+        # WanGP's "First Reference Image ... defines Output Dimensions", the size its pixels.
+        assert flags(sent) == ("", "V-UKI") and sent["size"] == {"width": 1024, "height": 1024}
+        size = done["size"]
+        assert (size["width"], size["height"], size["shape"]) == (1568, 672, "21:9")
+        assert done["note"] == ""
+
+    @pytest.mark.parametrize("shaped, flag, sized, shown", [
+        (False, "V-UKI", (768, 1344), (1536, 672)),
+        (True, "V-UI", (768, 1344), (768, 1344))])
+    def test_a_size_the_model_writes_is_pixels_until_you_ask_for_a_shape(
+            self, key, monkeypatch, wide, shaped, flag, sized, shown):
+        record = self.square()
+        assert "size" in record["editable"]
+        reply = '<macro name="mini.ref" picture="@image.1" size="768x1344">she dances</macro>'
+        text, calls, _ = mc_plus.settle(reply, mentioned=["mini.ref"], shaped=shaped)
+        assert text == reply
+        done, sent = self.sent_for(key, monkeypatch, wide, calls[0])
+        assert flags(sent)[1] == flag
+        assert (sent["size"]["width"], sent["size"]["height"]) == sized
+        assert (done["size"]["width"], done["size"]["height"]) == shown
+
+    def test_a_size_set_by_hand_runs_as_it_is_and_one_by_the_picture_is_its_pixels(
+            self, key, monkeypatch, wide):
+        record = self.square()
+        asked = call("mini.ref", "she dances", picture="@image.1")
+        macros.update(record["id"], {"size": {"width": 640, "height": 640, "mode": "fixed"}})
+        done, sent = self.sent_for(key, monkeypatch, wide, asked)
+        assert flags(sent)[1] == "V-UI" and (done["size"]["width"], done["size"]["height"]) == (640, 640)
+        macros.update(record["id"], {"size": {"width": 640, "height": 640, "mode": "picture"}})
+        done, sent = self.sent_for(key, monkeypatch, wide, asked)
+        assert flags(sent)[1] == "V-UKI" and sent["size"] == {"width": 640, "height": 640}
+        assert done["size"]["shape"] != "1:1"
+
+    def test_beside_a_frame_the_reference_gives_no_size(self, key, monkeypatch, wide):
+        self.square()
+        for frame in ("first", "last"):
+            _, sent = self.sent_for(key, monkeypatch, wide,
+                                    call("mini.ref", "she dances", picture="@image.1", **{frame: "@image.1"}))
+            assert flags(sent)[1] == "V-UI"
+
+    def test_a_snapshot_of_no_known_size_still_follows_it(self, key, monkeypatch, wide):
+        macros.create(target="wangp", family="minimax_h3", kind="ref_video", name="mini.ref",
+                      settings=settings(resolution="", image_prompt_type=""))
+        done, sent = self.sent_for(key, monkeypatch, wide, call("mini.ref", "she dances", picture="@image.1"))
+        assert flags(sent)[1] == "V-UKI" and sent["size"] is None and done["ran"]["size"] is None
+
+    def test_its_card_says_the_size_the_video_really_has(self, key, monkeypatch, wide, tmp_path):
+        import mc_llm_video
+
+        self.square()
+        video = tmp_path / "clip.mp4"
+        video.write_bytes(b"video")
+        monkeypatch.setattr(mc_llm_video, "probe", lambda path: {"width": 1600, "height": 672})
+        asked = call("mini.ref", "she dances", picture="@image.1")
+        done, _ = self.sent_for(key, monkeypatch, wide, asked, [video])
+        (output,) = done["outputs"]
+        assert (output["width"], output["height"]) == (1600, 672)
+        assert (done["size"]["width"], done["size"]["height"]) == (1600, 672)
+
+        def unread(path):
+            raise mc_llm_video.VideoError("no")
+
+        monkeypatch.setattr(mc_llm_video, "probe", unread)
+        done, _ = self.sent_for(key, monkeypatch, wide, asked, [video])
+        assert (done["outputs"][0]["width"], done["outputs"][0]["height"]) == (1568, 672)
+
+    def test_update_saves_the_pixels_and_keeps_the_shape_its_references(self, key, monkeypatch, wide):
+        import mc_plus_loras
+
+        record = self.square()
+        sized = dict(call("mini.ref", "she dances", picture="@image.1", settings={"size": "640x640"}),
+                     size_area=True)
+        done, _ = self.sent_for(key, monkeypatch, wide, sized)
+        assert done["ran"]["size"] == {"width": 640, "height": 640} and done["ran"]["size_mode"] == "picture"
+        said = mc_plus_loras.save_last_run(
+            key, "mini.ref", [you("x")], last_run=lambda macro_id: jobs.last_run(key, macro_id))["said"]
+        assert "640x640 of area, in its reference's shape" in said
+        assert macros.get(record["id"])["size"] == {"width": 640, "height": 640, "mode": "picture"}
+
+    def test_again_reads_the_calls_size_the_same_way(self, key, monkeypatch, wide):
+        self.square()
+        _, calls, _ = mc_plus.settle('<macro name="mini.ref" picture="@image.1" size="640x640">x</macro>',
+                                     mentioned=["mini.ref"], shaped=False)
+        done, _ = self.sent_for(key, monkeypatch, wide, calls[0])
+        assert jobs._jobs[done["id"]]["size_area"] is True
+
+    @pytest.mark.parametrize("text, asked", [
+        ("make it 9:16", True), ("a square one", True), ("at 1280x720", True), ("make it wide", True),
+        ("portrait please", True), ("make it tall.", True), ("in another aspect ratio", True),
+        ("make it bigger", False), ("in 720p, longer", False), ("a wide shot of a tall man", False),
+        ("@krea.portrait she dances", False), ("a wide-angle view", False), ("", False)])
+    def test_the_words(self, text, asked):
+        assert mc_plus.shape_asked([you(text)]) is asked
+
+    def test_a_few_messages_back_still_count_and_a_message_says_so(self, key):
+        self.square()
+        assert mc_plus.shape_asked([you("make it 9:16"), you("a"), you("b"), you("slower")]) is True
+        assert mc_plus.shape_asked([you("make it 9:16")] + [you("a")] * 4) is False
+        assert decide(key, you("@mini.ref she dances", "p.jpg"))["shaped"] is False
+        assert decide(key, you("@mini.ref a square one", "p.jpg"))["shaped"] is True
+
+    def test_the_model_is_told_to_leave_size_out(self):
+        record = self.square()
+        assert mc_plus.SIZE_OF_REFERENCE in mc_plus.guide_block(record)
+        fixed = macros.update(record["id"], {"size": {"width": 640, "height": 640, "mode": "fixed"}})
+        assert mc_plus.SIZE_OF_REFERENCE not in mc_plus.guide_block(fixed)
+
+    def test_the_arithmetic_is_wangps(self):
+        """WanGP's calculate_new_dimensions, dimensions as a pixel budget."""
+        import mc_plus_size
+
+        record = {"resolutions": RESOLUTIONS}
+        assert mc_plus_size.in_shape_of(record, 1024, 1024, 2100, 900) == (1568, 672)
+        assert mc_plus_size.in_shape_of(record, 832, 480, 1000, 1000) == (640, 640)
+        assert mc_plus_size.in_shape_of(record, 1920, 1088, 4000, 1000) == (1920, 480)
+        assert mc_plus_size.in_shape_of({}, 832, 480, 832, 480) == (832, 480)

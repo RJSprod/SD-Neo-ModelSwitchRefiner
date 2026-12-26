@@ -1066,6 +1066,9 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
         "wangp_job": "",
         "outputs": [],
         "size": None,
+        # Whether a size its call gives is only how many pixels to spend, the shape being
+        # its reference's (mc_plus.shape_asked).
+        "size_area": bool(call.get("size_area")),
         "changes": {},
         # What a Forge run puts round its prompt (mc_plus_macros.literals_of), shown on
         # its card; read again from its macro when it runs.
@@ -2568,7 +2571,7 @@ def _work(job: dict) -> None:
         if job.get(AWAITING):
             # Its call is still being written: what needs no words is ready, its size
             # shown on its card at once; the lane holds it for its words.
-            _set(job, size=_size_for(record, pictures, changes), status=WAITING_FOR_WORDS)
+            _set(job, size=_size_for(record, pictures, changes, job.get("size_area")), status=WAITING_FOR_WORDS)
             _await_words(job, stop)
             _set(job, status="")
         prompt = job.get("prompt") or ""
@@ -2590,7 +2593,7 @@ def _work(job: dict) -> None:
             prompt = job.get("draft") or ""
         if record["prompt"]["mode"] != macros.FIXED and not prompt.strip():
             raise Refused("No prompt was written for it.")
-        size = _size_for(record, pictures, changes)
+        size = _size_for(record, pictures, changes, job.get("size_area"))
         seed = _seed_for(job, record)
         # What it runs with of the macro's settings: those @NAME.update saved into it, under
         # the ones the call changed. The size and the seed are worked out apart, above.
@@ -2600,8 +2603,7 @@ def _work(job: dict) -> None:
         _set(job, RUNNING, prompt=prompt, size=size, literals=macros.literals_of(record),
              seed=seed["value"], seed_fixed=seed["fixed"], seed_asked=seed["asked"],
              seed_here=seed["here"], note=" ".join(said),
-             ran={"size": {"width": size["width"], "height": size["height"]} if size else None,
-                  "size_asked": bool(size and size.get("asked")), "seed": seed["value"],
+             ran={**_size_ran(size, changes), "seed": seed["value"],
                   "seed_fixed": seed["fixed"], "seed_asked": seed["asked"], "seed_here": seed["here"],
                   "changes": {key: value for key, value in changes.items() if key not in ("size", "seed")}})
         if stop is not None and stop.is_set():
@@ -2772,7 +2774,74 @@ def output_file(record: str):
     return found if found.is_file() else None
 
 
-def _size_for(record: dict, pictures: dict, changes=None) -> dict | None:
+def _takes_reference_size(record: dict, pictures: dict, changes=None, area=False) -> bool:
+    """Whether a run's video takes its size from its reference picture, as WanGP's own
+    choice does ("First Reference Image ... defines Output Dimensions"; 2026-12-26: "i want
+    our reference macro to use first reference image as output dimensions").
+
+    Not beside a frame, or a video the snapshot continues: that one's shape comes first in
+    WanGP, and the reference would be stretched to it. Not at a size set by hand for the
+    macro, nor at one the call gives for a shape you asked for; ``area`` says it gives one
+    you asked no shape for."""
+    import mc_plus
+    import mc_plus_size
+
+    if pictures.get("picture") is None or pictures.get("first") is not None or pictures.get("last") is not None:
+        return False
+    if not mc_plus.follows_reference(record):
+        return False
+    held = ((record.get("settings") or {}).get("snapshot") or {})
+    held = held.get("settings") if isinstance(held, dict) else None
+    if any(letter in str((held or {}).get("image_prompt_type") or "") for letter in "VL"):
+        return False
+    return bool(area) or mc_plus_size.parse((changes or {}).get("size")) is None
+
+
+def _by_reference(record: dict, source, changes=None) -> dict:
+    """The size of a run that takes its reference's (:func:`_takes_reference_size`):
+    ``width`` and ``height`` what WanGP makes of it, ``budget`` what it is handed as the
+    pixels to spend -- the call's size, else the macro's, else the snapshot's."""
+    import mc_plus_size
+
+    wanted = mc_plus_size.parse((changes or {}).get("size"))
+    note = ""
+    budget = None
+    if wanted is not None:
+        try:
+            budget = mc_plus_size.fit(record, *wanted)[:2]
+        except mc_plus_size.Unknown as said:
+            wanted, note = None, str(said)
+    held = record.get("size")
+    if budget is None and held:
+        budget = (int(held["width"]), int(held["height"]))
+    if budget is None:
+        budget = _snapshot_size(record)
+    if budget is None:
+        return {"follows": True, "note": note}
+    width, height = mc_plus_size.in_shape_of(record, *budget, *source.size)
+    return {"width": width, "height": height, "shape": mc_plus_size.shape_of(
+                width, height, mc_plus_size.block_of(record.get("resolutions"))),
+            "asked": "", "note": note, "follows": True,
+            "budget": {"width": int(budget[0]), "height": int(budget[1])},
+            "budget_asked": wanted is not None}
+
+
+def _size_ran(size, changes=None) -> dict:
+    """What a run records of its size for ``@NAME.update``: ``size``, ``size_asked`` --
+    whether its call gave it -- and ``size_mode``, ``picture`` for a size that was only
+    the pixels to spend on its reference's shape."""
+    import mc_plus_macros as macros
+
+    if not isinstance(size, dict) or not size.get("width"):
+        return {"size": None, "size_asked": False}
+    if size.get("follows"):
+        return {"size": dict(size["budget"]), "size_asked": bool(size.get("budget_asked")),
+                "size_mode": macros.SIZE_PICTURE}
+    return {"size": {"width": size["width"], "height": size["height"]},
+            "size_asked": bool(size.get("asked"))}
+
+
+def _size_for(record: dict, pictures: dict, changes=None, area=False) -> dict | None:
     """The size a run makes, ``{width, height, shape, asked, note}``.
 
     The one the call asked for, else the macro's own -- for one sized by its picture, the
@@ -2780,7 +2849,9 @@ def _size_for(record: dict, pictures: dict, changes=None) -> dict | None:
     generator allows for it (:func:`mc_plus_size.fit`; 2026-12-12: "the resolution needs
     to be based on what the generator deems acceptable"). ``asked``: the call's size, as it
     wrote it; ``note``: why the run is not at it. ``shape``: the shape its table names it
-    by. None where the size cannot be read: the snapshot's own runs."""
+    by. None where the size cannot be read: the snapshot's own runs. A reference to video
+    takes its reference's shape (:func:`_by_reference`), ``area`` as
+    :func:`_takes_reference_size` reads it."""
     import mc_plus_macros as macros
     import mc_plus_size
 
@@ -2788,6 +2859,8 @@ def _size_for(record: dict, pictures: dict, changes=None) -> dict | None:
         return {"width": int(width), "height": int(height),
                 "shape": mc_plus_size.named(record, width, height), "asked": asked, "note": note}
 
+    if _takes_reference_size(record, pictures, changes, area):
+        return _by_reference(record, pictures["picture"], changes)
     wanted = mc_plus_size.parse((changes or {}).get("size"))
     note = ""
     if wanted is not None:
@@ -2818,7 +2891,10 @@ def _size_for(record: dict, pictures: dict, changes=None) -> dict | None:
 
 def _sides(size) -> dict | None:
     """``{width, height}`` of a run's size, as Generate and WanGP are handed it; None for
-    none -- the snapshot's own, or a WanGP macro whose sizes are not known."""
+    none -- the snapshot's own, or a WanGP macro whose sizes are not known. For a run that
+    takes its reference's shape, the pixels WanGP may spend on it."""
+    if isinstance(size, dict) and isinstance(size.get("budget"), dict):
+        size = size["budget"]
     if not isinstance(size, dict) or not size.get("width") or not size.get("height"):
         return None
     return {"width": int(size["width"]), "height": int(size["height"])}
@@ -4115,7 +4191,7 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
     snapshot = changed_snapshot(settings.get("snapshot"), record,
                                 changes if changes is not None else job.get("changes"), seed=seed)
     if record["kind"] == macros.REF_VIDEO:
-        snapshot = with_picture_places(snapshot, images)
+        snapshot = with_picture_places(snapshot, images, sized=bool((size or {}).get("follows")))
     answer = mini.submit({"snapshot": snapshot,
                           "target": settings.get("target"), "model": settings.get("model")},
                          words, images=images or None,
@@ -4183,6 +4259,10 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
         number = mc_plus.number_videos(_key(job), [record_name])[record_name]
         # Its card shows this, not the video: kept now, so it is there as the card is drawn.
         _first_frame(job["id"], index, Path(str(file)))
+        if (size or {}).get("follows"):
+            # WanGP worked the size out from the reference: said as the file has it.
+            size = _measured(record, size, Path(str(file)))
+            _set(job, size=size)
         outputs.append({"kind": "video", "number": number,
                         "width": int((size or {}).get("width") or 0),
                         "height": int((size or {}).get("height") or 0),
@@ -4190,13 +4270,31 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
     return outputs
 
 
-def with_picture_places(snapshot, images: dict) -> dict | None:
+def _measured(record: dict, size: dict, path: Path) -> dict:
+    """``size`` with the width and height ``path``, the video made, really has; as it was
+    worked out where the file cannot be read."""
+    import mc_plus_size
+
+    try:
+        import mc_llm_video
+
+        found = mc_llm_video.probe(path)
+        width, height = int(found["width"]), int(found["height"])
+    except Exception as error:
+        logger.debug("Model Chain: a WanGP video's size could not be read (%s)", type(error).__name__)
+        return size
+    return {**size, "width": width, "height": height, "shape": mc_plus_size.shape_of(
+        width, height, mc_plus_size.block_of(record.get("resolutions")))}
+
+
+def with_picture_places(snapshot, images: dict, sized: bool = False) -> dict | None:
     """``snapshot`` with WanGP's two settings that say what a run's pictures are for
     written for ``images`` alone; the macro's own untouched.
 
     ``image_prompt_type``: ``S`` a first frame, ``E`` a last one. ``video_prompt_type``:
-    ``I`` a reference image; its ``K`` beside it takes the video's size from the picture,
-    over the run's own, and ``F`` puts it in the video as a frame. Mini Paint's bridge
+    ``I`` a reference image; its ``K`` beside it takes the video's shape from the picture,
+    the run's size being the pixels to spend -- ``sized``, where the run says so
+    (:func:`_takes_reference_size`) -- and ``F`` puts it in the video as a frame. Mini Paint's bridge
     turns on what a job's pictures need and leaves what is on already, which is not
     enough here: for a last frame alone it turns on ``S`` as well, and WanGP then refuses
     the job ("You must provide a Start Image"); for a reference it turns on ``KI``, and
@@ -4214,7 +4312,7 @@ def with_picture_places(snapshot, images: dict) -> dict | None:
     # A first frame takes the place of a video the snapshot continued (V, L), and so does a
     # run of the prompt alone: WanGP's Text Only, which is no letter at all.
     letters("image_prompt_type", "SETVL" if first or not images else "SET", ("S" if first else "") + ("E" if last else ""))
-    letters("video_prompt_type", "KFI", "I" if images.get("references") else "")
+    letters("video_prompt_type", "KFI", ("KI" if sized else "I") if images.get("references") else "")
     return changed
 
 

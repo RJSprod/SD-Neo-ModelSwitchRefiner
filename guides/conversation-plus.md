@@ -67,6 +67,8 @@ shows. The picture is a reference, not a frame of the video.
 - To start or end the video on a picture, say so: "use image 1 as the
   reference, and make image 2 the last image".
 - A picture you give no place is always the reference.
+- The video takes your picture's shape: a wide picture makes a wide video. For
+  another shape, ask: "make it 9:16".
 - For no picture at all, say "prompt only".
 
 ## Changing a macro

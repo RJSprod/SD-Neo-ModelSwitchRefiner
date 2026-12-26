@@ -11804,7 +11804,8 @@
         const shape = docMake("label", "mc-plus-radio");
         const byPicture = docMake("input");
         byPicture.type = "checkbox";
-        byPicture.checked = !!(size && size.mode === "picture");
+        // A reference to video takes its reference's shape until you say otherwise.
+        byPicture.checked = size ? size.mode === "picture" : model.kind === "ref_video";
         shape.appendChild(byPicture);
         shape.appendChild(docMake("span", "", "Take the picture's shape, at this area"));
         sizes.appendChild(keep);
@@ -11819,10 +11820,20 @@
             shape.hidden = !picture;
             byPicture.disabled = !sized.checked || !picture;
         };
+        const sizeField = field("Size", sizes, " ");
+        const sizeHint = () => {
+            sizeField.querySelector(".mc-plus-hint").textContent = kind.value === "ref_video"
+                ? "Unset, the video takes your reference picture's shape, at the area the snapshot was taken with."
+                : "Unset, it runs at the size the snapshot was taken with.";
+        };
         sized.addEventListener("change", showSize);
-        kind.addEventListener("change", showSize);
+        kind.addEventListener("change", () => {
+            if (!size) byPicture.checked = kind.value === "ref_video";
+            showSize();
+            sizeHint();
+        });
         showSize();
-        field("Size", sizes, "Unset, it runs at the size the snapshot was taken with.");
+        sizeHint();
 
         // The sizes the model may choose when you ask for another size or shape: the
         // recommended ones of what its generator allows, a tick each (2026-12-12: "from

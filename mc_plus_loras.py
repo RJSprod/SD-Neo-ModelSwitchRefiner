@@ -1131,7 +1131,7 @@ def current_setup(key, record, history, *, last_run=None, networks=None, extra=N
     (2026-12-12: "take a macro from an uploaded attached image and add a lora all in the
     same prompt"). A WanGP macro's LoRAs are its own as it runs them: they are kept.
 
-    ``last_run(macro_id)``: what that run ran with, ``{size, size_asked, seed, seed_fixed,
+    ``last_run(macro_id)``: what that run ran with, ``{size, size_asked, size_mode, seed, seed_fixed,
     seed_asked, seed_here, changes, loras}`` (:func:`mc_plus_jobs.last_run`) -- or the list of
     its LoRAs alone -- or None when it has not run in the thread."""
     import mc_plus_macros as macros
@@ -1158,8 +1158,12 @@ def current_setup(key, record, history, *, last_run=None, networks=None, extra=N
     if ran is not None:
         size = ran.get("size")
         if ran.get("size_asked") and isinstance(size, dict):
-            changes["size"] = {"width": int(size["width"]), "height": int(size["height"]), "mode": "fixed"}
-            said.append(f"{int(size['width'])}x{int(size['height'])}")
+            # The pixels a reference to video spent on its reference's shape are saved as that.
+            by_picture = ran.get("size_mode") == macros.SIZE_PICTURE
+            changes["size"] = {"width": int(size["width"]), "height": int(size["height"]),
+                               "mode": macros.SIZE_PICTURE if by_picture else macros.SIZE_FIXED}
+            said.append(f"{int(size['width'])}x{int(size['height'])}"
+                        + (" of area, in its reference's shape" if by_picture else ""))
         saved = dict(record.get("saved") or {})
         for setting, value in (ran.get("changes") or {}).items():
             if setting not in ("size", "seed"):
