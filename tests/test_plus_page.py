@@ -1563,6 +1563,28 @@ def test_a_reference_to_videos_editor_says_it_needs_its_picture_and_may_take_its
     assert page.evaluate(read) == {"note": "@ltx.move: new video, MiniMax H3", "shape": False}
 
 
+def test_a_reference_to_videos_size_is_its_pictures_shape_until_you_say_otherwise(page):
+    """2026-12-26: "i want our reference macro to use first reference image as output
+    dimensions"."""
+    page.evaluate("(fields) => Object.assign(window.MACROS[1], fields, {size: null})", REFERENCE_MACRO)
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    page.locator(".mc-sheet-plus .mc-plus-edit").nth(1).click()
+    settle(page, 150)
+    read = """() => { const box = (words) => [...document.querySelectorAll('.mc-sheet-plus .mc-plus-radio')]
+            .find((n) => n.textContent.includes(words)).querySelector('input');
+        const size = document.querySelector('.mc-sheet-plus .mc-plus-size').parentNode;
+        return {set: box('Set a size').checked, shape: box("Take the picture's shape").checked,
+                hint: size.querySelector('.mc-plus-hint').textContent}; }"""
+    assert page.evaluate(read) == {"set": False, "shape": True, "hint":
+        "Unset, the video takes your reference picture's shape, at the area the snapshot was taken with."}
+    page.evaluate("""() => { const kind = [...document.querySelectorAll('.mc-sheet-plus select')]
+        .find((node) => [...node.options].some((option) => option.value === 'ref_video'));
+        kind.value = 'video'; kind.dispatchEvent(new Event('change')); }""")
+    assert page.evaluate(read) == {"set": False, "shape": False, "hint":
+        "Unset, it runs at the size the snapshot was taken with."}
+
+
 def test_a_wangp_snapshot_is_of_the_model_wangps_page_says_it_is_on(page):
     page.evaluate("(model) => { window.ON_SCREEN = model; }", ON_SCREEN)
     wangp_stand_in(page, "answer")

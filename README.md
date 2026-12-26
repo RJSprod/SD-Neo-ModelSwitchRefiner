@@ -6269,8 +6269,15 @@ frame of it. A picture you attach without saying what it is for is the reference
 the model chooses the one that shows best what the video is of. A first and a last frame go
 with it when you ask ("create a new video with the reference image 1, and make image 2 the
 last image"), and only then: when none of your last four messages speaks of one, a call that
-gives a picture such a place is saved and run with it as the reference. The video is made at
-the run's own size, not the picture's. It wants a reference unless you say otherwise: say
+gives a picture such a place is saved and run with it as the reference. The video takes the
+reference's shape, WanGP's *First Reference Image ... defines Output Dimensions*, and the
+macro's size is how many pixels it spends (2026-12-26: "i want our reference macro to use
+first reference image as output dimensions", after a wide picture came out as a square). Ask
+for a shape ("make it 9:16", "a square one") in one of your last four messages and the size
+the model gives is run as it is; without one, a size in its call counts as pixels alone. A
+first or a last frame gives the shape instead when there is one, and a size set by hand in
+the macro's editor, *Take the picture's shape* unticked, is always kept. The card says the
+size the finished video has. It wants a reference unless you say otherwise: say
 "prompt only", "text only" or "no reference" and the model calls it with `picture="none"`,
 WanGP's *Generate without Reference Images* -- with no frame either, its *Text Only*; "start on
 image 1, no reference" keeps the frame. With no picture and nothing said about it, it takes

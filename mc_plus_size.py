@@ -246,6 +246,22 @@ def closest(sizes: list, width: int, height: int) -> tuple:
                                                  abs(size[0] * size[1] - pixels) / pixels))
 
 
+def in_shape_of(record: dict, width: int, height: int, across: int, down: int) -> tuple:
+    """The size WanGP makes of a picture ``across`` x ``down`` it takes the video's size
+    from, with ``width`` x ``height`` as the pixels to spend: the picture's own shape, on
+    the model's block and within its longest sides (WanGP's ``calculate_new_dimensions``,
+    where dimensions are a pixel budget, as they are unless its configuration says else)."""
+    found = record.get("resolutions") if isinstance(record.get("resolutions"), dict) else {}
+    block = block_of(found)
+    across, down = max(int(across), 1), max(int(down), 1)
+    scale = math.sqrt(int(width) * int(height) / float(across * down))
+    for limit, side in ((found.get("max_width"), across), (found.get("max_height"), down)):
+        if isinstance(limit, int) and not isinstance(limit, bool) and limit >= block:
+            scale = min(scale, (limit // block * block) / float(side))
+    return (max(block, round(across * scale / block) * block),
+            max(block, round(down * scale / block) * block))
+
+
 # ------------------------------------------------------------------- the tables --
 
 

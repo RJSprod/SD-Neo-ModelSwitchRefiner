@@ -205,7 +205,11 @@ A Reference to video macro makes a new video of who or what one reference pictur
 > @<NAME> works from a reference picture, and none was given or named. Say "prompt only" to make it without one.
 
 - With a fixed prompt and one picture it runs at once. With several pictures, or a frame spoken of, the model writes the call, so it can tell which picture is which. The prompt is still the fixed one.
-- The video is made at the run's own size, not at the picture's, whatever WanGP's page was set to. **Take the picture's shape, at this area** takes the first frame's shape when there is one, else the reference's.
+- The video takes the reference picture's shape, whatever WanGP's page was set to. The macro's size is only how many pixels it may spend: a wide picture makes a wide video even when the snapshot was square. That is WanGP's "First Reference Image" choice that "defines Output Dimensions".
+- Ask for another shape and you get it: "make it 9:16", "a square one", "portrait". It counts when one of your last 4 messages says it. Then the size the model writes is run as it is. "Bigger" or "smaller" alone changes how many pixels, and keeps the picture's shape.
+- With a first or a last frame, that frame gives the shape, not the reference.
+- To run a macro always at one size, edit it: tick **Set a size** and untick **Take the picture's shape, at this area**. With that box ticked, or with no size set, the video takes the reference's shape.
+- Its card says the size the finished video really has.
 - In its prompt H3 numbers the pictures with the frames first: the reference alone is `<Picture 1>`, after one frame `<Picture 2>`, after both `<Picture 3>`. The model is told this.
 - A macro of the Ref2VA model saved before 2026-12-23 is a First frame to video. Change it in its editor's **Makes**. Its guide stays as it is: press **Use system default** for this kind's.
 - **Retake snapshot** needs WanGP on the Ref2VA model again:

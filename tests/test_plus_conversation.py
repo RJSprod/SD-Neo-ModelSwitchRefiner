@@ -380,6 +380,21 @@ class TestWhatAReplyLeaves:
              attachment=png((20, 30, 200)))
         assert last_job(plus)["inputs"]["last"] == "@image.2"
 
+    def test_a_size_you_named_no_shape_for_is_only_a_reference_to_videos_pixels(self, plus, monkeypatch):
+        """2026-12-26: "i want our reference macro to use first reference image as output
+        dimensions": a size the model writes by itself makes no square of it."""
+        import mc_plus_jobs
+
+        macros.create(target="wangp", family="minimax_h3", kind="ref_video", name="mini.ref",
+                      settings={"target": "ref2va", "snapshot": {"settings": {"resolution": "832x480"}}},
+                      sheet=macros.wangp_sheet({"resolution": "832x480"}))
+        Model(monkeypatch, reply='<macro name="mini.ref" picture="@image.1" size="640x640">she '
+                                 'dances</macro>')
+        send(plus, "make a video of her", attachment=png())
+        assert mc_plus_jobs._jobs[last_job(plus)["id"]]["size_area"] is True
+        send(plus, "now a square one", operation_id="op-2")
+        assert mc_plus_jobs._jobs[last_job(plus)["id"]]["size_area"] is False
+
     def test_the_pictures_a_reply_answers_are_its_messages_first_to_last(self, plus):
         from prompt_master.chat.history import Message
 

@@ -1347,7 +1347,8 @@ def _settings_kept(record, settings) -> tuple:
 
 def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: str = "",
            said: list | None = None, extra=(), cut: bool = False,
-           drafted: str = "", chosen: str = "", each=(), frames: bool = True) -> tuple:
+           drafted: str = "", chosen: str = "", each=(), frames: bool = True,
+           shaped: bool = True) -> tuple:
     """A Conversation+ reply as it is saved: ``(text, calls, notes)``.
 
     Added on 2026-12-09, when a reply to a message naming a macro called nothing the
@@ -1383,6 +1384,10 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     ``frames``: whether you spoke of a first or a last frame (:func:`frames_asked`). When
     you did not, a call of a reference to video keeps one picture, its reference
     (:func:`_roles_kept`).
+
+    ``shaped``: whether you asked for a shape (:func:`shape_asked`). When you did not, a
+    size in a call is marked ``size_area``, which a reference to video reads as how many
+    pixels to spend: the shape is its reference's (:func:`mc_plus_jobs._takes_reference_size`).
 
     ``calls``: as :func:`calls` reads the settled text, those added last marked
     ``added``, those that set what their macro does not let them ``refused``, and one
@@ -1499,6 +1504,10 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
             found[index]["refused"] = dropped
     if cut_at is not None and cut_at < len(found):
         found[cut_at]["cut"] = True
+    if not shaped:
+        for call in found:
+            if (call.get("settings") or {}).get("size"):
+                call["size_area"] = True
     read = [call["span"] for call in found]
     if any(not any(start <= at.start() < end for start, end in read)
            for at in re.finditer(r"<\s*macro\b", text, re.IGNORECASE)):
@@ -1520,6 +1529,25 @@ def frames_asked(history) -> bool:
     frame, or of what a video starts or ends on (:data:`FRAME_WORDS`)."""
     yours = [message for message in history or () if getattr(message, "role", "") == "user"]
     return any(FRAME_WORDS.search(re.sub(r"@\S+", " ", str(getattr(message, "text", "") or "")))
+               for message in yours[-FRAMES_BACK:])
+
+
+SHAPE_WORDS = re.compile(
+    r"\b(?:portrait|landscape|vertical(?:ly)?|horizontal(?:ly)?|squared?|(?:ultra)?wide\s?screen|"
+    r"wider|narrower|taller|aspect|ratio|shape|"
+    r"wide(?!\s*-?\s*(?:shot|angle|lens|eyed|open|awake|smile))|"
+    r"tall(?=\s*(?:video|clip|one|version|format|frame|screen|[.,!?;]|$)))\b"
+    r"|\b\d{2,5}\s*[x\u00d7]\s*\d{2,5}\b|\b\d{1,2}\s*:\s*\d{1,2}\b", re.IGNORECASE)
+"""The words of a message that asks for a video's shape, not only for how big it is."""
+
+
+def shape_asked(history) -> bool:
+    """Whether one of your last :data:`FRAMES_BACK` messages asks for a shape
+    (:data:`SHAPE_WORDS`). With none, a reference to video takes its reference's
+    (2026-12-26: "i want our reference macro to use first reference image as output
+    dimensions"), and a size the model writes is only how many pixels it may spend."""
+    yours = [message for message in history or () if getattr(message, "role", "") == "user"]
+    return any(SHAPE_WORDS.search(re.sub(r"@\S+", " ", str(getattr(message, "text", "") or "")))
                for message in yours[-FRAMES_BACK:])
 
 
@@ -1711,6 +1739,22 @@ SIZE_RULE = (
     "with a message that asks about a size.")
 """What a macro's reference says of its size while the model may set it (2026-12-12: "our
 LLM should be left to decide from whast is recommmended... which is a subset table")."""
+
+SIZE_OF_REFERENCE = (
+    "The video takes its reference's shape by itself, so leave size out unless the user asks "
+    "for another shape, or for a bigger or a smaller video. For bigger or smaller alone, only "
+    "how many pixels the size has counts: the shape stays the reference's.")
+"""What a reference to video's rules add to :data:`SIZE_RULE` (2026-12-26)."""
+
+
+def follows_reference(record: dict) -> bool:
+    """Whether a macro's video takes its reference's shape: a reference to video, unless a
+    size was set for it by hand to run at as it is."""
+    import mc_plus_macros
+
+    return (record.get("kind") == mc_plus_macros.REF_VIDEO
+            and (record.get("size") or {}).get("mode") != mc_plus_macros.SIZE_FIXED)
+
 
 SEED_RULE = (
     "Each run draws a new seed until a call fixes one: seed=\"same\" fixes the seed the "
@@ -2430,6 +2474,8 @@ def setting_rules(record: dict, asked=frozenset()) -> list:
     lines = []
     if "size" in settable:
         lines.append(SIZE_RULE)
+        if follows_reference(record):
+            lines.append(SIZE_OF_REFERENCE)
         if "size" not in asked:
             lines.append("Its sizes, by area: " + mc_plus_size.model_line(record) + ".")
     if "seed" in settable:
@@ -2811,6 +2857,7 @@ def decide(key, history, target_kind: str) -> dict:
         return found
     named = mentions(last.text)
     found["frames"] = frames_asked(history)
+    found["shaped"] = shape_asked(history)
     picture = ""
     if getattr(last, "image_path", "") and not _is_video_record(last.image_path):
         # Every picture the message carries, in the order attached.

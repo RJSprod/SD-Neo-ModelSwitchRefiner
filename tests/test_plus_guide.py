@@ -271,7 +271,7 @@ class TestWhatTheGuideSays:
         # And for MOSS Ref macros, and @lora.compare (2026-12-22). And for the pictures in
         # Threads… and a video of someone in a picture (2026-12-23). And for a card that
         # says the conversation filled the model's context (2026-12-24).
-        assert len(GUIDE.split()) < 7600
+        assert len(GUIDE.split()) < 7700
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

@@ -6967,7 +6967,7 @@ found by running its own `apply_media_to_settings` on WanGP's Ref2VA definition:
 - a last frame with no first came out `ES`, and WanGP refuses an `S` with no start image
   ("You must provide a Start Image") -- the example above;
 - a reference came out `KI`, whose `K` takes the video's size from the picture over the
-  run's;
+  run's (put back for a reference alone on 2026-12-26, §118);
 - an `F` in the snapshot stayed, which puts the picture in the video as a frame.
 
 So `with_picture_places` writes `image_prompt_type` and `video_prompt_type` for exactly the
@@ -7333,3 +7333,32 @@ panel keeps its chip.
 
 Checks: `tests/test_plus_top_bar_page.py`, `tests/test_plus_edit_retry_page.py` and
 `tests/test_plus_edit_tools.py`.
+
+## 118. A reference to video takes its reference's shape (2026-12-26)
+
+> "I have a wide aspect ratio image. I asked for a video on wan2gp and the video came out as a perfect
+> square!"; then "i want our reference macro to use first reference image as output dimensions".
+
+§106.3 took the `K` out of `video_prompt_type`, so a run kept its own size, and a macro whose snapshot was
+square made a square of any reference. `KI` is WanGP's own choice for it (*First Reference Image is the
+Main Subject / Landscape, defines Output Dimensions*), and the resolution is then the pixels to spend.
+
+**When** (`mc_plus_jobs._takes_reference_size`): a reference with no first and no last frame, of a snapshot
+that continues no video. Beside any of those WanGP takes the size from them first, and its `K` would
+stretch the reference to it (`resize_and_remove_background`, `any_background_ref`). Not for a macro whose
+size was set by hand with *Take the picture's shape* unticked (`mc_plus.follows_reference`): that is how
+one is kept at a size. The editor's box starts ticked for this kind.
+
+**A size in a call.** The model writes one when it likes, which could make a square again, so it is run as
+it is only when you asked for a shape in your last four messages (`shape_asked`, `SHAPE_WORDS`; "a wide
+shot" and "a tall man" are none). Otherwise `settle` marks the call `size_area`, its job keeps that, and
+the size is only the pixels. The macro's rules tell the model to leave it out (`SIZE_OF_REFERENCE`).
+
+**What is said.** `mc_plus_size.in_shape_of` is WanGP's `calculate_new_dimensions` for a pixel budget,
+its default (40,000 random sizes, none different from WanGP's own function), so the card has a size at
+once. WanGP's configuration can make the resolution an outer box or a crop instead, which nothing here
+can read, so the finished video's own size is read from its file (`_measured`). `@NAME.update` saves the
+pixels and leaves the shape the reference's (`size_mode`).
+
+Checks: `tests/test_plus_reference_video.py` (`TestItsShapeIsItsReferences`) and `tests/test_plus_page.py`.
+Not run against a real WanGP.
