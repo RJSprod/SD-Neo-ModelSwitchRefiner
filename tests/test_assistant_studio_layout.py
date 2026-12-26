@@ -607,7 +607,7 @@ VIDEO_ATTACHED = """() => { fake.view.draft.attachment = {localId: "l1", state: 
 ATTACHED = """() => { const row = root().querySelector('.attached');
     const drop = row.querySelector('[data-drop]');
     return {hidden: row.hidden, kind: row.getAttribute('data-kind'),
-            words: row.querySelector('.words') && row.querySelector('.words').textContent,
+            words: row.firstChild && row.firstChild.title,
             thumb: !!row.querySelector('img.thumb'),
             label: drop && drop.getAttribute('aria-label'), title: drop && drop.title}; }"""
 
@@ -651,7 +651,7 @@ def test_video_opens_the_trimmer_on_wangps_video_and_the_cut_waits_for_the_next_
     # The keyboard is back in the message box, and nothing was sent.
     assert page.evaluate("root().activeElement === root().querySelector('.input')")
     assert not page.evaluate("calls.some((c) => c[0] === 'submit' || c[0] === 'attach')")
-    assert page.evaluate(ATTACHED)["words"] == "With your next message: 20 s video \u00b7 about 4,522 tokens"
+    assert page.evaluate(ATTACHED)["words"] == "WanGP's video \u00b7 clip.mp4 \u00b7 20 s video \u00b7 about 4,522 tokens"
 
     frame(page).locator(".input").fill("what happens in it?")
     frame(page).locator(".input").press("Enter")
@@ -736,7 +736,7 @@ def test_the_video_attached_is_said_over_the_composer_and_its_cross_takes_it_off
                 inside: row.top >= 0 && row.bottom <= room.height + 0.5 && row.width > 0}; }""")
 
     assert row == {"hidden": False, "kind": "video",
-                   "words": "With your next message: 20 s video \u00b7 about 4,522 tokens", "thumb": True,
+                   "words": "WanGP's video \u00b7 clip.mp4 \u00b7 20 s video \u00b7 about 4,522 tokens", "thumb": True,
                    "label": "Remove the attached video", "title": "Take the video off this message"}
     assert placed == {"above": True, "close": True, "inside": True}
 
@@ -751,8 +751,8 @@ def test_a_picture_attached_in_the_panel_is_said_as_a_picture(page):
         name: "photo.png", preview: GIF}; openStudio(); }""")
     row = page.evaluate(ATTACHED)
 
-    assert row == {"hidden": False, "kind": "picture", "words": "Attached: photo.png", "thumb": True,
-                   "label": "Remove the attached picture", "title": "Take the picture off this message"}
+    assert row == {"hidden": False, "kind": "picture", "words": "photo.png", "thumb": True,
+                   "label": "Remove attached picture 1", "title": "Take this picture off this message"}
 
 
 def test_a_picture_chosen_is_not_added_to_a_message_that_carries_a_video(page):

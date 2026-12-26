@@ -1146,18 +1146,7 @@ def _plan_send(store, envelope) -> dict:
 
     text = (envelope.payload.get("text") or "").strip()
     tokens = _tokens_of(envelope.payload)
-    uploads = []
-    if tokens:
-        import mc_llm_attachment_staging as staging
-
-        for token in tokens:
-            staged = staging.resolve(token)
-            if staged is None:
-                raise service.Refused(service.ATTACHMENT_EXPIRED, "Attach this image again.")
-            if not staged.ready:
-                raise service.Refused(service.ATTACHMENT_NOT_READY,
-                                      "That picture is still being prepared.")
-            uploads.append(staged)
+    uploads = _staged_uploads(tokens)
     held = _held_media(envelope.payload.get("media"))
     if not text and not uploads and not held:
         raise service.Refused(service.INVALID_INPUT, "Write a message first.")
@@ -1476,6 +1465,26 @@ def _tokens_of(payload) -> list:
         if token and token not in found:
             found.append(token)
     return found
+
+
+def _staged_uploads(tokens) -> list:
+    """The uploads ``tokens`` name, ready to be kept, in order: refused in the page's words
+    when one has gone or is still being prepared."""
+    import mc_llm_conversation_service as service
+
+    uploads = []
+    if tokens:
+        import mc_llm_attachment_staging as staging
+
+        for token in tokens:
+            staged = staging.resolve(token)
+            if staged is None:
+                raise service.Refused(service.ATTACHMENT_EXPIRED, "Attach this image again.")
+            if not staged.ready:
+                raise service.Refused(service.ATTACHMENT_NOT_READY,
+                                      "That picture is still being prepared.")
+            uploads.append(staged)
+    return uploads
 
 
 def _held_media(value) -> list:
@@ -2073,15 +2082,13 @@ def _plan_resend(store, envelope) -> dict:
     edited = envelope.payload.get("text") if "text" in envelope.payload else None
     if edited is not None:
         edited = str(edited).strip()
-        if not edited and not conversation.messages[index].attached:
-            raise service.Refused(service.INVALID_INPUT,
-                                  "Your message needs words or a picture.")
         edit = _edit_planned(envelope, conversation, index, edited)
         try:
             made, revision = _branched(store, envelope, index, edit=edit)
         finally:
             edit.let_go()
         edit.number(_key_of(made))
+        edit.consume()
         _history_used(_key_of(made), edited)
         return _capture(envelope, _key_of(made), len(made.messages), APPEND, 0, revision,
                         list(made.messages), made.response_prefix, persisted=True,
@@ -2112,6 +2119,11 @@ class _Edit:
         """Its objects (:class:`mc_plus_objects.Planned`), or None."""
         self.kept = []
         """The pictures it had and keeps: ``{path, name, made_from}``, first to last."""
+        self.inline = True
+        """Whether a picture an old chat holds inside itself stays."""
+        self.uploads = []
+        """Pictures uploaded for it in the editor (``mc_llm_attachment_staging``), after
+        those it keeps."""
         self.found = []
         """What its new words attach (:class:`mc_llm_media.Found`), after those."""
         self.made = []
@@ -2129,6 +2141,17 @@ class _Edit:
         import mc_llm_conversation_service as service
 
         pictures = list(self.kept)
+        infos, kept_as = [], {}
+        for upload in self.uploads:
+            import mc_llm_attachments
+
+            record = mc_llm_attachments.store(upload.image, self.key.character)
+            if not record:
+                continue
+            kept_as[getattr(upload, "token", "")] = record
+            _kept_settings(infos, self.planned, upload, record, "image")
+            pictures.append({"path": record, "name": upload.name, "made_from": None})
+            self.added.append((record, False))
         for each, made in zip(self.found, self.made):
             record = mc_llm_media.keep(each, self.key, self.key.character)
             item = getattr(each, "object_item", None)
@@ -2138,6 +2161,10 @@ class _Edit:
                 continue
             pictures.append({"path": record, "name": each.word, "made_from": made})
             self.added.append((record, bool(each.video)))
+        if self.compared is not None:
+            import mc_plus_compare
+
+            mc_plus_compare.finish(self.compared, kept_as)
         message.versions = [self.text]
         message.active = 0
         message.drawn = list(service._drawn_for(self.text) or [])
@@ -2145,8 +2172,10 @@ class _Edit:
         message.compare = compare_of(self.compared)
         message.objects = objects_of(self.planned.entries() if self.planned is not None else None)
         if message.image and not message.image_path:
-            # A picture an old chat holds inside itself: its message's one picture.
-            return
+            if self.inline:
+                # A picture an old chat holds inside itself: its message's one picture.
+                return
+            message.image = ""
         first = pictures[0] if pictures else {}
         message.image_path = first.get("path") or ""
         message.image_name = first.get("name") or ""
@@ -2154,13 +2183,21 @@ class _Edit:
         message.more_images = more_images_of(pictures[1:]) if pictures else []
         message.shown_as = self.shown_as
         held = set(message.records)
-        message.infos = infos_of([entry for entry in message.infos if entry.get("record") in held])
+        message.infos = infos_of([entry for entry in list(message.infos) + infos
+                                  if entry.get("record") in held])
 
     def number(self, key: Key) -> None:
         """What was added numbered in the thread the message is in now, before its reply's
         prompt is built."""
         for record, video in self.added:
             _number_media(key, record, video)
+
+    def consume(self) -> None:
+        """What was uploaded for it is the message's now."""
+        import mc_llm_attachment_staging as staging
+
+        for upload in self.uploads:
+            staging.consume(getattr(upload, "token", ""))
 
     def let_go(self) -> None:
         for each in self.found:
@@ -2175,8 +2212,10 @@ def _edit_planned(envelope, conversation, index: int, text: str) -> _Edit:
     objects folder, a picture or video of the thread -- and refused in Send's sentences,
     nothing written, the words kept in the editor.
 
-    Its own pictures stay. One that was on it only because its old words named it, or an
-    object's, goes when the new words do not name it."""
+    Its own pictures stay, but for those taken off in the editor (``keep_pictures``, the
+    places of those it keeps; 2026-12-26: "I want to see them all, and be able to delete, or
+    add more"), and pictures uploaded there go after them. One that was on it only because
+    its old words named it, or an object's, goes when the new words do not name it."""
     from types import SimpleNamespace
 
     import mc_llm_conversation_service as service
@@ -2191,10 +2230,21 @@ def _edit_planned(envelope, conversation, index: int, text: str) -> _Edit:
         raise service.Refused(service.INVALID_INPUT, said)
     edit = _Edit(key, text)
     edit.shown_as = message.shown_as
+    edit.uploads = _staged_uploads(_tokens_of(envelope.payload))
+    if any(getattr(upload, "video", None) is not None for upload in edit.uploads):
+        raise service.Refused(service.INVALID_INPUT,
+                              "A video goes alone in its message: send it in a new one.")
     plus = _plus_thread(envelope, key)
     own = _own_pictures(key, message, text) if plus else [
         SimpleNamespace(kind="image", number=0, record=record, video=None)
         for record in message.records]
+    places = envelope.payload.get("keep_pictures")
+    if places is not None:
+        records = message.records
+        chosen = {records[place] for place in places if place < len(records)}
+        own = [each for each in own if each.record in chosen]
+        edit.inline = 0 in places
+    inline = bool(message.image and not message.image_path and edit.inline)
     held = {each.record for each in own}
     entries = [{"path": message.image_path, "name": message.image_name,
                 "made_from": message.made_from}] + list(message.more_images)
@@ -2203,30 +2253,26 @@ def _edit_planned(envelope, conversation, index: int, text: str) -> _Edit:
         edit.shown_as = ""
     try:
         edit.planned = _objects_planned(envelope, key, text,
-                                        attached=_attached([], before + [message], text))
+                                        attached=_attached(edit.uploads, before + [message], text))
         edit.loras = _loras_planned(envelope, key, text, before, edit.planned)
         edit.compared = _compare_planned(envelope, key, text, before + [message],
-                                         planned=edit.planned,
+                                         uploads=edit.uploads, planned=edit.planned,
                                          own=[each.number for each in own if each.number])
-        if edit.compared is not None:
-            import mc_plus_compare
-
-            mc_plus_compare.finish(edit.compared, {})
-        has_own = bool(own) or message.attached and not message.image_path
+        has_own = bool(own) or bool(edit.uploads) or inline
         if plus and not (edit.compared and not _sees()):
             edit.found.extend(_named_all(key, text, has_own, own))
         if edit.planned is not None:
             import mc_plus_objects
 
             edit.found.extend(mc_plus_objects.found_of(edit.planned))
-        if edit.found and message.image and not message.image_path:
+        if (edit.found or edit.uploads) and inline:
             raise service.Refused(service.INVALID_INPUT,
                                   "This message's picture is kept inside an older conversation, "
                                   "which holds one a message: send the others in a new message.")
-        if not text and not edit.kept and not edit.found and not message.image:
+        if not text and not edit.kept and not edit.uploads and not edit.found and not inline:
             raise service.Refused(service.INVALID_INPUT, "Your message needs words or a picture.")
-        _one_video_alone(own, edit.found)
-        if len(own) + len(edit.found) > MAX_PICTURES:
+        _one_video_alone(own + edit.uploads, edit.found)
+        if len(own) + len(edit.uploads) + len(edit.found) > MAX_PICTURES:
             raise service.Refused(service.INVALID_INPUT,
                                   f"A message carries at most {MAX_PICTURES} pictures.")
         edit.made = [_made_by(key, each) for each in edit.found]
@@ -2241,6 +2287,11 @@ def _edit_planned(envelope, conversation, index: int, text: str) -> _Edit:
                                   "The model running has no vision projector, so the pictures "
                                   "these words name cannot be sent to it. Choose one in Setup, "
                                   "or take their names out.")
+        elif edit.uploads and not _sees():
+            raise service.Refused(service.VISION_UNAVAILABLE,
+                                  "The model running has no vision projector, so the pictures "
+                                  "you added cannot be sent to it. Choose one in Setup, or take "
+                                  "them off.")
         elif own and own[0].video is not None and any(
                 each["again"] and each["number"] == own[0].number
                 for each in mc_llm_media.references(text)):

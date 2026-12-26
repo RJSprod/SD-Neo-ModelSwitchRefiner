@@ -189,11 +189,11 @@ def test_a_key_that_scrolls_up_shows_the_bar_too(page):
 def test_the_bar_stays_while_something_in_it_has_the_keyboard(page):
     opened(page)
     wheel_up(page)
-    page.evaluate("$('.pinned').focus()")
+    page.evaluate("$('.batch-select').focus()")
     page.evaluate("() => { const t = $('.transcript'); t.scrollTop = t.scrollHeight; }")
     settle(page, 300)
     assert page.evaluate(BAR)["open"] == "1"
-    page.evaluate("$('.pinned').blur()")
+    page.evaluate("$('.batch-select').blur()")
     settle(page, 300)
     assert page.evaluate(BAR)["open"] == "0"
 
@@ -393,3 +393,144 @@ def test_a_key_held_down_shows_the_bar_after_half_a_second(page):
     page.keyboard.press("ArrowDown")
     settle(page, 200)
     assert page.evaluate(BAR)["open"] == "0"
+
+
+# -- what is on the bar, and behind ⋯ (2026-12-26, docs/28 §117) ---------------------------- #
+
+PLACED = """() => { const at = (one) => $(one).getBoundingClientRect();
+    const seen = (one) => { const box = at(one); return box.width > 0 && box.height > 0; };
+    const bar = at('.topbar');
+    const parts = ['.llm-menu', '.threads', '.head .fresh', '.batch', '.bar-loras', '.head .plus-settings', '.more'];
+    return {tall: bar.height, seen: parts.every(seen), list: at('.threads').width,
+            inside: parts.every((one) => at(one).left >= bar.left - 0.5 && at(one).right <= bar.right + 0.5),
+            lines: new Set(parts.map((one) => Math.round((at(one).top + at(one).bottom) / 6))).size,
+            word: getComputedStyle($('.fresh-word')).display !== 'none', label: $('.head .fresh').getAttribute('aria-label')}; }"""
+
+LORAS = {"on": True, "jobs": {}, "loras": {"count": 12, "macro": "moss.image", "macro_id": "m1"}}
+
+
+def compared(page, plus=LORAS):
+    """The room with the LoRAs button's script loaded before it."""
+    from test_plus_page import ROOT
+    page.add_script_tag(content=(ROOT / "javascript" / "forge_assistant_compare.js").read_text(encoding="utf-8"))
+    page.evaluate("openPlus()")
+    page.evaluate("(plus) => setPlus(plus)", plus)
+    settle(page, 200)
+
+
+def width(page, many):
+    page.evaluate(f"document.getElementById('mc-plus-room').style.width = '{many}px'")
+    settle(page, 200)
+    return page.evaluate(PLACED)
+
+
+def test_the_bar_is_one_line_and_two_on_a_phone_with_everything_asked_for_on_it(page):
+    compared(page)
+    wide = width(page, 820)
+    assert wide["seen"] and wide["inside"] and wide["lines"] == 1 and wide["tall"] < 50, wide
+    assert wide["word"]
+    for narrow in (400, 360):
+        found = width(page, narrow)
+        assert found["seen"] and found["inside"] and found["lines"] == 2 and found["tall"] < 92, found
+        # New thread is a + there, and still says what it is.
+        assert not found["word"] and found["label"] == "New thread"
+        assert found["list"] >= 140
+
+
+def test_more_holds_the_rest_and_a_press_outside_or_escape_puts_it_away(page):
+    opened(page, many=2)
+    shown = "!$('.more-menu').hidden"
+    assert page.evaluate(shown) is False
+    page.locator(".more").click()
+    assert page.evaluate(shown) and page.evaluate("$('.more').getAttribute('aria-expanded')") == "true"
+    assert page.evaluate("[...$('.more-menu').querySelectorAll('button')].filter((n) => !n.hidden)"
+                         ".map((n) => n.textContent)") == ["Threads…", "Gallery", "Macros…", "Learn", "● Loaded"]
+    # A switch in it leaves it open; a press on the conversation does not.
+    page.evaluate("$('.more-set .switch-input').click()")
+    settle(page, 150)
+    assert page.evaluate(shown)
+    box = middle(page)
+    page.mouse.click(box["x"] - 200, box["y"] + 100)
+    assert page.evaluate(shown) is False
+    page.locator(".more").click()
+    page.keyboard.press("Escape")
+    assert page.evaluate(shown) is False and page.evaluate("root().activeElement === $('.more')")
+    # What opens something puts it away.
+    page.locator(".more").click()
+    page.locator(".more-menu .macros").click()
+    assert page.evaluate(shown) is False
+    assert page.evaluate("!!document.querySelector('.mc-sheet')")
+
+
+def test_more_fits_under_the_bar_and_keeps_it(page):
+    opened(page)
+    page.evaluate("document.getElementById('mc-plus-room').style.height = '360px'")
+    wheel_up(page)
+    page.locator(".more").click()
+    fits = page.evaluate("""() => { const menu = $('.more-menu'); const stage = $('.stage').getBoundingClientRect();
+        return {inside: menu.getBoundingClientRect().bottom <= stage.bottom, scrolls: menu.scrollHeight > menu.clientHeight}; }""")
+    assert fits == {"inside": True, "scrolls": True}
+    # Open, it keeps the bar at the end with nothing in it focused, as a finger leaves it;
+    # put away, the bar goes with it.
+    page.evaluate("() => { $('.more').blur(); const t = $('.transcript'); t.scrollTop = t.scrollHeight; }")
+    settle(page, 300)
+    assert page.evaluate(BAR)["open"] == "1"
+    page.evaluate("document.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}))")
+    settle(page, 300)
+    assert page.evaluate(BAR)["open"] == "0" and page.evaluate("$('.more-menu').hidden")
+
+
+def test_more_says_what_it_holds_that_changes_a_message(page):
+    page.evaluate("openPlus()")
+    page.evaluate("setPlus({on: true, jobs: {}, bbox: true, pin: 'krea.cat'})")
+    settle(page, 150)
+    assert page.evaluate("[$('.more').classList.contains('set'), $('.more').title.split('Now: ')[1]]") == [
+        True, "BBox is on, pinned to @krea.cat"]
+    page.evaluate("setPlus({on: true, jobs: {}})")
+    settle(page, 150)
+    assert page.evaluate("[$('.more').classList.contains('set'), $('.more').title.includes('Now')]") == [False, False]
+
+
+def test_ask_first_is_in_settings_and_is_the_conversations_own(page):
+    page.evaluate("openPlus()")
+    page.evaluate("setPlus({on: true, jobs: {}, ask_first: false})")
+    settle(page, 150)
+    page.evaluate("$('.head .plus-settings').click()")
+    settle(page, 150)
+    state = "document.querySelector('.mc-plus-ask-switch').getAttribute('aria-checked')"
+    assert page.evaluate(state) == "false"
+    page.evaluate("document.querySelector('.mc-plus-ask-switch').click()")
+    settle(page, 150)
+    saved = page.evaluate("requests('POST', '/plus/thread').map((c) => c[3])")
+    assert saved == [{"character": "Ada", "thread": "t1", "ask_first": True}]
+    assert page.evaluate(state) == "true"
+    # Refused: drawn back as it was, and said.
+    page.evaluate("""() => { const serve = window.serve; window.serve = (m, p, b) =>
+        p === '/plus/thread' ? new Error('No.') : serve(m, p, b); }""")
+    page.evaluate("document.querySelector('.mc-plus-ask-switch').click()")
+    settle(page, 200)
+    assert page.evaluate(state) == "true"
+    assert page.evaluate("document.querySelector('.mc-sheet-message').textContent") == "That could not be changed."
+
+
+def test_the_conversation_fades_by_half_what_the_studio_does(page):
+    opened(page)
+    assert page.evaluate("getComputedStyle($('.transcript')).paddingBottom") == "9px"
+    mask = page.evaluate("getComputedStyle($('.transcript')).webkitMaskImage")
+    assert "9px" in mask and "18px" not in mask
+
+
+def test_the_strips_message_numbers_stand_in_the_strip(page):
+    """2026-12-26: "there is an artifact that appears above the conversation": the numbers
+    had the class of a reply gallery's scrubber mark, a white block placed absolutely."""
+    opened(page)
+    page.evaluate("""() => { const room = forgeAssistant.plus.current(); $('.strip').hidden = false;
+        room.drawStrip([{text: 'Fish', items: [{kind: 'image', number: 1, url: '/a', thread: 't1', index: 1}]},
+                        {text: 'More', items: [{kind: 'image', number: 2, url: '/b', thread: 't1', index: 3}]}]); }""")
+    settle(page, 100)
+    found = page.evaluate("""() => { const strip = $('.strip').getBoundingClientRect();
+        return [...$('.strip').querySelectorAll('.strip-turn')].map((one) => { const box = one.getBoundingClientRect();
+            const style = getComputedStyle(one); return [one.textContent, style.position,
+                style.backgroundColor, box.top >= strip.top && box.bottom <= strip.bottom]; }); }""")
+    assert found == [["1", "static", "rgba(0, 0, 0, 0)", True], ["2", "static", "rgba(0, 0, 0, 0)", True]]
+    assert page.evaluate("$('.strip').querySelectorAll('.strip-mark').length") == 0

@@ -41,8 +41,8 @@
 // The contract with whoever opens it
 // ----------------------------------
 //   window.mcMessageEditor.open({title, text, placeholder, done, cancel,
-//                                picture, textSize, warning, doneLabel,
-//                                doneTitle, hint, tools})
+//                                picture, pictures, textSize, warning,
+//                                doneLabel, doneTitle, hint, tools})
 //
 // `picture` is the message's picture, shown above the words (2026-12-06:
 // "add the attached image to the edit pop up when i edit a message i
@@ -54,6 +54,18 @@
 // anything; and `alt`, if the opener has better words than "This message’s
 // picture". Leave it out for a message without one. It is only shown: the
 // picture stays the message's whatever Done or Cancel does.
+//
+// `pictures` is every picture the message carries, in a strip over the words,
+// each with a ✕, and a + that adds more (Conversation+'s Edit, 2026-12-26: "I
+// want to see them all, and be able to delete, or add more"):
+// `{items, most, upload, release, pasted, refuse}`. `items` are `{key, name,
+// video}` with a `picture`'s own `src`, `load` or `missing`; `most` how many a
+// message carries; `upload(file)` a promise of `{token}`; `release(token)` gives
+// one up that will not be sent; `pasted(event, box)` the picture files of a
+// paste; `refuse(file, items)` why a file cannot be added, or nothing. Done is
+// then `done(text, {keep, tokens, changed})`: the keys that stay, the uploads'
+// tokens, and whether either differs from what was there. It waits for an
+// upload still on its way.
 //
 // `warning` is a line over the words saying what Done will do when it is more
 // than a change of words, and `doneLabel` and `doneTitle` name Done for it:
@@ -100,6 +112,8 @@
     // is tapped.
     const TEXT_FLOOR = 16;
     const TEXT_CEILING = 48;
+    const TOO_MANY = "A message carries at most ";
+    const NOT_USED = "That picture could not be used.";
 
     function make(tag, className, text) {
         const node = document.createElement(tag);
@@ -143,6 +157,11 @@
         // the first's.
         this.pictureTicket = 0;
         this.pictureMissing = null;
+        // The strip's (`pictures`): what the opener gave, and a tile for each
+        // picture there now -- `{key, node}` of the message's own, `{file, token,
+        // ready, node}` of one added here.
+        this.pictures = null;
+        this.tiles = [];
     }
 
     Editor.prototype.isOpen = function () {
@@ -173,6 +192,7 @@
             + (options.hint ? " " + options.hint : "");
         this.setTextSize(options.textSize);
         this.showPicture(options.picture);
+        this.showPictures(options.pictures);
         this.note("", "info");
         this.setBusy(false);
         this.show();
@@ -220,6 +240,7 @@
         this.shown = false;
         this.follow(false);
         this.dropTools();
+        this.showPictures(null);
         if (typeof this.dialog.close === "function") this.dialog.close();
         else this.dialog.removeAttribute("open");
         return true;
@@ -235,9 +256,25 @@
         const finish = request && request.done;
         this.setBusy(true);
         this.note("", "info");
+        const finished = () => {
+            if (typeof finish !== "function") return {ok: true};
+            return this.pictures ? finish(text, this.chosenPictures()) : finish(text);
+        };
         let answer;
         try {
-            answer = typeof finish === "function" ? finish(text) : {ok: true};
+            const waiting = this.tiles.filter((tile) => tile.ready && !tile.token);
+            if (waiting.length) {
+                this.note("Waiting for your picture…", "info");
+                answer = Promise.all(waiting.map((tile) => tile.ready)).then(() => {
+                    // Given up, or replaced, while it uploaded: nothing is sent.
+                    if (this.request !== request) return {ok: false};
+                    if (this.tiles.some((tile) => tile.failed)) return {ok: false, message: NOT_USED + " Take it off first."};
+                    this.note("", "info");
+                    return finished();
+                });
+            } else {
+                answer = finished();
+            }
         } catch (error) {
             answer = {ok: false, message: (error && error.message)
                 || "That edit could not be saved."};
@@ -255,6 +292,8 @@
                 return false;
             }
             this.request = null;
+            // What was added is the message's now: not given up as the strip goes.
+            this.tiles.forEach((tile) => { tile.token = ""; });
             this.close();
             return true;
         });
@@ -325,6 +364,128 @@
             }
             image.src = String(address);
         }, missing);
+    };
+
+    // -- the strip ---------------------------------------------------------------- //
+
+    /** Every picture of the message in a row, each with its ✕, and + at its end; or, with
+     *  nothing, the strip put away and whatever was added and not sent given up. */
+    Editor.prototype.showPictures = function (pictures) {
+        const c = this.controls;
+        if (!c.strip) return;
+        this.tiles.forEach((tile) => this.letGoOf(tile));
+        this.tiles = [];
+        this.pictures = pictures || null;
+        c.strip.hidden = !pictures;
+        c.tiles.textContent = "";
+        if (!pictures) return;
+        (pictures.items || []).forEach((item) => {
+            const tile = {key: item.key, video: !!item.video};
+            this.drawTile(tile, item.name || "Picture");
+            this.fillTile(tile, item);
+        });
+        this.countPictures();
+    };
+
+    Editor.prototype.drawTile = function (tile, name) {
+        const node = make("span", "mc-message-editor-tile");
+        node.setAttribute("role", "listitem");
+        node.title = name;
+        const image = make("img", "mc-message-editor-thumb");
+        image.alt = name;
+        node.appendChild(image);
+        const drop = button("mc-message-editor-drop", "\u2715", "Take it off this message");
+        drop.setAttribute("aria-label", "Take " + name + " off this message");
+        drop.addEventListener("click", () => {
+            if (this.busy) return;
+            this.tiles = this.tiles.filter((one) => one !== tile);
+            this.letGoOf(tile);
+            tile.gone = true;
+            if (node.parentNode) node.parentNode.removeChild(node);
+            this.countPictures();
+            this.note("", "info");
+            this.fit();
+            this.controls.text.focus();
+        });
+        node.appendChild(drop);
+        tile.node = node;
+        tile.image = image;
+        this.tiles.push(tile);
+        this.controls.tiles.appendChild(node);
+        return tile;
+    };
+
+    /** The message's own picture in its tile, or the tile saying it is gone. */
+    Editor.prototype.fillTile = function (tile, item) {
+        const missing = () => tile.node.classList.add("mc-message-editor-tile-missing");
+        tile.image.addEventListener("error", missing);
+        if (item.video) tile.node.classList.add("mc-message-editor-tile-video");
+        if (item.missing) return missing();
+        let source;
+        try {
+            source = typeof item.load === "function" ? item.load() : item.src;
+        } catch (error) {
+            return missing();
+        }
+        Promise.resolve(source).then((address) => {
+            if (address) tile.image.src = String(address);
+            else missing();
+        }, missing);
+        return undefined;
+    };
+
+    /** Picked or pasted: each a tile at once, uploaded behind it. */
+    Editor.prototype.addPictures = function (files) {
+        const pictures = this.pictures;
+        if (!pictures || !this.shown || this.busy) return;
+        const most = Number(pictures.most) || 0;
+        for (const file of files) {
+            const said = typeof pictures.refuse === "function" ? pictures.refuse(file, this.tiles) : "";
+            if (said || (most && this.tiles.length >= most)) {
+                this.note(said || TOO_MANY + most + " pictures.", "warn");
+                break;
+            }
+            const tile = this.drawTile({file}, file.name || "Picture");
+            tile.preview = URL.createObjectURL(file);
+            tile.image.src = tile.preview;
+            tile.node.classList.add("mc-message-editor-tile-uploading");
+            tile.ready = Promise.resolve(pictures.upload(file)).then((found) => {
+                tile.token = String((found && found.token) || "");
+                if (!tile.token) throw new Error(NOT_USED);
+                // Taken off, or the edit given up, while it uploaded.
+                if (tile.gone && typeof pictures.release === "function") pictures.release(tile.token);
+            }).catch((error) => {
+                tile.failed = true;
+                tile.node.classList.add("mc-message-editor-tile-missing");
+                if (!tile.gone) this.note((error && error.message) || NOT_USED, "error");
+            }).then(() => tile.node.classList.remove("mc-message-editor-tile-uploading"));
+        }
+        this.countPictures();
+        this.fit();
+    };
+
+    /** + goes once the message is full. */
+    Editor.prototype.countPictures = function () {
+        const most = Number(this.pictures && this.pictures.most) || 0;
+        this.controls.add.hidden = !this.pictures || typeof this.pictures.upload !== "function"
+            || (most > 0 && this.tiles.length >= most);
+    };
+
+    Editor.prototype.letGoOf = function (tile) {
+        tile.gone = true;
+        if (tile.preview) URL.revokeObjectURL(tile.preview);
+        tile.preview = "";
+        const pictures = this.pictures;
+        if (tile.token && pictures && typeof pictures.release === "function") pictures.release(tile.token);
+        tile.token = "";
+    };
+
+    /** What Done is told: the message's own that stay, and what was added. */
+    Editor.prototype.chosenPictures = function () {
+        const keep = this.tiles.filter((tile) => !tile.file).map((tile) => tile.key);
+        const tokens = this.tiles.map((tile) => tile.token).filter(Boolean);
+        return {keep, tokens, changed: tokens.length > 0
+            || keep.length !== ((this.pictures && this.pictures.items) || []).length};
     };
 
     /** The words at the opener's typing size, never under the floor. */
@@ -478,12 +639,44 @@
                                 "\u{1F5BC} Picture unavailable"));
         sheet.appendChild(figure);
 
+        // Every picture of the message, when it is the opener's to change (`pictures`):
+        // one row that scrolls sideways, + at its end.
+        const strip = make("div", "mc-message-editor-strip");
+        strip.hidden = true;
+        const tiles = make("span", "mc-message-editor-tiles");
+        tiles.setAttribute("role", "list");
+        tiles.setAttribute("aria-label", "This message’s pictures");
+        const add = button("mc-message-editor-add", "+", "Add pictures");
+        add.setAttribute("aria-label", "Add pictures");
+        const file = make("input", "mc-message-editor-file");
+        file.type = "file";
+        file.accept = "image/*";
+        file.multiple = true;
+        file.hidden = true;
+        add.addEventListener("click", () => {
+            file.value = "";
+            file.click();
+        });
+        file.addEventListener("change", () => {
+            this.addPictures(Array.prototype.slice.call(file.files || []));
+            file.value = "";
+        });
+        strip.appendChild(tiles);
+        strip.appendChild(add);
+        strip.appendChild(file);
+        sheet.appendChild(strip);
+
         const text = make("textarea", "mc-message-editor-text");
         text.setAttribute("aria-labelledby", HEADING_ID);
         text.rows = 4;
         text.spellcheck = true;
         text.addEventListener("input", () => this.grow());
         text.addEventListener("keydown", (event) => this.keyed(event));
+        text.addEventListener("paste", (event) => {
+            const pasted = this.pictures && this.pictures.pasted;
+            const files = typeof pasted === "function" ? pasted(event, text) : null;
+            if (files && files.length) this.addPictures(files);
+        });
         sheet.appendChild(text);
 
         const hint = make("p", "mc-message-editor-hint",
@@ -519,7 +712,7 @@
             this.cancel();
         });
 
-        Object.assign(c, {heading, warning, figure, picture, text, hint, note, cancel, done});
+        Object.assign(c, {heading, warning, figure, picture, strip, tiles, add, file, text, hint, note, cancel, done});
         document.body.appendChild(dialog);
         this.dialog = dialog;
     };

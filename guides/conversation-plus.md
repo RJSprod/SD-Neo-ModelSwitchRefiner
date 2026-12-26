@@ -197,18 +197,20 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 ## The top bar
 
-- The conversation fills the room. Its buttons, switches, LLM Studio's **☰** and
-  model chip sit in one top bar.
+- The conversation fills the room. One slim top bar has **☰** (LLM Studio), your
+  threads, **New thread**, **Batch**, **Reroll**, **Count**, **LoRAs**, **⚙** and **⋯**.
+- **⋯** holds the rest: **BBox**, **Pin**, **Branches**, **Threads…**, **Gallery**,
+  **Macros…**, **Learn** and the model. A dot on it means BBox or a pin is on.
 - To show it, keep scrolling for half a second: a finger held after a pull down,
   the wheel either way, or an arrow key. A flick shows nothing.
 - A new scroll forward hides it. Shown at the newest message, it stays until
   you scroll again.
 - The status line always stays over the box you write in.
 
-## The switches on the bar
+## The switches
 
-- **Ask first:** a macro the model picks waits for you. Change its prompt if you
-  like, then press **Run**, or **Not now** to skip it.
+- **Ask first**, in **⚙**: a macro the model picks waits for you. Change its prompt
+  if you like, then press **Run**, or **Not now** to skip it.
 - **Pin:** one macro used for every message in this thread.
 - **BBox:** Krea 2 and MOSS-Image macros get a layout. The model gives each
   person, thing or word in the picture a box, and the picture follows it.
@@ -372,7 +374,7 @@ With **Switch**:
 
 ## The Gallery
 
-- **Gallery**, beside **Threads…** and **Macros…**, shows every picture and
+- **⋯** → **Gallery** shows every picture and
   video of your Conversation+ threads, a thread at a time.
 - **Per row** sets how many show in a row.
 - A video shows its first frame and **▶**. Tap it to play it right there. Tap
@@ -391,7 +393,7 @@ With **Switch**:
 - **Paperclip:** pick one or several pictures (up to 8 a message), or one video.
 - **Hold** a picture or video in the chat for half a second, or right-click it,
   to attach it. It gets an outline. Hold it again to take it off.
-- Each picture you attach has its own **✕** to take it off.
+- What you attach is a row of small pictures over the box. **✕** takes one off.
 - Type **@image**, **@video** or **@media** for a list of this thread's pictures
   and videos. The newest is at the bottom, under the ones you use most. **List**
   or **Grid** changes how it looks. Tap one to add it, and tap it again to take
@@ -561,7 +563,7 @@ Send `@lora.compare @moss.photo @image.7` to see two sets of LoRAs side by side.
 - They go to the first macro you named. **Use them in** switches to the other.
 - They stay for this conversation until you press **Put its own back**. Press **⋯** to
   save them into the macro, or as a new one.
-- **LoRAs** on a card, or on the top bar, opens the Lora Viewer for that macro. Change,
+- **LoRAs** on a card or the top bar opens the Lora Viewer for that macro. Change,
   add or remove its LoRAs there.
 - WanGP macros can't be compared yet.
 
@@ -669,7 +671,8 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 - **Retry** writes the newest reply again, in its place. **‹ ›** beside it turns
   between the old and the new. An earlier reply keeps what came after it too.
 - A reply written again runs its macros again.
-- **Edit** your message to change its words, then **Send again**. You get a new
+- **Edit** your message to change its words. All its pictures are there: **✕** takes
+  one off, **+** adds more. Then **Send again**. You get a new
   reply. Your old message, and all that came after it, is kept: **‹ ›** beside
   your message switches between them.
 - **Branches** shows every way this conversation went, as a tree. Tap a message
@@ -680,7 +683,7 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 
 ## How your character writes
 
-- **⚙**, after **New thread**, opens **Settings** for the character you are
+- **⚙**, on the top bar, opens **Settings** for the character you are
   talking to.
 - It has **Temperature**, **Top-k**, **Top-p** and **Reply length**, and
   **Thinking** when the model thinks.

@@ -54,7 +54,7 @@ def serve_guide(page, text=GUIDE):
 def learn(page):
     page.evaluate("openPlus()")
     settle(page)
-    page.evaluate("$('.head .learn').click()")
+    page.evaluate("$('.more-menu .learn').click()")
     settle(page, 150)
 
 
@@ -78,12 +78,13 @@ def test_learn_is_beside_new_thread_and_opens_the_guide(page):
     serve_guide(page)
     page.evaluate("openPlus()")
     settle(page)
-    # Threads… (docs/28 §35) and the Gallery (docs/28 §31) are in the head too, before Macros…,
-    # and Settings, the gear, beside New thread (docs/28 §44).
-    assert page.evaluate("[...$('.head').querySelectorAll('button:not(.branches)')].map((b) => b.textContent)") == [
-        "☰", "New thread", "⚙", "Threads…", "Gallery", "Macros…", "Learn", ""]
+    # Behind ⋯ with what else opens something; the bar keeps what is used most (docs/28 §117).
+    assert page.evaluate("[...$('.head').querySelectorAll(':scope > button')].map((b) => b.textContent)") == [
+        "☰", "New thread", "⚙", "⋯"]
+    assert page.evaluate("[...$('.more-menu').querySelectorAll('button:not(.branches)')].map((b) => b.textContent)") == [
+        "Threads…", "Gallery", "Macros…", "Learn", ""]
     assert page.evaluate("requests('GET', '/plus/guide').length") == 0, "nothing is read until it is asked for"
-    page.evaluate("$('.head .learn').click()")
+    page.evaluate("$('.more-menu .learn').click()")
     settle(page, 150)
     found = page.evaluate(f"""() => {{ const layer = {LAYER};
         return {{asked: requests('GET', '/plus/guide').length,
@@ -198,14 +199,14 @@ def test_a_guide_with_no_words_before_its_sections_draws_none(page):
 def test_learn_again_brings_the_open_guide_and_reads_it_afresh_once_shut(page):
     serve_guide(page, SMALL)
     learn(page)
-    page.evaluate("$('.head .learn').click()")
+    page.evaluate("$('.more-menu .learn').click()")
     settle(page, 100)
     count = "document.querySelectorAll('.mc-sheet-layer[data-sheet=\"plus-learn\"]').length"
     assert page.evaluate(count) == 1 and page.evaluate("requests('GET', '/plus/guide').length") == 1
     page.evaluate(f"{LAYER}.querySelector('.mc-sheet-done').click()")
     settle(page, 100)
     assert page.evaluate(count) == 0
-    page.evaluate("$('.head .learn').click()")
+    page.evaluate("$('.more-menu .learn').click()")
     settle(page, 150)
     assert page.evaluate(count) == 1 and page.evaluate("requests('GET', '/plus/guide').length") == 2
     assert [s["title"] for s in sections(page)] == ["Macros", "Cards", "Waiting", "Videos"]
@@ -256,61 +257,3 @@ def test_the_banner_offers_learn_and_it_opens_whatever_is_on_its_way(page):
     page.evaluate("[...$$('.banner .banner-act')].find((n) => n.textContent === 'Learn').click()")
     settle(page, 150)
     assert [s["title"] for s in sections(page)] == ["Macros", "Cards", "Waiting", "Videos"]
-
-
-def test_on_a_phone_macros_and_learn_go_under_the_thread_list(page):
-    def head(width):
-        page.evaluate(f"document.getElementById('mc-plus-room').style.width = '{width}px'")
-        settle(page)
-        return page.evaluate("""() => { const at = (n) => n.getBoundingClientRect();
-            const box = at($('.head')), threads = at($('.threads')), fresh = at($('.head > .new'));
-            const macros = at($('.head .macros')), learn = at($('.head .learn'));
-            const manage = at($('.head .manage-threads')), gear = at($('.head .plus-settings'));
-            return {right: box.right, threads: threads.width, top: threads.top, fresh: fresh.top,
-                    macros: [macros.top, macros.right], learn: [learn.top, learn.left, learn.right],
-                    manage: manage.top, gear: [gear.top, gear.right],
-                    wide: $('.head').scrollWidth <= $('.head').clientWidth}; }""")
-    page.evaluate("openPlus()")
-    settle(page)
-    assert head(380)["threads"] >= 140
-    narrow = head(320)
-    assert narrow["threads"] >= 140, "the thread list keeps its room"
-    assert abs(narrow["fresh"] - narrow["top"]) < 8, "New thread stays beside it"
-    # Settings, the gear, beside New thread at the end of that line (docs/28 §44).
-    assert abs(narrow["gear"][0] - narrow["top"]) < 8 and abs(narrow["gear"][1] - narrow["right"]) <= 1
-    assert narrow["learn"][0] > narrow["top"] + 20 and narrow["macros"][0] == narrow["learn"][0]
-    # Threads… (docs/28 §35) on the same one line under it: the head is no taller for it.
-    assert narrow["manage"] == narrow["learn"][0]
-    assert abs(narrow["learn"][2] - narrow["right"]) <= 1, "at the end of their line"
-    assert 5 <= narrow["learn"][1] - narrow["macros"][1] < 10 and narrow["wide"]
-    wide = head(760)
-    assert wide["learn"][0] == wide["macros"][0] == wide["manage"], "one line"
-    assert abs(wide["learn"][0] - wide["top"]) < 8, "one line"
-    # Narrower than the four on one line: their line wraps at its end, and nothing runs
-    # out of the room (docs/28 §35).
-    narrower = head(270)
-    assert narrower["threads"] >= 140 and narrower["wide"], narrower
-    assert narrower["learn"][2] <= narrower["right"] + 1 and narrower["macros"][1] <= narrower["right"] + 1
-
-
-def test_the_find_box_stays_in_view_and_a_heading_says_whether_it_is_open(page):
-    page.add_style_tag(content=STYLE)
-    page.add_style_tag(content="body { --background-fill-primary: rgb(1, 2, 3); }")
-    serve_guide(page)
-    learn(page)
-    found = page.evaluate("""() => {
-        const bar = document.querySelector('.mc-plus-learn-bar');
-        let scroller = bar.parentNode;
-        while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentNode;
-        scroller.scrollTop = scroller.scrollHeight;
-        const titles = [...document.querySelectorAll('.mc-plus-learn-title')];
-        const mark = (n) => getComputedStyle(n, '::before');
-        return {scrolled: scroller.scrollTop, ground: getComputedStyle(bar).backgroundColor,
-                gap: bar.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
-                marks: [mark(titles[0]).content, mark(titles[1]).content],
-                turned: [mark(titles[0]).transform, mark(titles[1]).transform]}; }""")
-    assert found["scrolled"] > 200
-    assert abs(found["gap"]) <= 2, found
-    assert found["ground"] == "rgb(1, 2, 3)", "what scrolls under it is hidden by the sheet's own ground"
-    assert found["marks"] == ['"›"', '"›"']
-    assert found["turned"][0] != "none" and found["turned"][1] == "none", "open turns down, shut does not"

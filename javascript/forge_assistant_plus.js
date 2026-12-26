@@ -6356,29 +6356,30 @@
             settings.setAttribute("aria-label", "Settings");
             nodes.settings = settings;
             this.on(settings, "click", () => openSettings(this));
-            // They go to a line of their own, at its end, where the room is too narrow for
-            // them beside the thread list (ROOM_STYLE's `.head`).
-            const extras = make(doc, "span", "extras");
+            // The bar holds what is used most (2026-12-26: "Things i need on top layer? LLM
+            // Studio settings, thread switcher, new thread button, batch size / re roll /
+            // count, Loras, conversation+ settings"), and ⋯ the rest: BBox and Pin, then
+            // everything that opens something (`toggleMore`).
+            const more = button(doc, "new more", "\u22ef", MORE_TITLE);
+            more.setAttribute("aria-label", "More");
+            more.setAttribute("aria-expanded", "false");
+            nodes.more = more;
+            this.on(more, "click", () => this.toggleMore());
+            const menu = make(doc, "div", "more-menu");
+            menu.setAttribute("role", "group");
+            menu.setAttribute("aria-label", "More");
+            menu.hidden = true;
+            nodes.moreMenu = menu;
             // Branches: this conversation's, as a tree (2026-12-25), while it has any.
             const branches = button(doc, "new branches", "Branches", "Every branch of this conversation, as a "
                 + "tree: see where each one starts, and go to it");
             branches.hidden = true;
             nodes.branches = branches;
             this.on(branches, "click", () => openBranches(this, null));
-            extras.appendChild(branches);
-            extras.appendChild(manage);
-            extras.appendChild(gallery);
-            extras.appendChild(macros);
-            extras.appendChild(learn);
-            // The gear beside New thread, at the end of the first line.
-            head.appendChild(settings);
-            head.appendChild(extras);
 
             // Every thread here is a Conversation+ thread (its bank, docs/28 §19):
-            // what is left to switch is whether it asks first, and its pin.
+            // what is left to switch is BBox and its pin here, and Ask first in Settings.
             const plusbar = make(doc, "div", "plusbar");
-            const ask = switchNode(doc, "Ask first", "Show what a macro will do, and run it only when you "
-                + "press Run");
             const pinLabel = make(doc, "label", "pin");
             pinLabel.appendChild(make(doc, "span", "", "Pin"));
             const pin = make(doc, "select", "pinned");
@@ -6417,16 +6418,14 @@
             const bbox = switchNode(doc, "BBox", "Krea 2 and MOSS-Image macros are called with a "
                 + "layout: where each thing goes, in boxes. A @wildcard's .before or .after draws one "
                 + "line for every picture of a run");
-            plusbar.appendChild(ask.node);
-            plusbar.appendChild(bbox.node);
-            plusbar.appendChild(pinLabel);
             plusbar.appendChild(batchNode);
             // LoRAs: how many the macro in use runs with here -- the pin, else the Forge macro
             // that ran last -- and the Lora Viewer on them (2026-12-22).
             const loras = button(doc, "bar-loras");
             loras.hidden = true;
             if (loraCompare()) loras.appendChild(loraCompare().icon(doc, "sliders", 16));
-            const lorasText = make(doc, "span", "", "LoRAs");
+            loras.appendChild(make(doc, "span", "loras-word", "LoRAs "));
+            const lorasText = make(doc, "span", "loras-count");
             loras.appendChild(lorasText);
             this.on(loras, "click", () => {
                 const found = this.view && this.plusOf(this.view).loras;
@@ -6468,8 +6467,7 @@
             const lastText = make(doc, "span", "last-text");
             lastrow.appendChild(lastText);
 
-            head.parentNode.insertBefore(plusbar, head.nextSibling);
-            head.parentNode.insertBefore(lastrow, plusbar.nextSibling);
+            head.parentNode.insertBefore(lastrow, head.nextSibling);
             head.parentNode.insertBefore(banner, lastrow.nextSibling);
             head.parentNode.insertBefore(learnbar, banner.nextSibling);
 
@@ -6486,12 +6484,26 @@
             head.insertBefore(llmMenu, head.firstChild);
             const llmChip = button(doc, "llm llm-chip", "", "The model: switch, load or unload it");
             llmChip.hidden = true;
-            extras.appendChild(llmChip);
+            // New thread is a + where the bar is narrow (ROOM_STYLE).
+            nodes.fresh.textContent = "";
+            nodes.fresh.classList.add("fresh");
+            nodes.fresh.setAttribute("aria-label", "New thread");
+            nodes.fresh.appendChild(make(doc, "span", "fresh-word", "New thread"));
+            head.appendChild(plusbar);
+            head.appendChild(settings);
+            head.appendChild(more);
+            // ⋯: whose threads these are, the thread's two switches, what opens, the model.
+            menu.appendChild(nodes.who);
+            const choices = make(doc, "div", "more-set");
+            choices.appendChild(bbox.node);
+            choices.appendChild(pinLabel);
+            menu.appendChild(choices);
+            [branches, manage, gallery, macros, learn, llmChip].forEach((one) => menu.appendChild(one));
             const topbar = make(doc, "div", "topbar");
             topbar.setAttribute("data-mc-llm-bar", "");
             topbar.setAttribute("data-open", "1");
             topbar.appendChild(head);
-            topbar.appendChild(plusbar);
+            topbar.appendChild(menu);
             nodes.stage.insertBefore(topbar, nodes.transcript);
             nodes.shell.insertBefore(lastrow, nodes.status);
 
@@ -6548,7 +6560,6 @@
 
             Object.assign(nodes, {head, gallery, macros, learn, plusbar, lastrow, lastText,
                                   topbar, llmMenu, llmChip,
-                                  ask: ask.input, askNode: ask.node,
                                   bbox: bbox.input, bboxNode: bbox.node, pin, loras, lorasText, batchNode, batchSize, batchReroll, batchCount, banner, bannerText, freshPlus,
                                   openMacros, bannerLearn, list, composer, clip, file,
                                   learnbar, learnText, learnBack, learnStart});
@@ -6623,7 +6634,51 @@
             const wanted = shown ? "1" : "0";
             if (topbar.getAttribute("data-open") !== wanted) topbar.setAttribute("data-open", wanted);
             if (shown) this.copyChip();
-            else this.barAtEnd = false;
+            else {
+                this.barAtEnd = false;
+                this.toggleMore(false);
+            }
+        };
+
+        /** ⋯ and what it holds, under the bar's end: shown, or put away -- by a press on ⋯
+         *  again, anywhere outside it, Escape, or one of its buttons, which open something. */
+        Plus.prototype.toggleMore = function (open) {
+            const nodes = this.nodes;
+            if (!nodes || !nodes.moreMenu) return;
+            const wanted = open === undefined ? nodes.moreMenu.hidden : !!open;
+            if (nodes.moreMenu.hidden === !wanted) return;
+            if (wanted) {
+                // The stage clips it: no taller than what is under the bar.
+                const room = (nodes.stage.clientHeight || 0) - (nodes.topbar.offsetHeight || 0) - 8;
+                nodes.moreMenu.style.maxHeight = Math.max(120, room) + "px";
+                this.copyChip();
+            }
+            nodes.moreMenu.hidden = !wanted;
+            nodes.more.setAttribute("aria-expanded", String(wanted));
+            if (!wanted) this.syncBar();
+        };
+
+        Plus.prototype.wireMore = function () {
+            const nodes = this.nodes;
+            const within = (event) => {
+                const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+                return path.indexOf(nodes.moreMenu) >= 0 || path.indexOf(nodes.more) >= 0;
+            };
+            this.on(this.doc, "pointerdown", (event) => {
+                if (!nodes.moreMenu.hidden && !within(event)) this.toggleMore(false);
+            }, true);
+            this.on(nodes.shell, "keydown", (event) => {
+                if (event.key !== "Escape" || nodes.moreMenu.hidden) return;
+                event.preventDefault();
+                event.stopPropagation();
+                this.toggleMore(false);
+                nodes.more.focus();
+            });
+            this.on(nodes.moreMenu, "click", (event) => {
+                if (event.target && typeof event.target.closest === "function" && event.target.closest("button")) {
+                    this.toggleMore(false);
+                }
+            });
         };
 
         /** Shown because the reader asked: at the conversation's end, the end keeps it
@@ -6638,6 +6693,7 @@
             const nodes = this.nodes;
             const transcript = nodes.transcript;
             if (!transcript || transcript.scrollHeight - transcript.clientHeight <= BAR_SLACK_PX) return true;
+            if (nodes.moreMenu && !nodes.moreMenu.hidden) return true;
             const active = this.root && this.root.activeElement;
             return !!(active && nodes.topbar.contains(active));
         };
@@ -6719,6 +6775,7 @@
             if (!event || event.ctrlKey || event.metaKey) return;
             const dx = Number(event.deltaX) || 0;
             const dy = Number(event.deltaY) || 0;
+            this.toggleMore(false);
             // Sideways is a gallery row's, never the conversation's.
             if (!dy || Math.abs(dx) > Math.abs(dy)) return;
             this.barHeld(dy < 0 ? "back" : "forward", BAR_WHEEL_GAP_MS);
@@ -6795,6 +6852,7 @@
         Plus.prototype.wirePlus = function () {
             const nodes = this.nodes;
             this.wireBar();
+            this.wireMore();
             this.on(nodes.macros, "click", () => openManager());
             this.on(nodes.openMacros, "click", () => openManager());
             this.on(nodes.learn, "click", () => openLearn(this));
@@ -6806,7 +6864,6 @@
                 if (this.inLearn()) this.closeLearn();
             });
             this.on(nodes.learnStart, "click", () => this.startOver(nodes.learnStart));
-            this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
             this.on(nodes.bbox, "change", () => this.setThread({bbox: nodes.bbox.checked}));
             this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
             this.on(nodes.batchSize, "change", () => this.setThread({batch_size: Number(nodes.batchSize.value)}));
@@ -6862,6 +6919,12 @@
                 select.appendChild(option);
             }
             return select;
+        }
+
+        /** Every picture of a message of yours, first to last, as the snapshot says them. */
+        function picturesOfRow(row) {
+            const first = row && row.attachment;
+            return first ? [first].concat(first.more || []) : [];
         }
 
         function switchNode(doc, text, title) {
@@ -7022,20 +7085,23 @@
             const plus = this.plusOf(view);
             const thread = !!(view.selection && view.selection.thread && view.conversation);
             const busy = !!this.pending;
-            if (nodes.ask.checked !== !!plus.ask_first) nodes.ask.checked = !!plus.ask_first;
-            nodes.ask.setAttribute("aria-checked", String(!!plus.ask_first));
-            nodes.ask.disabled = !thread || busy;
-            nodes.askNode.classList.toggle("off", !thread);
             if (nodes.bbox.checked !== !!plus.bbox) nodes.bbox.checked = !!plus.bbox;
             nodes.bbox.setAttribute("aria-checked", String(!!plus.bbox));
             nodes.bbox.disabled = !thread || busy;
             nodes.bboxNode.classList.toggle("off", !thread);
             this.renderPin(plus, thread && !busy);
             this.renderBatch(plus, thread && !busy);
+            // What ⋯ holds that changes what a message does is said on it.
+            const set = [thread && plus.bbox ? "BBox is on" : "",
+                         thread && plus.pin ? "pinned to @" + plus.pin : ""].filter(Boolean).join(", ");
+            nodes.more.classList.toggle("set", !!set);
+            const title = MORE_TITLE + (set ? ". Now: " + set : "");
+            if (nodes.more.title !== title) nodes.more.title = title;
             const loras = thread && loraCompare() ? plus.loras : null;
             nodes.loras.hidden = !loras;
             if (loras) {
-                const words = "LoRAs " + (Number(loras.count) || 0);
+                const words = String(Number(loras.count) || 0);
+                nodes.loras.setAttribute("aria-label", "LoRAs " + words);
                 if (nodes.lorasText.textContent !== words) nodes.lorasText.textContent = words;
                 nodes.loras.classList.toggle("chosen", !!loras.chosen);
                 nodes.loras.title = "The LoRAs @" + loras.macro + " runs with in this conversation"
@@ -7339,11 +7405,11 @@
                 doneTitle: "Send these words; what is there now is kept",
                 text: before,
                 placeholder: "Your message’s new words…",
-                picture: this.editPicture(row),
+                pictures: this.editPictures(row),
                 textSize: this.typingSize(),
                 hint: "Type @ for your tools.",
                 tools: (text, dialog) => this.editTools(row, text, dialog, {character, thread}),
-                done: (text) => this.sendEdit(row, text, before, character, thread),
+                done: (text, pictures) => this.sendEdit(row, text, before, character, thread, pictures),
             });
             return Promise.resolve(true);
         };
@@ -7423,19 +7489,25 @@
         /** Send again: refused in the dialog, which stays open, when there is nothing to
          *  send, nothing changed or the thread is no longer the one on screen; else sent,
          *  and the room goes to its branch once it is made. */
-        Plus.prototype.sendEdit = function (row, text, before, character, thread) {
+        Plus.prototype.sendEdit = function (row, text, before, character, thread, pictures) {
             if (ramDiskHolds()) {
                 return {ok: false, message: "Your RAM disk is off: the notice says what to do, then send again."};
             }
             const words = String(text || "").trim();
-            if (!words && !row.attachment) return {ok: false, message: "Your message needs words or a picture."};
-            if (words === before.trim()) {
-                return {ok: false, message: "These are the words it has. Change them, or press Cancel."};
+            const chosen = pictures || {keep: [], tokens: [], changed: false};
+            if (!words && !chosen.keep.length && !chosen.tokens.length) {
+                return {ok: false, message: "Your message needs words or a picture."};
+            }
+            if (words === before.trim() && !chosen.changed) {
+                return {ok: false, message: "Nothing is changed yet. Change its words or its pictures, or press Cancel."};
             }
             const view = this.view || {};
             const now = String((view.selection && view.selection.thread) || "");
             if (!thread || now !== thread) return {ok: false, message: "That thread is not on screen any more."};
-            const envelope = this.envelopeFor("resend_from_user", row, {text: words});
+            const changes = {text: words};
+            if (chosen.changed) changes.keep_pictures = chosen.keep;
+            if (chosen.tokens.length) changes.attachment_tokens = chosen.tokens;
+            const envelope = this.envelopeFor("resend_from_user", row, changes);
             const store = this.store();
             if (!envelope || !store) return {ok: false, message: "That thread is not on screen any more."};
             return Promise.resolve(store.send(envelope)).then((outcome) => {
@@ -7444,36 +7516,61 @@
                         || "That could not be sent."};
                 }
                 this.arrived(outcome, "resend_from_user", {}, true, character, thread,
-                             this.editedAhead(row, words, outcome));
+                             this.editedAhead(row, words, outcome, chosen));
                 return {ok: true};
             }, (error) => ({ok: false, message: failure(error, "That could not be sent.")}));
         };
 
         /** The branch an edit makes, before it is read: the messages before it and the one
-         *  with its new words, which offers nothing until then. */
-        Plus.prototype.editedAhead = function (row, words, outcome) {
+         *  with its new words and the pictures it kept, which offers nothing until then. */
+        Plus.prototype.editedAhead = function (row, words, outcome, chosen) {
             const shown = this.view && this.view.conversation;
             const made = (outcome && outcome.resulting_conversation) || {};
             if (!shown || !shown.conversation || !Array.isArray(shown.messages)) return null;
+            const kept = chosen && chosen.changed
+                ? picturesOfRow(row).filter((one, at) => chosen.keep.indexOf(at) >= 0) : null;
+            const attachment = !kept ? row.attachment
+                : (kept.length ? Object.assign({}, kept[0], {more: kept.slice(1)}) : null);
             return Object.assign({}, shown, {
                 conversation: Object.assign({}, shown.conversation, {thread_id: String(made.thread_id || ""),
                                                                     revision: null}),
                 messages: shown.messages.filter((one) => one.index < row.index)
-                    .concat([Object.assign({}, row, {text: words, versions: [words], active: 0, sending: true})]),
+                    .concat([Object.assign({}, row, {text: words, versions: [words], active: 0, sending: true,
+                                                     attachment})]),
                 plus: Object.assign({}, shown.plus, {ways: {}}),
             });
         };
 
-        /** The edited message's picture for the dialog, fetched with the page's key as
-         *  the bubble's is, or the frame saying it is gone; null without one. */
-        Plus.prototype.editPicture = function (row) {
-            const attachment = row && row.attachment;
-            if (!attachment) return null;
+        /** The edited message's pictures for the dialog's strip (2026-12-26: "I want to see
+         *  them all, and be able to delete, or add more"): each by its place in the message,
+         *  fetched with the page's key as the bubble's is, or its tile saying it is gone;
+         *  and how one added there is uploaded, and given up. */
+        Plus.prototype.editPictures = function (row) {
             const store = this.store();
-            if (!attachment.url || !attachment.available || !store || typeof store.picture !== "function") {
-                return {missing: true, alt: "This message’s picture"};
-            }
-            return {alt: "This message’s picture", load: () => store.picture(attachment.url)};
+            const shell = NS.shell;
+            const video = !!row.plus_video;
+            return {
+                items: picturesOfRow(row).map((one, at) => {
+                    const there = one.url && one.available && store && typeof store.picture === "function";
+                    return Object.assign({key: at, name: one.name || (video ? "Your video" : "Your picture"),
+                                          video: video && at === 0},
+                                         there ? {load: () => store.picture(one.url)} : {missing: true});
+                }),
+                most: MOST_PICTURES,
+                upload: (file) => store.upload(file),
+                release: (token) => {
+                    if (shell && typeof shell.giveUp === "function") shell.giveUp(store, [{token}]);
+                },
+                pasted: (event, box) => (shell && typeof shell.pastedFiles === "function"
+                    ? shell.pastedFiles(event, box) : []),
+                refuse: (file, tiles) => {
+                    if (/^video\//i.test(String(file.type || ""))) {
+                        return "A video goes alone in its message: send it in a new one.";
+                    }
+                    return tiles.some((tile) => tile.video)
+                        ? "A video goes alone in its message: take it off to add a picture." : "";
+                },
+            };
         };
 
         /** The room's typing size, as its Aa keeps it; 0 for the page's own. */
@@ -7803,7 +7900,7 @@
                 groups.forEach((group, place) => {
                     const shown = group.items || [];
                     if (!shown.length) return;
-                    const mark = make(this.doc, "span", "strip-mark", String(place + 1));
+                    const mark = make(this.doc, "span", "strip-turn", String(place + 1));
                     mark.title = String(group.text || "");
                     mark.setAttribute("aria-label", "Your message: " + String(group.text || ""));
                     strip.appendChild(mark);
@@ -8466,6 +8563,8 @@
     /** Learn's conversation's id (mc_plus_learn.LEARN_ID): a thread no list shows. */
     const LEARN_ID = ".learn";
     const START_OVER = "Start over";
+    const MOST_PICTURES = 8;
+    const MORE_TITLE = "More: BBox, Pin, Branches, Threads…, Gallery, Macros…, Learn and the model";
     const PLACEHOLDER = "Message…  @ for a macro";
     const LEARN_WORDS_ONLY = "Learn's conversation takes words only. Ask in words, or go back to your "
         + "thread to send a picture or a video.";
@@ -8528,6 +8627,9 @@
         // up out of sight while the conversation is at its end, back as the reader scrolls
         // up. The conversation keeps its height above its first message, so the first
         // message is never under it.
+        // Half the studio's fade at the conversation's top and foot (2026-12-26: "lets reduce
+        // the height of the conversation+ fad on top and bottom. Reduce it by half").
+        ".studio.plus { --fade: 9px; }",
         ".studio.plus .stage { overflow: hidden; }",
         ".studio.plus .transcript { padding-top: calc(var(--topbar-h, 0px) + var(--fade, 18px)); }",
         ".topbar { position: absolute; z-index: 4; top: 0; left: 0; right: 0; display: flex;",
@@ -8544,11 +8646,40 @@
         ".llm { flex: 0 0 auto; height: 32px; padding: 0 10px; white-space: nowrap; cursor: pointer;",
         "  border-radius: 999px; border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
         "  background: var(--button-secondary-background-fill, transparent); }",
-        ".head > .llm-menu { min-width: 32px; padding: 0 8px; }",
-        // On a narrow room the character's name gives way to ☰, so the thread list keeps
-        // its 140 px and New thread its place beside it.
+        // One line, and two where the room is narrow: batch, reroll, count and the LoRAs go
+        // under the thread list, and New thread is a +.
         ".topbar { container-type: inline-size; }",
-        "@container (max-width: 440px) { .head .who { display: none; } }",
+        ".head > .llm-menu, .head > .plus-settings, .head > .more { width: 32px; padding: 0; text-align: center; }",
+        ".head > .plus-settings { font-size: 1.05em; margin-left: auto; }",
+        ".head > .more { position: relative; font-weight: 700; }",
+        // BBox on, or a macro pinned: a dot in the accent.
+        ".head > .more.set::after { content: \"\"; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px;",
+        "  border-radius: 999px; background: var(--color-accent, currentColor); }",
+        ".head .threads { flex: 1 1 140px; }",
+        "@container (max-width: 760px) {",
+        "  .head { flex-wrap: wrap; }",
+        "  .head > .plusbar { order: 1; flex: 1 1 100%; }",
+        "  .head > .fresh { width: 32px; padding: 0; }",
+        "  .fresh-word { display: none; }",
+        "  .head > .fresh::before { content: \"+\"; font-size: 1.3em; line-height: 1; } }",
+        // On a phone the second line gives up its × and the LoRAs' name, so it stays one.
+        "@container (max-width: 460px) { .batch-times, .loras-word { display: none; } }",
+        ".more-menu { position: absolute; z-index: 1; top: calc(100% - 2px); right: 0; display: flex; flex-direction: column;",
+        "  gap: 2px; min-width: min(230px, 100%); max-width: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 6px;",
+        "  background: var(--background-fill-primary, Canvas); border-radius: 12px;",
+        "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
+        "  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }",
+        ".more-menu .who { max-width: none; padding: 2px 10px 4px; font-size: 0.85em;",
+        "  color: var(--body-text-color-subdued, inherit); }",
+        ".more-menu .who:empty { display: none; }",
+        ".more-set { display: flex; flex-direction: column; gap: 4px; padding: 2px 10px 8px; margin-bottom: 4px;",
+        "  border-bottom: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4)); }",
+        ".learning .more-set { display: none; }",
+        ".more-set .switch { justify-content: space-between; flex-direction: row-reverse; }",
+        ".more-set .pin { justify-content: space-between; }",
+        ".more-menu > button { height: auto; min-height: 36px; padding: 0 10px; text-align: left; border: 0;",
+        "  border-radius: 8px; background: transparent; }",
+        ".more-menu > button:hover, .more-menu > button:focus-visible { background: var(--background-fill-secondary, transparent); }",
         ".studio.plus .bubble { max-width: var(--forge-assistant-bubble, 75%);",
         "  padding: var(--forge-assistant-bubble-padding, 0.5em 0.85em);",
         "  font-size: var(--mc-plus-message-size, var(--forge-assistant-text, inherit)); }",
@@ -8586,21 +8717,7 @@
         "  background: var(--background-fill-secondary, transparent); }",
         "@media (pointer: coarse) {",
         "  .mc-text-size-row { min-height: 44px; } .mc-text-size-range { height: 32px; } }",
-        // Threads… and Gallery go under the thread list with Macros… and Learn, the four a
-        // little tighter than New thread so they keep one line on a phone; and that line
-        // wraps at its end rather than run out of the room where even that is too narrow
-        // (docs/28 §35).
-        ".head .extras { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }",
-        ".head .extras .new { padding: 0 10px; }",
-        // The head wraps rather than squeeze the thread list to a letter: the list keeps
-        // 140 px beside New thread, and Macros… and Learn go under them, at the end.
-        ".head { flex-wrap: wrap; }",
-        ".head .threads { flex: 1 1 140px; }",
-        ".head .extras { display: flex; gap: 6px; margin-left: auto; }",
-        ".head .macros { height: 32px; }",
-        // The gear, as narrow as its glyph lets it be (docs/28 §44).
-        ".head > .plus-settings { min-width: 32px; padding: 0 8px; font-size: 1.05em; }",
-        ".plusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; flex: 0 0 auto;",
+        ".plusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: 0 1 auto;",
         "  font-size: 0.9em; }",
         ".switch { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; cursor: pointer;",
         "  user-select: none; }",
@@ -8621,8 +8738,8 @@
         ".switch-input:disabled + .switch-track { opacity: 0.5; }",
         "@media (prefers-reduced-motion: reduce) { .switch-track, .switch-track::after { transition: none; } }",
         ".pin { display: inline-flex; align-items: center; gap: 6px; }",
-        ".batch { display: inline-flex; align-items: center; gap: 6px; }",
-        ".batch-select { height: 30px; padding: 0 6px; border-radius: 8px;",
+        ".batch { display: inline-flex; align-items: center; gap: 5px; }",
+        ".batch-select { height: 30px; padding: 0 4px; border-radius: 8px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--input-background-fill, transparent); }",
         ".batch.many .batch-select { border-color: var(--color-accent, currentColor); }",
@@ -8655,7 +8772,7 @@
         ".banner-act { min-height: 30px; padding: 2px 12px; }",
         ".clip { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;",
         "  width: 38px; height: 38px; padding: 0; }",
-        ".bar-loras { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px;",
+        ".bar-loras { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 10px;",
         "  margin-left: auto; font: inherit; font-size: 0.9em; color: inherit; cursor: pointer; border-radius: 999px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--button-secondary-background-fill, transparent); white-space: nowrap; }",
@@ -8685,7 +8802,10 @@
         ".strip .mc-plus-gallery-tile[data-playing=\"true\"] .mc-plus-gallery-mark { display: none; }",
         ".strip .mc-plus-gallery-video { position: absolute; inset: 0; }",
         ".strip .mc-plus-gallery-tile.missing { opacity: 0.4; }",
-        ".strip-mark { flex: 0 0 auto; min-width: 18px; padding: 0 4px; font-size: 0.75em; opacity: 0.65;",
+        // Never `strip-mark`: that is a reply gallery's scrubber's, whose rules put it at the
+        // top of the room as a white block (2026-12-26: "there is an artifact that appears
+        // above the conversation").
+        ".strip-turn { flex: 0 0 auto; min-width: 18px; padding: 0 4px; font-size: 0.75em; opacity: 0.65;",
         "  text-align: center; border-left: 1px solid currentColor; }",
         ".strip-empty { font-size: 0.85em; opacity: 0.7; padding: 0 6px; }",
         // The strip's toggle looks as the paperclip and Aa do: a round button with a
@@ -10491,6 +10611,7 @@
             });
         });
         const thread = String((view.selection && view.selection.thread) || "");
+        if (thread) sheet.body.appendChild(askSettings(room, sheet));
         if (thread) sheet.body.appendChild(tokenSettings(sheet, character, thread));
         sheet.body.appendChild(writes);
         sheet.body.appendChild(cardSettings(sheet));
@@ -10520,6 +10641,38 @@
             });
         });
         return sheet;
+    }
+
+    /** Ask first, this conversation's own (2026-12-26: "Ask first should go in settings"). */
+    function askSettings(room, sheet) {
+        const part = docMake("section", "mc-plus-settings-part mc-plus-ask");
+        const row = docMake("div", "mc-plus-spatial-row");
+        const toggle = docButton("mc-sheet-switch mc-plus-spatial-switch mc-plus-ask-switch", "",
+                                 "Show what a macro will do, and run it only when you press Run");
+        toggle.setAttribute("role", "switch");
+        toggle.setAttribute("aria-label", "Ask first");
+        toggle.appendChild(docMake("span", "mc-sheet-switch-track"));
+        const draw = (on) => toggle.setAttribute("aria-checked", String(!!on));
+        draw(room.plusOf(room.view).ask_first);
+        row.appendChild(toggle);
+        row.appendChild(docMake("span", "mc-plus-settings-label", "Ask first"));
+        part.appendChild(row);
+        part.appendChild(docMake("p", "mc-plus-note", "In this conversation, a card shows what a macro "
+            + "will do and waits for you to press Run."));
+        const whose = Object.assign({}, room.view.selection);
+        toggle.addEventListener("click", () => {
+            if (toggle.disabled) return;
+            const wanted = toggle.getAttribute("aria-checked") !== "true";
+            toggle.disabled = true;
+            draw(wanted);
+            room.setThread({ask_first: wanted}, whose).then((kept) => {
+                toggle.disabled = false;
+                if (kept || sheet.closed) return;
+                draw(!wanted);
+                sheet.say("That could not be changed.", "warn");
+            });
+        });
+        return part;
     }
 
     // The token bar (2026-12-18: "a bar that shows how much of the conversation is taken

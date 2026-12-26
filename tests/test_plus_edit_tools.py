@@ -198,3 +198,142 @@ def test_a_reply_saved_while_the_thread_is_read_is_in_the_snapshot_one_way_or_th
     monkeypatch.setattr(service, "_context_of", lambda key: None)
     found = service.snapshot("Ada", plus.identifier)
     assert found["messages"][-1]["text"] == "Let me see." and found["operation"] is None
+
+
+# -- the pictures of an edited message (2026-12-26: "I want to see them all, and be able to
+#    delete, or add more", docs/28 §117) ------------------------------------------------- #
+
+def changed(conversation, text="and now?", *, keep=None, add=(), at=-1, operation_id="op-edit"):
+    """``edit`` with the editor's strip: the places kept, and pictures uploaded in it."""
+    from test_conversation_service import envelope
+
+    import mc_llm_attachment_staging as staging
+
+    before = current(conversation)
+    index = [place for place, message in enumerate(before.messages) if message.role == "user"][at]
+    payload = {"text": text}
+    if keep is not None:
+        payload["keep_pictures"] = keep
+    if add:
+        payload["attachment_tokens"] = [staging.stage(picture, name).token for name, picture in add]
+    outcome = service.submit(envelope("resend_from_user", before, index=index, payload=payload,
+                                      operation_id=operation_id))
+    assert ops.drain(timeout=10)
+    if not outcome["ok"]:
+        return outcome, None
+    found, _ = ops.store_module.read(service.chats(), ops.Key(
+        character="Ada", thread_id=outcome["resulting_conversation"]["thread_id"]))
+    return outcome, found.messages[index]
+
+
+@pytest.fixture
+def three(plus, monkeypatch):
+    """A message of three pictures of yours: @image.1, 2 and 3."""
+    from test_conversation_service import envelope
+
+    import mc_llm_attachment_staging as staging
+
+    model = Model(monkeypatch)
+    tokens = [staging.stage(png(colour), f"{at}.png").token
+              for at, colour in enumerate(((200, 0, 0), (0, 200, 0), (0, 0, 200)))]
+    outcome = service.submit(envelope("send", current(plus), payload={"text": "these", "attachment_tokens": tokens}))
+    assert outcome["ok"] and ops.drain(timeout=10)
+    return model
+
+
+class TestThePicturesOfAnEdit:
+    def test_all_stay_until_told_otherwise(self, plus, three):
+        outcome, message = changed(plus)
+        assert numbers(outcome, message) == [1, 2, 3]
+
+    def test_those_taken_off_go_and_the_thread_keeps_its_own(self, plus, three):
+        outcome, message = changed(plus, keep=[0, 2])
+        assert numbers(outcome, message) == [1, 3]
+        assert [entry["name"] for entry in message.more_images] == ["2.png"]
+        mine = [one for one in current(plus).messages if one.records]
+        assert [len(one.records) for one in mine] == [3]
+
+    def test_the_second_is_the_first_once_the_first_goes(self, plus, three):
+        outcome, message = changed(plus, keep=[1])
+        assert numbers(outcome, message) == [2] and message.image_name == "1.png"
+
+    def test_one_added_goes_after_those_kept_with_the_next_number_and_the_model_sees_it(self, plus, three):
+        outcome, message = changed(plus, keep=[0], add=[("new.png", png((9, 9, 9)))])
+        assert numbers(outcome, message) == [1, 4]
+        assert message.more_images[0]["name"] == "new.png"
+        assert str(three.requests[-1].messages[-1]["content"]).count("image_url") >= 2
+        # The thread it was edited in is given no number for it.
+        assert len(mc_plus.state(key_of(plus))["pictures"]) == 3
+
+    def test_words_alone_once_every_picture_goes_and_nothing_at_all_is_refused(self, plus, three):
+        outcome, message = changed(plus, keep=[])
+        assert message.records == [] and not message.attached
+        outcome, _ = changed(plus, "", keep=[], operation_id="op-none")
+        assert outcome["error"]["message"] == "Your message needs words or a picture."
+
+    def test_an_upload_alone_is_a_message(self, plus, three):
+        outcome, message = changed(plus, "", keep=[], add=[("new.png", png((9, 9, 9)))])
+        assert outcome["ok"] and numbers(outcome, message) == [4]
+
+    def test_more_than_eight_are_refused_and_nothing_is_written(self, plus, three):
+        many = [(f"n{at}.png", png((at, 1, 1))) for at in range(6)]
+        outcome, _ = changed(plus, add=many)
+        assert outcome["error"]["message"] == "A message carries at most 8 pictures."
+
+    def test_an_upload_that_has_gone_is_said_in_sends_words(self, plus, three):
+        from test_conversation_service import envelope
+        outcome = service.submit(envelope("resend_from_user", current(plus), index=0, operation_id="op-gone",
+                                          payload={"text": "x", "attachment_tokens": ["nothing-there"]}))
+        assert outcome["error"]["message"] == "Attach this image again."
+
+    def test_the_upload_is_spent_and_its_settings_are_kept(self, plus, three, forge):
+        import mc_llm_attachment_staging as staging
+        from test_plus_attached import INFOTEXT
+        from test_plus_attached import png as made_png
+
+        outcome, message = changed(plus, keep=[0], add=[("made.png", made_png(INFOTEXT))])
+        assert [info["record"] for info in message.infos] == [message.records[1]]
+        assert all(one.image is None for one in staging._staged.values() if one.name == "made.png")
+
+    def test_places_that_are_no_places_are_refused(self, plus, three):
+        for at, wrong in enumerate(("0", [True], [-1], ["0"], [0.0], list(range(9)))):
+            outcome, _ = changed(plus, keep=wrong, operation_id=f"op-wrong-{at}")
+            assert "keep_pictures" in outcome["error"]["message"], wrong
+
+    def test_one_added_is_numbered_in_the_branch_before_the_reply_reads_it(self, plus, three, monkeypatch):
+        told = []
+        monkeypatch.setattr(ops, "_number_media", lambda key, record, video: told.append(
+            (key.thread_id, record, video)))
+        outcome, message = changed(plus, keep=[0], add=[("new.png", png((9, 9, 9)))])
+        assert told == [(outcome["resulting_conversation"]["thread_id"], message.records[1], False)]
+
+    def test_a_clip_is_not_added_in_an_edit(self, plus, three, monkeypatch):
+        from types import SimpleNamespace
+        monkeypatch.setattr(ops, "_staged_uploads", lambda tokens: [SimpleNamespace(video=object())])
+        outcome, _ = changed(plus, keep=[])
+        assert outcome["error"]["message"] == "A video goes alone in its message: send it in a new one."
+
+    def test_a_model_that_sees_no_pictures_is_refused_one_added(self, plus, three, monkeypatch):
+        monkeypatch.setattr(ops, "_sees", lambda: False)
+        outcome, _ = changed(plus, keep=[], add=[("new.png", png((9, 9, 9)))])
+        assert "the pictures you added" in outcome["error"]["message"]
+
+    def test_an_old_chats_own_picture_can_be_taken_off(self, plus, monkeypatch):
+        Model(monkeypatch)
+        send(plus, "look", "op-1", attachment=png())
+        store_ = service.chats()
+
+        def inline(conversation):
+            mine = [one for one in conversation.messages if one.image_path][0]
+            mine.image_path = ""
+            mine.image = "data:image/png;base64,AA"
+            return True
+        ops.store_module.transaction(store_, key_of(plus), current(plus).revision, inline)
+        # Kept, it is the message's one picture and takes none beside it.
+        outcome, _ = changed(plus, add=[("new.png", png((9, 9, 9)))], operation_id="op-beside")
+        assert "older conversation" in outcome["error"]["message"]
+        outcome, message = changed(plus, keep=[], add=[("new.png", png((9, 9, 9)))])
+        assert outcome["ok"], outcome
+        assert not message.image and len(message.records) == 1
+        outcome, message = changed(plus, "words alone", keep=[], operation_id="op-words")
+        assert outcome["ok"] and not message.attached

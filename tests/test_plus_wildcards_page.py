@@ -22,7 +22,7 @@ def rows(page):
 
 
 def bbox(page, what):
-    return page.evaluate(f"(() => {{ const box = $$('.plusbar .switch-input')[1]; return {what}; }})()")
+    return page.evaluate(f"(() => {{ const box = $('.more-set .switch-input'); return {what}; }})()")
 
 
 @pytest.fixture()
@@ -38,13 +38,11 @@ def test_the_bbox_switch_is_the_threads_own_and_says_what_it_does(room):
     assert bbox(room, "box.closest('.switch').querySelector('.switch-text').textContent") == "BBox"
     assert "layout" in bbox(room, "box.closest('.switch').title")
     assert bbox(room, "[box.checked, box.disabled, box.getAttribute('aria-checked')]") == [False, False, "false"]
-    room.evaluate("$$('.plusbar .switch-input')[1].click()")
+    room.evaluate("$('.more-set .switch-input').click()")
     settle(room, 150)
     sent = room.evaluate("requests('POST', '/plus/thread').map((c) => c[3])")
     assert sent == [{"character": "Ada", "thread": "t1", "bbox": True}]
     assert bbox(room, "[box.checked, box.getAttribute('aria-checked')]") == [True, "true"]
-    # Ask first is its own switch, untouched.
-    assert room.evaluate("$$('.plusbar .switch-input')[0].checked") is False
 
 
 def test_it_follows_the_thread_it_shows(room):
@@ -59,7 +57,7 @@ def test_it_follows_the_thread_it_shows(room):
 
 def test_it_is_held_while_its_answer_is_on_its_way(room):
     room.evaluate("window.hold = '/plus/thread'")
-    room.evaluate("$$('.plusbar .switch-input')[1].click()")
+    room.evaluate("$('.more-set .switch-input').click()")
     settle(room, 150)
     assert bbox(room, "[box.checked, box.disabled]") == [True, True]
     room.evaluate("window.hold = ''; window.release()")

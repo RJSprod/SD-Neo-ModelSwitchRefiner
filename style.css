@@ -9873,6 +9873,100 @@
     display: block;
 }
 
+/* Every picture of the message, a row of thumbs with a ✕ in each one's corner
+   and + at the end (2026-12-26: "I want to see them all, and be able to
+   delete, or add more"). One row whatever the count: it scrolls sideways. */
+.mc-message-editor-strip {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+}
+
+.mc-message-editor-strip::-webkit-scrollbar {
+    display: none;
+}
+
+.mc-message-editor-strip[hidden],
+.mc-message-editor-strip [hidden] {
+    display: none !important;
+}
+
+.mc-message-editor-tiles {
+    display: contents;
+}
+
+.mc-message-editor-tile,
+.mc-message-editor-add {
+    box-sizing: border-box;
+    position: relative;
+    flex: 0 0 auto;
+    width: 60px;
+    height: 60px;
+    padding: 0;
+    border: 1px solid var(--border-color-primary);
+    border-radius: 8px;
+    background: var(--background-fill-secondary, transparent);
+    overflow: hidden;
+}
+
+.mc-message-editor-add {
+    border-style: dashed;
+    color: inherit;
+    font: inherit;
+    font-size: 1.5em;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.mc-message-editor-thumb {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.mc-message-editor-tile-uploading .mc-message-editor-thumb,
+.mc-message-editor-tile-missing .mc-message-editor-thumb {
+    opacity: 0.4;
+}
+
+.mc-message-editor-tile-missing {
+    border-color: var(--error-text-color, #dc2626);
+}
+
+.mc-message-editor-tile-video::after {
+    content: "\25B6";
+    position: absolute;
+    left: 5px;
+    bottom: 3px;
+    color: white;
+    font-size: 12px;
+    text-shadow: 0 0 3px black;
+    pointer-events: none;
+}
+
+/* A finger's target in the tile's corner, the mark itself small. */
+.mc-message-editor-drop {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 30px;
+    height: 30px;
+    padding: 0 3px 4px 8px;
+    border: 0;
+    border-radius: 0;
+    background: radial-gradient(circle at calc(100% - 12px) 12px, rgba(0, 0, 0, 0.72) 9px, transparent 10px);
+    color: white;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+}
+
 /* The box. Its height is the script's, from the words and the room; its size
    the opener's typing size (--mc-message-editor-size, written by the script),
    and never under 16px, so a phone does not zoom the page when it is

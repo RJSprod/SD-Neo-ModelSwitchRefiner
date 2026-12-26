@@ -79,7 +79,7 @@ def serve_gallery(page, groups=GROUPS):
 def gallery(page):
     page.evaluate("openPlus()")
     settle(page)
-    page.evaluate("$('.head .gallery').click()")
+    page.evaluate("$('.more-menu .gallery').click()")
     page.wait_for_function(f"!!{LAYER}")
     settle(page, 150)
 
@@ -104,12 +104,11 @@ def test_gallery_is_beside_threads_macros_and_learn(page):
     serve_gallery(page)
     page.evaluate("openPlus()")
     settle(page)
-    found = page.evaluate("""() => ({head: $$('.head button').filter((node) => !node.classList.contains('branches'))
+    found = page.evaluate("""() => ({head: $$('.more-menu button').filter((node) => !node.classList.contains('branches'))
             .map((node) => node.textContent),
-        title: $('.head .gallery').title})""")
+        title: $('.more-menu .gallery').title})""")
     # Branches is there only while the thread has some (test_plus_branches_page.py).
-    # Settings, the gear beside New thread (docs/28 §44).
-    assert found["head"] == ["☰", "New thread", "⚙", "Threads…", "Gallery", "Macros…", "Learn", ""]
+    assert found["head"] == ["Threads…", "Gallery", "Macros…", "Learn", ""]
     assert "a thread at a time" in found["title"]
 
 
@@ -176,7 +175,7 @@ def test_per_row_is_the_clipboards_control_kept_by_this_browser(page):
 def test_gallery_pressed_again_while_it_is_open_opens_no_second(page):
     serve_gallery(page)
     gallery(page)
-    page.evaluate("$('.head .gallery').click()")
+    page.evaluate("$('.more-menu .gallery').click()")
     settle(page, 100)
     assert page.evaluate("document.querySelectorAll('.mc-sheet-layer[data-sheet=\"plus-gallery\"]').length") == 1
     assert page.evaluate("requests('GET', '/plus/gallery').length") == 1

@@ -5622,7 +5622,7 @@ cache when the model's own start runs again ([docs/28 §43 and §56](docs/28-con
    on a picture save it as the gallery's two buttons do. Double tap a picture or
    a video to see it full screen. The card is in the Forge Assistant's panel and
    the WanGP studio too.
-5. **Switches over the conversation.**
+5. **Switches:** **Ask first** is in **⚙**, the other two under **⋯**.
    - **Ask first:** a macro the model picks waits for **Run**, and you can
      change its prompt first.
    - **Pin:** one macro, used for every message in the thread.
@@ -5939,7 +5939,7 @@ refusal -- nobody chosen, no thread, the room not opened -- is said on the room'
 by the Clipboard. Mini Paint NEO calls this extension's `window.mcPlus.attach`
 ([docs/28 §63](docs/28-conversation-plus.md)).
 
-**BBox** (2026-12-11). The bar's **BBox**, after Ask first, is the thread's, off until
+**BBox** (2026-12-11). **BBox**, under the top bar's **⋯**, is the thread's, off until
 you turn it on. While it is on, a Krea 2 or MOSS-Image macro is called with a layout as
 its prompt, written in the reply itself whether you named the macro or the model chose
 it (2026-12-20: "When BBOX is turned, thats when the model should be instructed to build
@@ -6380,10 +6380,14 @@ to send again by editing my message, I don't want the conversation that took pla
 to disapear, instead, treat it the same as if I told the LLM to 'retry'. So I should see
 that ability to switch between the different versions of the message I sent, with the same
 control to switch between them that the replies have"). Edit opens the message editor with
-your words and one way to finish, **Send again**: a reply is written to the new words, and
+your words, every picture the message carries and one way to finish, **Send again**: a reply
+is written to the new words, and
 your message as it was, with everything after it, is a **‹** away beside it. It is a branch
 underneath -- everything before the message, copied -- but the same conversation on screen,
-under the same title. Words left as they were, or no words and no picture, keep the editor
+under the same title. The pictures are a row over the words: ✕ takes one off, + or a paste
+adds more, eight a message at most (2026-12-26: "i cant even see all of my attachments. I
+want to see them all, and be able to delete, or add more"), and what is added and not sent is
+given up. An edit that changes nothing, or leaves no words and no picture, keeps the editor
 open with the reason. Until then the editor had a second way, **Send here**, which deleted
 every message after yours; to delete them, press **Delete from here**. The conversation
 stays on screen all the way to the new branch, on a slow connection too: a branch this page
@@ -6393,8 +6397,8 @@ has not read is drawn from what is already on it until it has (`Store.moveTo`)
 **Branches** (2026-12-25: "need a way to navigate all of these internal to thread branches.
 I can think of there being a special tree / branch layout I can trigger to see all the
 branches and I can tap at once each node to see what message that branch spawned from").
-While a conversation has more than one, **Branches** and their number are in the room's top
-bar, and the *2/3* beside a message opens the same view on that message. It is the
+While a conversation has more than one, **Branches** and their number are under the top bar's
+**⋯**, and the *2/3* beside a message opens the same view on that message. It is the
 conversation as a tree: a row a stretch of messages with nothing parting in it, under the
 row it goes on from, with the branch on screen in the accent down to *You are here*. A tap on
 a row says the message it branches from, and marks it in the tree; shows its own words in
@@ -6499,7 +6503,9 @@ the Forge Assistant's panel and the WanGP studio, in full screen and in the row
 above, and on a picture of yours. In full screen only a hold attaches: a right click
 there is what a remote desktop sends as two fingers land to scroll (2026-12-21: "This
 gesture collides with two finger drag to scroll, when remote!"; [docs/28 §98.2](docs/28-conversation-plus.md)). It is outlined in the accent, and the composer
-names it (*@image.3*, *Attached: @image.3*) with its picture beside it. Hold it
+has its picture: what is attached is one row of thumbs over the box, each with a ✕ in its
+corner, its name in its title (2026-12-26: "I would be okay with a strip of thumbs and x
+buttons only"); in the panel a line that names it (*Attached: @image.3*). Hold it
 again, or press its ✕ in the composer, to take it off. Another held goes beside it,
 up to eight pictures a message, beside any you uploaded too. A video goes alone:
 holding one asks before it replaces what is attached, and a picture held while a
@@ -6516,13 +6522,13 @@ with it, after your words: *[@image.3 was made by
 message is the picture's number, and the prompt goes with the message being answered
 while the picture is in play (since 2026-12-19, *Notes only while their picture is in
 play*). Every view shows it
-folded under your picture (*Made by @krea.cat*) and the composer shows it before you
-send. An edit that takes the picture off, or puts another on, takes the prompt with
+folded under your picture (*Made by @krea.cat*), and pointing at its thumb in the composer
+says it before you send. An edit that takes the picture off, or puts another on, takes the prompt with
 it; a branch keeps it. A picture of yours, and one whose job is no longer kept, has
 none. The log names the macro, never the prompt.
 
 **Batch size and count** (2026-12-10). The bar has **Batch size** and **Batch count**
-beside Ask first and the pin, each 1 to 10, for the thread open, and every Forge
+each 1 to 10, for the thread open, and every Forge
 macro's run in the thread makes Batch size pictures, as Generate's own Batch size does; since
 2026-12-17 the count is replies to your message (below). A
 WanGP macro makes one video a run: its size is always 1, and its card says so in a
@@ -6802,8 +6808,14 @@ always be there ... a top bar that only shows up when you drag / scroll down on 
 ... I want the conversation thread and the reply area to be the full view"). The room's
 head and its bar are one top bar laid over the top of the conversation, which takes the
 whole room from Forge's tab bar to the bottom of the window: LLM Studio's own bar is not
-drawn while Conversation+ shows, and its **☰** and model chip are at the two ends of the
-head. The top bar is put away until it is asked for: a finger dragging the conversation
+drawn while Conversation+ shows. On the bar are **☰** (LLM Studio's workspaces), the thread
+list, **New thread**, **Batch**, **Reroll** and **Count**, **LoRAs**, **⚙** and **⋯**, one line, or
+two where the room is narrow, New thread a + there (2026-12-26: "Things i need on top layer?
+LLM Studio settings, thread switcher, new thread button, batch size / re roll / count, Loras,
+conversation+ settings ... everything else can be combined"). **⋯** holds the rest: the
+character's name, BBox and Pin, Branches, Threads…, Gallery, Macros…, Learn and LLM Studio's
+model chip, with a dot on it while BBox is on or a macro is pinned. **Ask first** is the first
+switch in **⚙**, the thread's own as before. The top bar is put away until it is asked for: a finger dragging the conversation
 down and held for half a second, a wheel or the scroll bar kept going either way for half a
 second, a key held down, or a key that goes back (2026-12-24: "require only 0.5s, 1s is too
 long!"; a second until then. 2026-12-17: "Drag down makes it appear, drag up
@@ -6815,10 +6827,10 @@ controls has the keyboard. The status line and the **Last:** line are not in it:
 stay over the box you write in ("i still need the status bar for the conversation").
 **Jump to latest** floats over the foot of the conversation and takes no room, and
 messages fade out at the conversation's top and bottom edges rather than stop at a hard
-line -- in the WanGP studio too. LLM Studio's Conversation keeps its own header. Your own picture in a message keeps its height
+line, over 9 px in Conversation+ and 18 in the WanGP studio (2026-12-26: "Reduce it by half"). LLM Studio's Conversation keeps its own header. Your own picture in a message keeps its height
 while it is drawn again for a new revision.
 
-**The Gallery** (2026-12-11). **Gallery**, beside Threads… and Macros…, shows every
+**The Gallery** (2026-12-11). **Gallery**, under the top bar's ⋯, shows every
 picture and video of the character's Conversation+ threads, a group a thread: the
 newest thread first, and each thread's oldest first. A group's head says its title,
 how many pictures and videos it has, and **Open thread**, which takes you to it. A

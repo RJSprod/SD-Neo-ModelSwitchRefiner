@@ -72,7 +72,7 @@ def closes(page):
 
 def ask(page):
     """Learn's sheet opened from the room's head, and Ask about this pressed."""
-    page.evaluate("$('.head .learn').click()")
+    page.evaluate("$('.more-menu .learn').click()")
     settle(page, 150)
     page.click(ASK)
     settle(page, 150)
@@ -98,7 +98,7 @@ def drawn(page):
         plusbar: !$('.plusbar').hidden,
         banner: !$('.banner').hidden,
         threads: !$('.threads').hidden,
-        fresh: !$('.head .new:not(.macros):not(.learn):not(.gallery):not(.manage-threads)').hidden,
+        fresh: !$('.head .fresh').hidden,
         clip: !$('.composer .clip').hidden,
         placeholder: $('.input').placeholder,
         line: $('.status .line').textContent,
@@ -117,7 +117,7 @@ def test_learns_sheet_offers_ask_about_this_with_the_character(page):
     serve_learn(page)
     page.evaluate("openPlus()")
     settle(page)
-    page.evaluate("$('.head .learn').click()")
+    page.evaluate("$('.more-menu .learn').click()")
     settle(page, 150)
 
     found = page.evaluate(f"""() => {{ const button = document.querySelector('{ASK}');
@@ -176,7 +176,7 @@ def test_a_refusal_is_said_and_logged_and_nothing_moves(page):
 
 def test_from_learns_conversation_the_sheet_offers_no_second_ask(page):
     in_learn(page)
-    page.evaluate("$('.head .learn').click()")
+    page.evaluate("$('.more-menu .learn').click()")
     settle(page, 150)
 
     assert page.evaluate(f"!document.querySelector('{ASK}')")

@@ -55,7 +55,7 @@ def branches(page):
 
 
 def opened(page):
-    page.evaluate("$('.head .branches').click()")
+    page.evaluate("$('.more-menu .branches').click()")
     page.wait_for_function(f"!!{LAYER} && {LAYER}.querySelectorAll('.mc-plus-branch').length > 0")
     return shown(page)
 
@@ -84,13 +84,13 @@ def sent(page):
 def test_the_button_is_there_only_while_there_are_branches(page):
     page.evaluate("openPlus()")
     settle(page, 120)
-    assert page.evaluate("$('.head .branches').hidden") is True
+    assert page.evaluate("$('.more-menu .branches').hidden") is True
     page.evaluate("() => { fake.view.conversation.plus = {on: true, branches: 1, ways: {}}; fake.announce(); }")
     settle(page)
-    assert page.evaluate("$('.head .branches').hidden") is True
+    assert page.evaluate("$('.more-menu .branches').hidden") is True
     page.evaluate("() => { fake.view.conversation.plus = {on: true, branches: 4, ways: {}}; fake.announce(); }")
     settle(page)
-    assert page.evaluate("[$('.head .branches').hidden, $('.head .branches').textContent]") == [False, "Branches 4"]
+    assert page.evaluate("[$('.more-menu .branches').hidden, $('.more-menu .branches').textContent]") == [False, "Branches 4"]
 
 
 def test_the_tree_says_each_branch_and_where_you_are(branches):
@@ -205,7 +205,7 @@ def test_a_delete_that_is_refused_says_why_and_moves_nothing(branches):
 
 def test_a_tree_that_cannot_be_read_says_so(branches):
     branches.evaluate("() => { window.treeFails = true; }")
-    branches.evaluate("$('.head .branches').click()")
+    branches.evaluate("$('.more-menu .branches').click()")
     settle(branches, 150)
     assert shown(branches) == []
     assert branches.evaluate(f"{LAYER}.querySelector('.mc-sheet-message').textContent")
