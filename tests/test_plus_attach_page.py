@@ -147,11 +147,10 @@ def test_the_composer_says_what_is_attached_and_what_made_it(room):
     shown(room, ["j1"], {"j1": run("j1", 1, prompt="A grey cat on a sill")})
     hold(room, ".job-frame")
     found = room.evaluate("""() => { const row = $('.attached');
-        return {shown: !row.hidden, words: row.querySelector('.words').textContent,
-                made: row.querySelector('.made-from summary').textContent,
-                prompt: row.querySelector('.made-from-prompt').textContent}; }""")
-    assert found == {"shown": True, "words": "Attached: @image.1", "made": "Made by @krea.cat from",
-                     "prompt": "A grey cat on a sill"}
+        return {shown: !row.hidden, title: row.firstChild.title, words: row.textContent}; }""")
+    # A thumb and its ✕ alone: what it is, and what made it, are its title (2026-12-26).
+    assert found == {"shown": True, "words": "✕",
+                     "title": "@image.1\nMade by @krea.cat from: A grey cat on a sill"}
 
 
 def test_a_right_click_attaches_it_and_the_browsers_menu_never_shows(room):

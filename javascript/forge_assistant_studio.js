@@ -456,6 +456,8 @@
         // What the next message carries -- a clip cut from WanGP's video, or a
         // picture attached in the panel -- with its ✕.
         const attached = make(doc, "div", "attached");
+        attached.setAttribute("role", "list");
+        attached.setAttribute("aria-label", "What goes with your next message");
         attached.hidden = true;
 
         const composer = make(doc, "div", "composer");
@@ -2112,84 +2114,62 @@
             });
     };
 
-    /** What the next message carries, over the composer: a clip cut from a
-     *  video, or a picture attached in the panel, with a ✕ that takes it off;
-     *  and the pictures after the first, each with a ✕ of its own. */
+    /** What the next message carries, over the composer: a thumb each in one row, with
+     *  its ✕ in the corner and what it is in its title (2026-12-26: "I would be okay
+     *  with a strip of thumbs and x buttons only") -- dimmed while it uploads, ringed
+     *  when it failed. A clip cut from a video, which goes alone, is marked ▶. */
     Studio.prototype.renderAttached = function (view) {
         const row = this.nodes.attached;
         if (!row) return;
         const held = attachedTo(view.draft || {});
-        const attachment = held[0] || null;
-        const others = held.slice(1);
-        const key = attachment ? JSON.stringify([attachment.localId || attachment.token || "", attachment.state,
-                                                 attachment.kind || "",
-                                                 others.map((one) => [one.localId, one.state])])
-            : "";
+        const key = JSON.stringify(held.map((one) => [one.localId || one.token || "", one.state, one.kind || ""]));
         if (row.dataset.drawn === key) return;
         row.dataset.drawn = key;
+        // A thumb has no words: why one could not be used is said on the status line, once.
+        held.filter((one) => one.state === "failed" && this.failedSaid !== one.localId).forEach((one) => {
+            this.failedSaid = one.localId;
+            this.tell(one.reason || "That picture could not be used.", "warn");
+        });
+        const at = row.scrollLeft;
+        const more = held.length > row.childNodes.length;
         while (row.firstChild) row.removeChild(row.firstChild);
-        row.hidden = !attachment;
-        if (!attachment) return;
-        const doc = this.doc;
-        const video = attachment.kind === "video";
-        row.setAttribute("data-kind", video ? "video" : "picture");
-        if (attachment.preview) {
-            const thumb = make(doc, "img", "thumb");
-            thumb.alt = "";
-            thumb.src = attachment.preview;
-            row.appendChild(thumb);
-        }
-        // One of the thread's own, attached by a hold on it, goes by its name.
-        const words = attachment.ref ? attachment.name
-            : video && typeof NS.videoWords === "function" ? NS.videoWords(attachment)
-            : (attachment.state === "ready" ? (attachment.name || "A picture") : (attachment.state === "failed"
-                ? (attachment.reason || "That picture could not be used.") : "Attaching\u2026"));
-        row.appendChild(make(doc, "span", "words", (video ? "With your next message: " : "Attached: ") + words));
-        const drop = button(doc, "drop", "\u2715", video ? "Take the video off this message"
-            : "Take the picture off this message");
-        drop.setAttribute("aria-label", video ? "Remove the attached video" : "Remove the attached picture");
-        drop.setAttribute("data-drop", "1");
-        row.appendChild(drop);
-        if (others.length) row.appendChild(this.attachedOthers(others));
-        // What a macro made it from goes with it to the model: folded under it.
-        const made = attachment.made;
-        const prompt = made && typeof made.prompt === "string" ? made.prompt.trim() : "";
-        if (prompt) {
-            const fold = make(doc, "details", "made-from");
-            fold.appendChild(make(doc, "summary", "", "Made by " + (made.macro ? "@" + made.macro : "a macro")
-                + " from"));
-            fold.appendChild(make(doc, "div", "made-from-prompt", prompt));
-            row.appendChild(fold);
-        }
+        row.hidden = !held.length;
+        row.setAttribute("data-kind", held.length && held[0].kind === "video" ? "video" : "picture");
+        held.forEach((one, place) => row.appendChild(this.attachedTile(one, place)));
+        row.scrollLeft = more ? row.scrollWidth : at;
     };
 
-    /** The pictures after the first, each a small thumbnail -- dimmed while it
-     *  uploads, ringed when it failed, with what happened in its title -- and a
-     *  ✕ that takes off that one alone. */
-    Studio.prototype.attachedOthers = function (others) {
+    Studio.prototype.attachedTile = function (one, at) {
         const doc = this.doc;
-        const box = make(doc, "div", "more");
-        others.forEach((one, at) => {
-            const item = make(doc, "span", "extra");
-            item.setAttribute("data-state", one.state);
-            const said = {uploading: "Attaching\u2026", failed: one.reason}[one.state] || "";
-            item.title = said ? one.name + " \u00b7 " + said : one.name;
-            if (one.preview) {
-                const thumb = make(doc, "img", "thumb");
-                thumb.alt = one.name;
-                thumb.src = one.preview;
-                item.appendChild(thumb);
-            } else {
-                item.appendChild(make(doc, "span", "name", one.name));
-            }
-            const drop = button(doc, "drop", "\u2715", "Take this picture off this message");
-            drop.setAttribute("aria-label", "Remove attached picture " + (at + 2) + (said ? " (" + said + ")" : ""));
-            drop.setAttribute("data-drop", "1");
-            drop.setAttribute("data-local-id", one.localId);
-            item.appendChild(drop);
-            box.appendChild(item);
-        });
-        return box;
+        const video = one.kind === "video";
+        const item = make(doc, "span", "extra");
+        item.setAttribute("data-state", one.state);
+        item.setAttribute("role", "listitem");
+        const name = one.name || (video ? "A video" : "A picture");
+        const said = {uploading: "Attaching\u2026", failed: one.reason || "That picture could not be used."}[one.state]
+            // One of the thread's own, attached by a hold, has no length until it is cut.
+            || (video && !one.ref && typeof NS.videoWords === "function" ? NS.videoWords(one) : "");
+        // What a macro made it from goes with it to the model.
+        const made = one.made && typeof one.made.prompt === "string" ? one.made.prompt.trim() : "";
+        item.title = name + (said ? " \u00b7 " + said : "")
+            + (made ? "\nMade by " + (one.made.macro ? "@" + one.made.macro : "a macro") + " from: " + made : "");
+        if (one.preview) {
+            const thumb = make(doc, "img", "thumb");
+            thumb.alt = name;
+            thumb.src = one.preview;
+            item.appendChild(thumb);
+        } else {
+            item.appendChild(make(doc, "span", "name", name));
+        }
+        if (video) item.appendChild(make(doc, "span", "play", "\u25b6"));
+        const drop = button(doc, "drop", "\u2715", video ? "Take the video off this message"
+            : "Take this picture off this message");
+        drop.setAttribute("aria-label", video ? "Remove the attached video"
+            : "Remove attached picture " + (at + 1) + (said ? " (" + said + ")" : ""));
+        drop.setAttribute("data-drop", "1");
+        if (one.localId) drop.setAttribute("data-local-id", one.localId);
+        item.appendChild(drop);
+        return item;
     };
 
     // -- styles ---------------------------------------------------------------------- //
@@ -2336,26 +2316,23 @@
         ".chip[aria-checked=\"true\"] { border-color: var(--color-accent, currentColor); font-weight: 600; }",
         ".chip .thumb { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; margin-left: -4px; }",
         ".chip.video .play { font-size: 0.75em; }",
-        ".attached { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0; padding: 3px 6px;",
-        "  border-radius: 8px; border: 1px solid var(--border-color-primary, rgba(127, 127, 127, 0.35));",
-        "  font-size: 0.85em; }",
-        ".attached .thumb { height: 28px; width: auto; max-width: 64px; object-fit: cover; border-radius: 4px; }",
-        ".attached .words { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
-        ".attached .drop { flex: 0 0 auto; cursor: pointer; border: 0; background: transparent; min-width: 28px;",
-        "  min-height: 28px; border-radius: 999px; }",
-        ".attached:has(.made-from) { flex-wrap: wrap; }",
-        // The pictures after the first, on a line of their own (2026-12-10: several pictures in one message).
-        ".attached:has(.more) { flex-wrap: wrap; }",
-        ".attached .more { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; min-width: 0; }",
-        ".attached .extra { display: inline-flex; align-items: center; gap: 2px; border-radius: 6px; }",
+        ".attached { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0;",
+        "  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }",
+        ".attached::-webkit-scrollbar { display: none; }",
+        ".attached .extra { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center;",
+        "  justify-content: center; width: 44px; height: 44px; border-radius: 8px; overflow: hidden;",
+        "  border: 1px solid var(--border-color-primary, rgba(127, 127, 127, 0.35)); }",
+        ".attached .thumb { display: block; width: 100%; height: 100%; object-fit: cover; }",
         ".attached .extra[data-state=\"uploading\"] .thumb { opacity: 0.5; }",
-        ".attached .extra[data-state=\"failed\"] { outline: 2px solid var(--error-text-color, var(--color-accent, currentColor));",
-        "  outline-offset: 1px; }",
-        ".attached .extra .name { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
-        ".made-from { flex: 1 1 100%; min-width: 0; color: var(--body-text-color-subdued, inherit); }",
-        ".made-from summary { cursor: pointer; }",
-        ".made-from-prompt { margin-top: 2px; max-height: 8em; overflow-y: auto; white-space: pre-wrap;",
-        "  color: var(--body-text-color, inherit); }",
+        ".attached .extra[data-state=\"failed\"] { border: 2px solid var(--error-text-color, var(--color-accent, currentColor)); }",
+        ".attached .name { max-width: 100%; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
+        "  font-size: 0.7em; }",
+        ".attached .play { position: absolute; left: 4px; bottom: 2px; font-size: 0.7em; color: #fff;",
+        "  text-shadow: 0 0 3px #000; pointer-events: none; }",
+        // A finger's target in the thumb's corner, the mark itself small.
+        ".attached .drop { position: absolute; top: 0; right: 0; width: 28px; height: 28px; padding: 0 2px 6px 9px;",
+        "  cursor: pointer; border: 0; color: #fff; font-size: 10px; line-height: 1;",
+        "  background: radial-gradient(circle at calc(100% - 10px) 10px, rgba(0, 0, 0, 0.72) 8px, transparent 9px); }",
         ".composer { display: flex; align-items: flex-end; gap: 6px; flex: 0 0 auto; }",
         ".input { flex: 1 1 auto; min-width: 0; resize: none; overflow-y: hidden; line-height: 1.4;",
         "  padding: 8px 12px; border-radius: 14px; outline: none;",

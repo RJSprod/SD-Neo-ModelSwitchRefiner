@@ -157,7 +157,7 @@ def test_an_edit_that_changes_nothing_or_leaves_nothing_is_refused_in_the_dialog
     settle(page, 80)
     type_and_press(page, "Make a cat. ")
     settle(page, 80)
-    assert editor(page)["note"] == "These are the words it has. Change them, or press Cancel."
+    assert editor(page)["note"] == "Nothing is changed yet. Change its words or its pictures, or press Cancel."
     assert editor(page)["open"] is True
     type_and_press(page, "   ")
     settle(page, 80)
@@ -179,10 +179,10 @@ def test_a_message_with_a_picture_may_be_sent_without_words(page):
     settle(page, 80)
     page.evaluate("$('.bubble.mine .actions .edit').click()")
     settle(page, 120)
-    # Its picture over the words, as the panel's editor shows it.
+    # Its picture over the words, in the strip.
     shown = page.evaluate("""() => {
-        const figure = document.querySelector('.mc-message-editor-figure');
-        return {shown: !figure.hidden, src: figure.querySelector('img').getAttribute('src')};
+        const strip = document.querySelector('.mc-message-editor-strip');
+        return {shown: !strip.hidden, src: strip.querySelector('img').getAttribute('src')};
     }""")
     assert shown == {"shown": True, "src": page.evaluate("GIF")}
     type_and_press(page, "")
@@ -203,11 +203,141 @@ def test_a_picture_that_is_gone_shows_as_gone_and_the_words_are_typed_at_the_roo
     page.evaluate("$('.bubble.mine .actions .edit').click()")
     settle(page, 120)
     found = page.evaluate("""() => { const dialog = document.querySelector('dialog.mc-message-editor');
-        return {missing: dialog.querySelector('.mc-message-editor-figure').classList
-                    .contains('mc-message-editor-figure-missing'),
+        return {missing: dialog.querySelector('.mc-message-editor-tile').classList
+                    .contains('mc-message-editor-tile-missing'),
                 size: dialog.style.getPropertyValue('--mc-message-editor-size'),
                 fetched: calls.filter((c) => c[0] === 'picture').length}; }""")
     assert found == {"missing": True, "size": "22px", "fetched": calls_before}
+
+
+def pictured(page, many=3, **more):
+    """The room with your message carrying ``many`` pictures, and its editor open."""
+    page.evaluate("""([many, more]) => { const one = (n) => ({url: "/file/" + n + ".png", available: true, name: n + ".png"});
+        const row = Object.assign(fake.view.conversation.messages[0], more);
+        row.attachment = Object.assign(one(1), {more: Array.from({length: many - 1}, (_, at) => one(at + 2))});
+        fake.upload = (file) => { calls.push(["uploading", file.name]);
+            return new Promise((done, fail) => { window.uploaded = done; window.unusable = fail; }); };
+        forgeAssistant.shell = Object.assign(forgeAssistant.shell || {}, {
+            giveUp: (store, gone) => calls.push(["given up", store === fake, gone.map((one) => one.token)])}); }""",
+                  [many, more])
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    tap(page, ".bubble.mine")
+    settle(page, 80)
+    page.evaluate("$('.bubble.mine .actions .edit').click()")
+    settle(page, 120)
+
+
+def strip(page):
+    return page.evaluate("""() => { const strip = document.querySelector('.mc-message-editor-strip');
+        return {tiles: [...strip.querySelectorAll('.mc-message-editor-tile')].map((tile) => [tile.title,
+                    ...[...tile.classList].slice(1).map((one) => one.replace('mc-message-editor-tile-', ''))]),
+                add: !strip.querySelector('.mc-message-editor-add').hidden, shown: !strip.hidden}; }""")
+
+
+def add(page, *names, kind="image/png"):
+    page.locator(".mc-message-editor-file").set_input_files(
+        [{"name": name, "mimeType": kind, "buffer": b"x"} for name in names])
+    settle(page, 80)
+
+
+def test_every_picture_of_the_message_is_shown_and_each_can_be_taken_off(page):
+    """2026-12-26: "I want to see them all, and be able to delete, or add more"."""
+    branch_to(page, "t7")
+    pictured(page)
+    assert strip(page) == {"tiles": [["1.png"], ["2.png"], ["3.png"]], "add": True, "shown": True}
+    page.locator(".mc-message-editor-drop").nth(1).click()
+    assert strip(page)["tiles"] == [["1.png"], ["3.png"]]
+    # The words are as they were: the pictures are the change.
+    type_and_press(page, None)
+    settle(page, 200)
+    assert sent(page) == [["resend_from_user", {"index": 0}, {"text": "Make a cat.", "keep_pictures": [0, 2]}]]
+    assert editor(page)["open"] is False
+
+
+def test_a_picture_added_is_uploaded_and_done_waits_for_it(page):
+    branch_to(page, "t7")
+    pictured(page, 1)
+    add(page, "new.png")
+    assert strip(page)["tiles"] == [["1.png"], ["new.png", "uploading"]]
+    type_and_press(page, "Like this one.")
+    settle(page, 80)
+    assert sent(page) == [] and editor(page)["note"] == "Waiting for your picture…"
+    page.evaluate("uploaded({token: 'tok-1'})")
+    settle(page, 200)
+    assert sent(page) == [["resend_from_user", {"index": 0},
+                           {"text": "Like this one.", "keep_pictures": [0], "attachment_tokens": ["tok-1"]}]]
+    # The message's now: never given up as the editor goes.
+    assert page.evaluate("calls.filter((c) => c[0] === 'given up')") == []
+
+
+def test_a_picture_that_will_not_be_sent_is_given_up(page):
+    pictured(page, 1)
+    add(page, "one.png")
+    page.evaluate("uploaded({token: 'tok-1'})")
+    settle(page, 80)
+    page.locator(".mc-message-editor-drop").nth(1).click()
+    # Taken off while it uploads: given up once it lands.
+    add(page, "two.png")
+    page.locator(".mc-message-editor-drop").nth(1).click()
+    page.evaluate("uploaded({token: 'tok-2'})")
+    settle(page, 80)
+    # And with Cancel, what was added goes.
+    add(page, "three.png")
+    page.evaluate("uploaded({token: 'tok-3'})")
+    settle(page, 80)
+    type_and_press(page, None, which="cancel")
+    settle(page, 80)
+    assert page.evaluate("calls.filter((c) => c[0] === 'given up')") == [
+        ["given up", True, ["tok-1"]], ["given up", True, ["tok-2"]], ["given up", True, ["tok-3"]]]
+    assert sent(page) == []
+
+
+def test_a_picture_that_cannot_be_used_says_so_and_holds_the_edit(page):
+    pictured(page, 1)
+    add(page, "bad.png")
+    page.evaluate("unusable(new Error('That picture is too large.'))")
+    settle(page, 80)
+    assert strip(page)["tiles"][1] == ["bad.png", "missing"]
+    assert editor(page)["note"] == "That picture is too large."
+    type_and_press(page, "Words.")
+    settle(page, 80)
+    assert editor(page)["note"] == "That picture could not be used. Take it off first." and sent(page) == []
+
+
+def test_no_more_than_eight_and_a_video_goes_alone(page):
+    pictured(page, 7)
+    add(page, "8.png", "9.png")
+    found = strip(page)
+    assert len(found["tiles"]) == 8 and found["add"] is False
+    assert editor(page)["note"] == "A message carries at most 8 pictures."
+    page.locator(".mc-message-editor-drop").nth(0).click()
+    add(page, "clip.mp4", kind="video/mp4")
+    assert editor(page)["note"] == "A video goes alone in its message: send it in a new one."
+
+
+def test_a_message_of_a_video_shows_it_marked_and_takes_no_picture_beside_it(page):
+    pictured(page, 1, plus_video=1)
+    assert strip(page)["tiles"] == [["1.png", "video"]]
+    add(page, "one.png")
+    assert editor(page)["note"] == "A video goes alone in its message: take it off to add a picture."
+
+
+def test_with_every_picture_and_word_gone_there_is_nothing_to_send(page):
+    pictured(page, 1)
+    page.locator(".mc-message-editor-drop").nth(0).click()
+    type_and_press(page, "")
+    settle(page, 80)
+    assert editor(page)["note"] == "Your message needs words or a picture." and sent(page) == []
+
+
+def test_a_picture_pasted_into_the_edit_is_added(page):
+    pictured(page, 1)
+    page.evaluate("""() => { forgeAssistant.shell.pastedFiles = (event) => { event.preventDefault();
+            return [new File(["x"], "pasted.png", {type: "image/png"})]; };
+        document.querySelector('.mc-message-editor-text').dispatchEvent(new Event('paste', {cancelable: true})); }""")
+    settle(page, 80)
+    assert strip(page)["tiles"][1] == ["pasted.png", "uploading"]
 
 
 def test_a_refused_edit_keeps_the_dialog_open_with_the_servers_words(page):
@@ -405,10 +535,10 @@ def test_a_long_replys_ways_stay_in_view_as_it_is_read(page):
             const box = node.getBoundingClientRect();
             done({tall: box.height > view.height, seen: rail.top >= view.top && rail.bottom <= view.bottom,
                   low: view.bottom - rail.bottom}); }))); }""")
-    # At the view's foot, just clear of the transcript's 18 px fade.
+    # At the view's foot, just clear of the transcript's 9 px fade.
     low = found.pop("low")
     assert found == {"tall": True, "seen": True}
-    assert 18 <= low <= 30, low
+    assert 9 <= low <= 20, low
 
 
 def test_the_ways_stand_at_the_foot_of_their_message(page):

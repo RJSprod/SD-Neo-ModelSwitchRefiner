@@ -133,7 +133,7 @@ def opened(page, server=None):
     page.evaluate(SERVER, server if server is not None else rows())
     page.evaluate("openPlus()")
     settle(page)
-    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate("$('.more-menu .manage-threads').click()")
     page.wait_for_function(f"!!{LAYER} && {LAYER}.querySelectorAll('.mc-plus-thread').length > 0"
                            f" || !!({LAYER} && !{LAYER}.querySelector('.mc-plus-threads-note').hidden"
                            f" && {LAYER}.querySelector('.mc-plus-threads-note').textContent.indexOf('No') === 0)")
@@ -194,8 +194,8 @@ def test_threads_lists_the_rooms_own_threads_starred_first_then_the_newest(page)
     page.evaluate("openPlus()")
     settle(page)
     before = listings(page)
-    assert page.evaluate("$('.head .manage-threads').textContent") == "Threads…"
-    page.evaluate("$('.head .manage-threads').click()")
+    assert page.evaluate("$('.more-menu .manage-threads').textContent") == "Threads…"
+    page.evaluate("$('.more-menu .manage-threads').click()")
     page.wait_for_function(f"!!{LAYER} && {LAYER}.querySelectorAll('.mc-plus-thread').length === 4")
     found = page.evaluate(f"""() => {{ const layer = {LAYER};
         return {{title: layer.querySelector('.mc-sheet-title').textContent,
@@ -273,7 +273,7 @@ def test_a_tap_on_a_title_opens_that_thread_in_the_room_and_puts_the_list_away(p
     assert page.evaluate(f"!{LAYER}") is True
     assert page.evaluate("calls.filter((c) => c[0] === 'select').map((c) => c.slice(1))") == [["Ada", "t3"]]
     # The room is on it now; the room's own thread asks nothing of the store.
-    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate("$('.more-menu .manage-threads').click()")
     page.wait_for_function(f"!!{LAYER} && {LAYER}.querySelectorAll('.mc-plus-thread').length === 4")
     assert [row["here"] for row in page.evaluate(LIST)] == [True, False, False, False]
     press(page, "t3", "open")
@@ -640,7 +640,7 @@ def test_a_list_that_cannot_be_read_says_so(page):
     page.evaluate("openPlus()")
     settle(page)
     page.evaluate("window.threadsFail = 'Your threads could not be read.'")
-    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate("$('.more-menu .manage-threads').click()")
     settle(page, 120)
     assert said(page) == "Your threads could not be read."
     assert page.evaluate(f"{LAYER}.querySelector('.mc-plus-threads-note').hidden") is True
@@ -654,13 +654,13 @@ def test_a_list_that_cannot_be_read_says_so(page):
 def test_threads_again_brings_the_open_list_and_reads_it_afresh_once_shut(page):
     opened(page)
     asked = listings(page)
-    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate("$('.more-menu .manage-threads').click()")
     settle(page, 60)
     assert page.evaluate("document.querySelectorAll('.mc-sheet-layer[data-sheet=\"plus-threads\"]').length") == 1
     assert listings(page) == asked
     page.evaluate(f"{LAYER}.querySelector('.mc-sheet-done').click()")
     settle(page, 60)
-    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate("$('.more-menu .manage-threads').click()")
     page.wait_for_function(f"!!{LAYER} && {LAYER}.querySelectorAll('.mc-plus-thread').length === 4")
     assert listings(page) == asked + 1
 
@@ -671,7 +671,7 @@ def test_the_list_says_it_is_loading_until_it_is_read(page):
     page.evaluate("window.hold = '/plus/threads?character=Ada'")
     page.evaluate("openPlus()")
     settle(page)
-    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate("$('.more-menu .manage-threads').click()")
     settle(page, 80)
     note = f"[{LAYER}.querySelector('.mc-plus-threads-note').hidden, " \
            f"{LAYER}.querySelector('.mc-plus-threads-note').textContent, " \
@@ -689,7 +689,7 @@ def test_without_a_character_threads_says_whom_first(page):
     page.evaluate("fake.view.selection = {character: '', thread: '', epoch: 'e0'}; fake.announce()")
     settle(page)
     asked = listings(page)
-    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate("$('.more-menu .manage-threads').click()")
     settle(page, 100)
     assert page.evaluate(f"!!{LAYER}") is False
     assert page.evaluate("$('.status .line').textContent") == (
@@ -832,7 +832,7 @@ def test_a_reading_that_fails_after_the_list_is_put_away_says_nothing(page):
         fake.request = (path, options) => path.indexOf('/plus/threads?') === 0
             ? new Promise((resolve, reject) => { window.fail = () => reject(new Error('Gone away.')); })
             : own(path, options); }""")
-    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate("$('.more-menu .manage-threads').click()")
     settle(page, 60)
     page.evaluate(f"{LAYER}.querySelector('.mc-sheet-done').click()")
     page.wait_for_function(f"!{LAYER}")
@@ -872,7 +872,7 @@ def test_the_list_is_there_at_once_with_its_pictures_before_it_is_read_again(pag
     settle(page, 60)
     page.evaluate("window.hold = '/plus/threads?character=Ada'")
     # In the very press that opens it: nothing asked of the server has answered.
-    found = page.evaluate(f"() => {{ $('.head .manage-threads').click(); return ({STILLS})(); }}")
+    found = page.evaluate(f"() => {{ $('.more-menu .manage-threads').click(); return ({STILLS})(); }}")
     assert found == {"t3": [[True, ""], [True, "▶"]], "t1": [[True, ""], [True, ""]], "t5": [], "t6": []}
     assert page.evaluate(f"{LAYER}.querySelector('.mc-plus-threads-note').hidden") is True
     # The same list read again draws nothing again, and asks for no picture twice.
@@ -891,7 +891,7 @@ def test_what_changed_since_is_drawn_and_a_picture_there_already_is_not_made_aga
     page.evaluate("""() => { const row = window.server.rows.find((one) => one.thread_id === 't5');
         row.pictures = [{kind: 'image', number: 9, url: '/out/fish/9?small=1'}]; }""")
     page.evaluate("window.hold = '/plus/threads?character=Ada'")
-    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate("$('.more-menu .manage-threads').click()")
     page.evaluate(f"() => {{ window.first = {LAYER}.querySelector('.mc-plus-thread-still img'); }}")
     page.evaluate("window.hold = null; window.release()")
     page.wait_for_function(f"({STILLS})().t5.length === 1 && ({STILLS})().t5[0][0]")
@@ -903,7 +903,7 @@ def test_a_star_pressed_before_the_opens_reading_lands_is_not_drawn_back_by_it(p
     page.evaluate("openPlus()")
     settle(page)
     page.evaluate("window.hold = '/plus/threads?character=Ada'")
-    page.evaluate("$('.head .manage-threads').click()")
+    page.evaluate("$('.more-menu .manage-threads').click()")
     page.evaluate("window.hold = null; window.holdSend = true")
     press(page, "t5", "star")
     page.evaluate("window.release()")

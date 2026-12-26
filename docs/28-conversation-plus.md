@@ -7301,3 +7301,35 @@ Checks: `tests/test_plus_tree.py`, `tests/test_plus_branches_page.py`, and tests
 `tests/test_plus_family_page.py`, `tests/test_plus_threads_page.py` and
 `tests/test_assistant_sticks_js.py`. The whole of it was run on the real service behind the real room
 with a stand-in model, every frame recorded, with and without lag.
+
+## 117. The top bar cut down, an edit's pictures, thumbs alone, and the white block (2026-12-26)
+
+"the settings for conversation+ is a mess ... its even worse on narrow windows": on a phone the bar was
+four lines. What the user named is on it, one line from 760 px of the room and two under it (container
+queries on `.topbar`): ☰, the threads, New thread, Batch, Reroll, Count, LoRAs, ⚙, ⋯. The rest is in
+`.more-menu`, a group in the bar's own box (`toggleMore`, `wireMore`): its height is cut to the stage,
+which clips it, and an open one keeps the bar (`barNeeded`). `BBox` and `Pin` change what a message does
+from behind a button, so ⋯ says so (`.more.set`, its title). Ask first went to Settings at the user's
+word (`askSettings`), and is still the thread's.
+
+**The white block by the first message** while the strip showed: the strip's message numbers had the
+class `strip-mark`, which is the mark on a reply gallery's scrubber, and `CARD_STYLE` is in the same
+shadow root: `position: absolute; top: 0` and a white fill, every number stacked at the room's corner.
+They are `strip-turn`, and stand between the thumbs as §75 meant. Two features sharing a shadow root
+share its class names: look for a new class in `CARD_STYLE` before giving it one in `ROOM_STYLE`.
+
+**An edit's pictures** (`editPictures`, the message editor's `pictures`). The envelope carries
+`keep_pictures`, the places kept in `Message.records` (absent, all stay), and `attachment_tokens`, the
+uploads, which go after them; the words' own names after those. `_Edit.fill` keeps the uploads in the
+write that makes the branch, and `number` numbers them in the branch, never in the thread edited. A
+picture taken off whose name is still in the words comes back with its name, as in Send. The editor
+waits for an upload on its way, and gives up what was added and not sent.
+
+**What is attached** is a row of 44 px thumbs with ✕ in the corner (`attachedTile`), in the room and the
+WanGP studio; its words are its title, and why one could not be used is said once on the status line. The
+panel keeps its chip.
+
+**The fade** is 9 px in the room (`--fade`), 18 in the studio.
+
+Checks: `tests/test_plus_top_bar_page.py`, `tests/test_plus_edit_retry_page.py` and
+`tests/test_plus_edit_tools.py`.

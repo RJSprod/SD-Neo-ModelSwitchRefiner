@@ -109,10 +109,9 @@ def test_a_hold_in_the_studio_attaches_it_and_its_row_says_what_made_it(studio):
     found = studio.evaluate("""() => { const row = root().querySelector('.attached');
         const attachment = fake.view.draft.attachment;
         return {ref: attachment && attachment.ref, shown: !!row && !row.hidden,
-                words: row && row.querySelector('.words').textContent,
-                made: row && row.querySelector('.made-from summary') && row.querySelector('.made-from summary').textContent}; }""")
-    assert found == {"ref": {"kind": "image", "number": 1}, "shown": True, "words": "Attached: @image.1",
-                     "made": "Made by @moss.image from"}
+                title: row && row.firstChild.title.split("\\n")}; }""")
+    assert found["title"][0] == "@image.1" and found["title"][1].startswith("Made by @moss.image from: ")
+    assert found["ref"] == {"kind": "image", "number": 1} and found["shown"] is True
     assert studio.evaluate("root().querySelector('.bubble.reply %s .job-out').classList.contains('is-attached')"
                            % TILE) is True
 
@@ -143,8 +142,8 @@ def test_a_video_held_in_the_studio_goes_by_its_name(studio):
     hold_at(studio, at)
     found = studio.evaluate("""() => { const row = root().querySelector('.attached');
         return {ref: fake.view.draft.attachment && fake.view.draft.attachment.ref,
-                words: row && row.querySelector('.words').textContent}; }""")
-    assert found == {"ref": {"kind": "video", "number": 1}, "words": "With your next message: @video.1"}
+                words: row && row.firstChild.title}; }""")
+    assert found == {"ref": {"kind": "video", "number": 1}, "words": "@video.1\nMade by @moss.image from: A red fox asleep in snow"}
 
 
 

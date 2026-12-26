@@ -59,9 +59,9 @@ def test_the_bar_has_batch_size_reroll_and_count_from_one_to_ten(page):
     # Batch [size] × Reroll [n] × Count [n] (2026-12-17: "we would have both").
     assert found["words"].replace(" ", "") == "Batch×Reroll×Count"
     assert found["disabled"] == [False, False, False]
-    # Beside Ask first, BBox and Pin.
+    # In the bar itself, the LoRAs after it (2026-12-26: "Things i need on top layer?").
     assert page.evaluate("[...$('.plusbar').children].map((n) => n.className.split(' ')[0])") == \
-        ["switch", "switch", "pin", "batch", "bar-loras"]
+        ["batch", "bar-loras"]
     # The LoRAs button only once a macro has run here, or one is pinned (2026-12-22).
     assert page.evaluate("$('.plusbar .bar-loras').hidden")
 

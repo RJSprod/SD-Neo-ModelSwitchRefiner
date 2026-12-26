@@ -21,17 +21,19 @@ Conversation+ is a conversation with your character in which the character can m
 
 ### The top bar
 
-The room's head and its bar are one top bar over the top of the conversation. The conversation takes the whole room, from Forge's tab bar to the bottom of the window; LLM Studio's own bar is not drawn while Conversation+ shows, and its **☰** and model chip (such as "● Loaded") are at the two ends of the head instead.
+The room's head and its bar are one top bar over the top of the conversation. The conversation takes the whole room, from Forge's tab bar to the bottom of the window; LLM Studio's own bar is not drawn while Conversation+ shows, and its **☰** is on the top bar and its model chip (such as "● Loaded") under **⋯** instead.
 
-- The top bar is put away until you ask for it. Keep scrolling for half a second -- a finger pulled down and held, the wheel or the scroll bar either way, an arrow key held down -- and the bar slides down over the conversation; a quick flick or a single turn shows nothing. A key that goes back (Page Up, Home, ↑) shows it at once.
+- The top bar is put away until you ask for it. Keep scrolling for half a second -- a finger pulled down and held, the wheel or the scroll bar either way, an arrow key held down -- and the bar slides down over the conversation; a quick flick shows nothing. A key that goes back (Page Up, Home, ↑) shows it at once.
 - A new scroll forward -- a finger dragged up, the wheel, a key -- puts the bar away, and so does coming to the newest message; a bar asked for there stays until you scroll again. Pictures arriving never put it away.
 - It stays while the conversation is too short to scroll, and while one of its controls has the keyboard.
 - The status line and the **Last:** line are never in it: they stay over the box you write in.
-- Messages fade out at the top and bottom edges of the conversation rather than stop at a hard line.
+- Messages fade out at the conversation's edges.
 
 ### The room's head
 
-From left to right: **☰** (LLM Studio's workspaces), the character's name, the list of the room's threads, **New thread**, **⚙**, then **Branches** while the conversation has any, **Threads…**, **Gallery**, **Macros…**, **Learn** and the model chip. On a narrow room the character's name is left out, so the thread list keeps its room. On a narrow room the last four move to a line of their own; the gear stays beside **New thread**.
+From left to right: **☰** (LLM Studio's workspaces), the list of the room's threads, **New thread**, **Batch**, **Reroll**, **Count**, **LoRAs**, **⚙** and **⋯**. On a narrow room **New thread** is a "+", and Batch to LoRAs are a second line.
+
+**⋯** opens what is used less: the character's name, **BBox**, **Pin**, **Branches** while the conversation has any, **Threads…**, **Gallery**, **Macros…**, **Learn** and the model chip. A dot on it says BBox is on or a macro is pinned. A press outside it puts it away.
 
 - **New thread** starts a new Conversation+ thread with this character. The line under the conversation says:
 
@@ -43,11 +45,11 @@ From left to right: **☰** (LLM Studio's workspaces), the character's name, the
 - **Gallery** shows every picture and video of the character's Conversation+ threads (see *The Gallery*).
 - **Macros…** lists your macros, edits them, deletes them and makes new ones (see *Macros*).
 - **Learn** opens Learn.
-- **⚙** opens **Settings**: how the character writes, and how big pictures are on the cards (see *Settings*).
+- **⚙** opens **Settings**: **Ask first**, how the character writes, and how big pictures are on the cards (see *Settings*).
 
 ### The bar
 
-Under the head, in the top bar, is the bar, with four controls for the open thread: **Ask first**, **BBox**, **Pin** and **Batch**, then **LoRAs** once a Forge macro has run or is pinned. They belong to the thread and are kept with it. They are greyed while no thread is open. Each is explained in *The bar in detail*.
+Five controls are for the open thread: **Batch**, **Reroll** and **Count** on the top bar, then **LoRAs** once a Forge macro has run or is pinned; **BBox** and **Pin** under **⋯**; **Ask first** in **⚙**. They belong to the thread and are kept with it. They are greyed while no thread is open. Each is explained in *The bar in detail*.
 
 Over the box you write in, with the status line, is the **Last:** line: the newest picture or video a macro made in the open thread, with its size, its shape, its seed and its macro, such as "Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo". A fixed seed says "(fixed)" after it. The line is hidden until a macro has made something, and in Learn's conversation.
 
@@ -636,7 +638,7 @@ ENDING is ": your words were its draft." for a macro whose prompt the model writ
 2. Ask first. With **Ask first** on, a macro the model chose itself waits on its card for **Run**. A macro you named, or the pinned one, runs at once.
 3. Plain words. Name no macro: "a fox in the snow, then make it wake up". The model chooses from your macros and calls as many as it needs, in order. Each call runs the prompt the reply wrote for it, so the calls run back to back.
 4. A fixed prompt, named. When every macro your message names has a fixed prompt, no reply is written. The calls run at once.
-5. Pin. **Pin** a macro on the bar. Every message that names no macro goes to it as if you had named it.
+5. Pin. **Pin** a macro under **⋯**. Every message that names no macro goes to it as if you had named it.
 
 ### What a call looks like
 
@@ -711,7 +713,7 @@ Ask again, or name the macro.
 
 ### Ask first
 
-- With **Ask first** on, a macro the model chose itself, a fixed prompt included, waits on its card with the state "Waiting for Run".
+- It is a switch at the top of **⚙** Settings, for the open thread. With **Ask first** on, a macro the model chose itself, a fixed prompt included, waits on its card with the state "Waiting for Run".
 - The card shows the draft prompt in a box you can change. A draft says: "A draft: Run writes it out by the macro's guide first. Change it and Run runs your words as they are." A fixed prompt says "A fixed prompt: it runs as it is." and its box cannot change.
 - **Run**, or Ctrl+Enter in the box, runs it.
 - **Not now** leaves it unrun. The model reads "[@NAME was not run]".
@@ -764,7 +766,7 @@ Ask again, or name the macro.
 
 ### Branches
 
-**Branches**, in the room's top bar with how many there are, opens a sheet titled **Branches** with the conversation as a tree. It is there while the conversation has more than one branch.
+**Branches**, under **⋯** with how many there are, opens a sheet titled **Branches** with the conversation as a tree. It is there while the conversation has more than one branch.
 
 > Tap a message to see where it branches from.
 
@@ -1062,7 +1064,7 @@ A message carries up to 8 pictures, or one video alone.
 - A paste of pictures or a video attaches them (see *Pasting*), and so does Mini Paint NEO's Clipboard (see *From the Clipboard*).
 - The order is: uploads first, then holds, then pictures your words name, then pictures of your objects.
 - `@video.2` attaches that video only when the message carries nothing else and that is the first name in it. A video named after anything else is words alone.
-- Each attached picture has its own **✕** to take it off.
+- What is attached is one row of small pictures over the box, each with a **✕** that takes it off. Its title is its name and the prompt a macro made it from.
 - `@image` and `@video` names work in every thread. In a Conversation+ thread, a picture a macro made brings its prompt along (below).
 
 ### The @ list of pictures and videos
@@ -1705,17 +1707,17 @@ The room says where it went:
 
 > Your message as it is now, and everything after it, is kept: ‹ › beside it switches between the two.
 
-- **Send again** sends the new words, and a new reply is written to them. It is a branch: everything before the message, the message with its new words and its own pictures, and the reply. The room goes there. Enter is Send again.
+- **Send again** sends the new words, and a new reply is written to them. It is a branch: everything before the message, the message with its new words and pictures, and the reply. The room goes there. Enter is Send again.
 - The message as it was, and every message after it, stays. **‹** and **›** beside your message switch between them, and so does a sideways swipe on its words. To delete what came after instead, use **Delete from here**.
 - **Cancel** keeps everything as it was.
 - Typing `@` in the editor opens the same lists as in the message box, over the editor's box. The hint under it says "Type @ for your tools."
 - The new words are read as a new message's are: macros, `@forge.lora`, `@lora.compare`, `@object`, `@wildcard`, `@deepvision`, and `@image.N` and `@video.N`, which are attached after the message's own pictures. A name that cannot be used is refused in the editor, and nothing is sent.
-- The message keeps its own pictures. One that was on it only because its old words named it goes when the new words do not.
+- Every picture of the message is in a row over the words. **✕** takes one off, and **+** or a paste adds more, up to 8 with the others. **Send again** waits for one still uploading. A video is not added in an edit. A picture that was on it only because its old words named it goes when the new words do not.
 - An edit does not offer `.update` or `.new`: those save a macro and send nothing, so they go in a message of their own.
 
 > Your message needs words or a picture.
 
-> These are the words it has. Change them, or press Cancel.
+> Nothing is changed yet. Change its words or its pictures, or press Cancel.
 
 > That thread is not on screen any more.
 

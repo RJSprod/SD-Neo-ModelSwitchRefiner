@@ -456,6 +456,15 @@ def _payload(raw, action: str) -> dict:
             raise Refused(INVALID_INPUT, f"A message carries at most {MAX_PICTURES} pictures.")
         found["attachment_tokens"] = [_identifier(token, "attachment_tokens", required=True)
                                       for token in tokens]
+    if "keep_pictures" in raw:
+        # Which of an edited message's own pictures it keeps, by their places in it
+        # (Conversation+'s Edit, 2026-12-26); without it, all of them.
+        places = raw.get("keep_pictures")
+        if not isinstance(places, list) or len(places) > MAX_PICTURES or any(
+                isinstance(place, bool) or not isinstance(place, int) or place < 0
+                for place in places):
+            raise Refused(INVALID_INPUT, "keep_pictures must be a list of places.")
+        found["keep_pictures"] = places
     if "image_action" in raw:
         chosen = _text(raw.get("image_action"), "image_action", 16)
         if chosen not in IMAGE_ACTIONS:

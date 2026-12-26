@@ -85,8 +85,8 @@ def test_the_gear_beside_new_thread_opens_settings_for_the_character(page):
     serve_settings(page)
     gear = page.evaluate("""() => { const gear = $('.head .plus-settings');
         return {text: gear.textContent, label: gear.getAttribute('aria-label'),
-                after: gear.previousElementSibling.textContent}; }""")
-    assert gear == {"text": "⚙", "label": "Settings", "after": "New thread"}
+                next: gear.nextElementSibling.getAttribute('aria-label')}; }""")
+    assert gear == {"text": "⚙", "label": "Settings", "next": "More"}
 
     settings(page)
 
@@ -375,7 +375,7 @@ def test_learn_is_greyed_with_the_reason_where_it_cannot_run(page):
         p === "/plus/guide" ? {ok: true, text, learn: {offered: false, reason}} : serve(m, p, b); }""",
                   [SMALL, REASON])
 
-    page.evaluate("$('.head .learn').click()")
+    page.evaluate("$('.more-menu .learn').click()")
     settle(page, 150)
 
     found = page.evaluate("""() => { const layer = document.querySelector('.mc-sheet-layer[data-sheet="plus-learn"]');
@@ -391,7 +391,7 @@ def test_where_it_can_run_ask_about_this_is_offered(page):
     opened(page)
     serve_guide(page, SMALL)
 
-    page.evaluate("$('.head .learn').click()")
+    page.evaluate("$('.more-menu .learn').click()")
     settle(page, 150)
 
     assert page.evaluate("document.querySelector('.mc-plus-learn-ask').disabled") is False

@@ -7490,6 +7490,11 @@
         });
     }
 
+    /** Uploads that will not be sent, given up on the server (Conversation+'s Edit). */
+    Shell.prototype.giveUp = function (store, gone) {
+        giveUp(store, gone);
+    };
+
     Shell.prototype.paste = function (event) {
         const files = this.pastedFiles(event, this.nodes && this.nodes.input);
         if (files.length) this.pickFiles(files);

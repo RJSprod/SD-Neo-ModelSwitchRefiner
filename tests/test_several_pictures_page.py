@@ -365,28 +365,25 @@ STUDIO_DRAFT = """(name) => { fake.view.draft = {text: "", draftVersion: 0,
 
 ATTACHED_ROW = "() => { " + box("box") + """
     const row = root().querySelector('.attached');
-    const items = [...row.querySelectorAll('.more .extra')];
+    const items = [...row.querySelectorAll('.extra')];
     const w = room().ownerDocument.defaultView;
-    const more = row.querySelector('.more');
-    const name = items[2].querySelector('.name');
-    const thumb = items[0].querySelector('.thumb'), drop = items[0].querySelector('[data-drop]');
-    return {words: row.querySelector(':scope > .words').textContent,
+    const name = items[3].querySelector('.name');
+    const drop = items[0].querySelector('[data-drop]');
+    return {
             extras: items.map((item) => [item.getAttribute('data-state'), item.title,
                                          !!item.querySelector('img.thumb'),
                                          item.querySelector('[data-drop]').getAttribute('data-local-id'),
                                          item.querySelector('[data-drop]').getAttribute('aria-label'),
                                          item.querySelector('[data-drop]').title]),
-            line: box(more).top >= box(row.querySelector(':scope > .thumb')).bottom - 0.5,
+            low: box(row).height <= 46,
             abreast: items.every((item) => Math.abs(box(item).top - box(items[0]).top) < 1),
             apart: items.slice(1).every((item, at) => Math.abs(box(item).left - box(items[at]).right
-                - parseFloat(w.getComputedStyle(more).columnGap)) < 0.6)
-                && parseFloat(w.getComputedStyle(more).columnGap) > 0,
-            beside: box(drop).left - box(thumb).right >= 1.5,
-            cut: name.scrollWidth > name.clientWidth
-                && box(name).width <= 8 * parseFloat(w.getComputedStyle(name).fontSize) + 0.5,
+                - parseFloat(w.getComputedStyle(row).columnGap)) < 0.6),
+            corner: Math.abs(box(drop).right - box(items[0]).right) <= 2 && box(drop).width >= 28,
+            cut: name.scrollWidth > name.clientWidth && box(name).width <= box(items[3]).width,
             above: box(row).bottom <= box(root().querySelector('.composer')).top + 0.5,
-            dimmed: w.getComputedStyle(items[0].querySelector('.thumb')).opacity,
-            ringed: w.getComputedStyle(items[1]).outlineStyle}; }"""
+            dimmed: w.getComputedStyle(items[1].querySelector('.thumb')).opacity,
+            ringed: w.getComputedStyle(items[2]).borderTopWidth}; }"""
 
 TAKE_OFF = "Take this picture off this message"
 
@@ -397,14 +394,16 @@ def test_the_studio_shows_every_picture_attached_and_each_cross_takes_off_its_ow
     studio.wait_for_function("!root().querySelector('.attached').hidden")
     found = studio.evaluate(ATTACHED_ROW)
     assert found == {
-        "words": "Attached: a.png",
-        "extras": [["uploading", "b.png · Attaching…", True, "l2",
+        "extras": [["ready", "a.png", True, "l1", "Remove attached picture 1", TAKE_OFF],
+                   ["uploading", "b.png · Attaching…", True, "l2",
                     "Remove attached picture 2 (Attaching…)", TAKE_OFF],
                    ["failed", "c.png · That picture is too large.", True, "l3",
                     "Remove attached picture 3 (That picture is too large.)", TAKE_OFF],
                    ["ready", LONG_NAME, False, "l4", "Remove attached picture 4", TAKE_OFF]],
-        "line": True, "abreast": True, "apart": True, "beside": True, "cut": True, "above": True,
-        "dimmed": "0.5", "ringed": "solid"}
+        "low": True, "abreast": True, "apart": True, "corner": True, "cut": True, "above": True,
+        "dimmed": "0.5", "ringed": "2px"}
+    # A thumb has no words, so why one could not be used is on the status line.
+    assert studio.evaluate("root().querySelector('.status .line').textContent") == "That picture is too large."
     # Send waits for every picture: one on its way, or one that failed, holds it.
     studio.frame_locator("#wangp").locator(".input").fill("which?")
     assert studio.evaluate("root().querySelector('.send').disabled") is True
@@ -412,34 +411,14 @@ def test_the_studio_shows_every_picture_attached_and_each_cross_takes_off_its_ow
         Object.assign({}, one, {state: "ready", token: "t-" + one.localId})); fake.announce(); }""")
     studio.wait_for_function("!root().querySelector('.send').disabled")
     # Drawn again as they are now.
-    assert studio.evaluate("[...root().querySelectorAll('.attached .more .extra')]"
+    assert studio.evaluate("[...root().querySelectorAll('.attached .extra')]"
                            ".map((item) => [item.getAttribute('data-state'), item.title])") == [
-        ["ready", "b.png"], ["ready", "c.png"], ["ready", LONG_NAME]]
-    # Each ✕ takes off its own: the third's by its identity, the first's the first.
-    studio.evaluate("root().querySelectorAll('.attached .more [data-drop]')[1].click()")
-    studio.evaluate("root().querySelector('.attached > [data-drop]').click()")
+        ["ready", "a.png"], ["ready", "b.png"], ["ready", "c.png"], ["ready", LONG_NAME]]
+    # Each ✕ takes off its own, by its identity.
+    studio.evaluate("root().querySelectorAll('.attached [data-drop]')[2].click()")
+    studio.evaluate("root().querySelector('.attached [data-drop]').click()")
     assert studio.evaluate("calls.filter((c) => c[0] === 'drop')") == [
-        ["drop", True, True, "l3"], ["drop", True, True, None]]
-
-
-def test_one_picture_after_the_first_goes_on_a_line_of_its_own_in_the_studio_too(studio):
-    """One picture after the first would fit beside its words, which stretch to share
-    the line with it: it goes on a line of its own all the same."""
-    studio.evaluate("""() => { fake.view.draft = {text: "", draftVersion: 0,
-        attachment: {localId: "l1", state: "ready", token: "t1", name: "a.png", preview: GIF},
-        more: [{localId: "l2", state: "ready", token: "t2", name: "b.png", preview: GIF}]};
-        fake.announce(); }""")
-    studio.evaluate("openStudio()")
-    studio.wait_for_function("!root().querySelector('.attached').hidden "
-                             "&& !!root().querySelector('.attached .more .extra')")
-    found = studio.evaluate("() => { " + box("box") + """
-        const row = root().querySelector('.attached');
-        const more = row.querySelector(':scope > .more');
-        const first = [...row.children].filter((child) => child !== more && !child.hidden
-                                                          && box(child).width > 0);
-        return {under: box(more).top >= Math.max(...first.map((child) => box(child).bottom)) - 0.5,
-                firsts: first.length}; }""")
-    assert found == {"under": True, "firsts": 3}
+        ["drop", True, True, "l3"], ["drop", True, True, "l1"]]
 
 
 def test_the_studio_shows_a_message_of_several_pictures_in_a_row_and_each_opens_full_screen(studio):

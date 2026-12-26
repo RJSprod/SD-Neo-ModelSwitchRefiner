@@ -166,7 +166,7 @@ def test_a_docked_room_stays_still_as_runs_start_and_end(page):
 
 
 def test_a_readers_scroll_moves_the_room_by_their_scroll_alone_while_runs_come(page):
-    opened(page, noted(2, 3), thread(after=8))
+    opened(page, noted(2, 3), thread(after=10))
     box = page.evaluate("() => { const r = $('.transcript').getBoundingClientRect();"
                         " return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }")
     page.mouse.move(box["x"], box["y"])
@@ -185,7 +185,7 @@ def test_a_readers_scroll_moves_the_room_by_their_scroll_alone_while_runs_come(p
         page.mouse.wheel(0, 30)
         settle(page, 16)
         # While their wheel still scrolls, a run ends or the next starts.
-        draw(page, noted(done, now), thread(after=8))
+        draw(page, noted(done, now), thread(after=10))
         settle(page, 60)
         moves.append(before - page.evaluate(TOP, 11))
     assert all(abs(move - 30) <= 2 for move in moves), moves

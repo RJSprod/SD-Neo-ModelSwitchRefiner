@@ -182,7 +182,7 @@ class TestTheStrip:
         settle(page, 200)
         assert page.evaluate("$('.strip').hidden") is False
         assert page.evaluate("$$('.strip .strip-tile').length") == 2
-        assert page.evaluate("$$('.strip .strip-mark').map((m) => m.title)") == ["Make a cat."]
+        assert page.evaluate("$$('.strip .strip-turn').map((m) => m.title)") == ["Make a cat."]
         assert page.evaluate("localStorage.length > 0 && Object.keys(localStorage)"
                              ".some((k) => k.endsWith(':plus-strip') && localStorage[k] === '1')")
 

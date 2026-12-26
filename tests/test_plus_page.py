@@ -300,8 +300,8 @@ def test_the_room_draws_its_own_thread_with_conversation_pluss_controls(page):
     settle(page)
     found = page.evaluate("""() => ({
         who: $(".who").textContent,
-        macros: $(".head .macros").textContent,
-        switches: $$(".plusbar .switch-text").map((n) => n.textContent),
+        macros: $(".more-menu .macros").textContent,
+        switches: $$(".topbar .switch-text").map((n) => n.textContent),
         banner: $(".banner").hidden ? "" : $(".banner-text").textContent,
         threads: $$(".threads option").map((o) => o.textContent),
         light: document.getElementById("mc-plus-room").children.length,
@@ -311,8 +311,9 @@ def test_the_room_draws_its_own_thread_with_conversation_pluss_controls(page):
 
     assert found["who"] == "Ada"
     assert found["macros"] == "Macros…"
-    # Every thread here is Conversation+'s: there is no switch to turn it on.
-    assert found["switches"] == ["Ask first", "BBox"]
+    # Every thread here is Conversation+'s: there is no switch to turn it on, and Ask
+    # first is in Settings (2026-12-26).
+    assert found["switches"] == ["BBox"]
     assert found["banner"] == ""
     # Its own bank alone: Dogs is an ordinary conversation's, LLM Studio's to list.
     assert found["threads"] == ["Cats"]
@@ -678,13 +679,13 @@ def test_the_switches_and_the_pin_are_the_threads(page):
     settle(page, 150)
     options = page.evaluate("$$('.pinned option').map((o) => [o.value, o.textContent])")
     assert options == [["", "None"], ["krea.cat", "@krea.cat"], ["ltx.move", "@ltx.move"]]
-    page.evaluate("$('.plusbar .switch-input').click()")
+    page.evaluate("$('.more-set .switch-input').click()")
     settle(page, 120)
     page.evaluate("""() => { const select = $('.pinned'); select.value = 'krea.cat';
         select.dispatchEvent(new Event('change')); }""")
     settle(page, 120)
     saved = page.evaluate("requests('POST', '/plus/thread').map((c) => c[3])")
-    assert saved == [{"character": "Ada", "thread": "t1", "ask_first": True},
+    assert saved == [{"character": "Ada", "thread": "t1", "bbox": True},
                      {"character": "Ada", "thread": "t1", "pin": "krea.cat"}]
     assert page.evaluate("$('.pinned').value") == "krea.cat"
 
@@ -772,7 +773,7 @@ def test_the_rooms_cross_takes_the_attachment_off_the_rooms_own_draft(page):
     page.evaluate("$('.attached [data-drop]').click()")
     settle(page, 80)
     # The room's store, not the panel's: its drafts are its own bank's.
-    assert page.evaluate("calls.filter((c) => c[0] === 'dropped')") == [["dropped", "Ada\u0000t1", True]]
+    assert page.evaluate("calls.filter((c) => c[0] === 'dropped')") == [["dropped", "Ada\u0000t1", True, "a1"]]
 
 
 def test_a_picture_of_yours_carries_its_number(page):
@@ -1422,9 +1423,9 @@ def test_a_switch_shows_what_was_asked_while_its_answer_is_on_its_way(page):
     page.evaluate("setPlus({on: true, ask_first: false, pin: '', jobs: {}})")
     settle(page, 150)
     page.evaluate("window.hold = '/plus/thread'")
-    page.evaluate("$('.plusbar .switch-input').click()")
+    page.evaluate("$('.more-set .switch-input').click()")
     settle(page, 150)
-    shown = "(() => { const ask = $('.plusbar .switch-input'); return [ask.checked, ask.disabled]; })()"
+    shown = "(() => { const box = $('.more-set .switch-input'); return [box.checked, box.disabled]; })()"
     # As asked, and not pressable again until the server has answered.
     assert page.evaluate(shown) == [True, True]
     page.evaluate("window.hold = ''; window.release()")
