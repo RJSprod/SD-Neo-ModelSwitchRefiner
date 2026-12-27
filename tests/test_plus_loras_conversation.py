@@ -322,3 +322,14 @@ class TestAModelNamedForALora:
         send(plus, "@krea.photo a cat", "op-1")
         send(plus, "more @.detail @0.7", "op-2")
         assert [(one["name"], one["macro"]) for one in you(plus).loras] == [("detail", "krea.photo")]
+
+    def test_of_two_macros_of_the_model_the_one_this_thread_ran(self, plus, photo, networks, monkeypatch):
+        import mc_plus_history
+
+        macro("moss.cat", family="moss"), macro("moss.dog", family="moss")
+        card(networks, "moss_skin", **{"sd version": "moss"})
+        Model(monkeypatch, reply='<macro name="moss.cat">a cat</macro>')
+        send(plus, "@moss.cat a cat", "op-1")
+        mc_plus_history.clear()
+        send(plus, "again @.moss.moss_skin", "op-2")
+        assert [one["macro"] for one in you(plus).loras] == ["moss.cat"]

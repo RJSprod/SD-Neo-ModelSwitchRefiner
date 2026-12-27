@@ -857,6 +857,17 @@ def test_a_name_with_a_space_after_a_models_word_narrows_and_takes_its_strength(
     assert every_row(room)[0] == "@0.5"
 
 
+def test_the_strength_of_a_models_lora_is_its_cards(room):
+    room.evaluate("""() => { window.lorasBy = (body) => ({ok: true, default: 0.5, note: '', for: [],
+        loras: body.model === 'moss' ? [{name: 'skin.safetensors', folder: '', weight: 0.9,
+                                         family: 'moss', url: ''}] : []}); }""")
+    box = room.locator("#mc-plus-room .input")
+    box.click()
+    box.fill("@forge.lora.moss.skin.safetensors @")
+    settle(room, 400)
+    assert every_row(room)[0] == "@0.9"
+
+
 def test_a_strength_that_starts_with_a_dot_is_no_lora(room):
     box = typed(room, "@.realism.safetensors @.5", 300)
     assert room.evaluate("$('.atlist').hidden")

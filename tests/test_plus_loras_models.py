@@ -180,6 +180,12 @@ class TestTheReplyMakesIt:
         found = self.asks(key, "a cat at dusk @.realism", ran("krea.photo"))
         assert found["named"] == [] and found["check"] is True
 
+    def test_only_the_model_named_is_asked_for_and_only_the_macro_its_lora_went_to(self, key, cards):
+        macro("krea.photo"), macro("moss.dog", family="moss"), macro("moss.cat", family="moss")
+        history = ran("moss.cat") + ran("krea.photo")
+        found = self.asks(key, "a cat @.realism and @.moss.moss_skin", history)
+        assert found["named"] == ["moss.cat"]
+
     def test_what_it_added_before_stays_as_nothing_named_the_macro(self, key, cards):
         cat = macro("moss.cat", family="moss")
         history = []
