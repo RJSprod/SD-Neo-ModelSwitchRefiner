@@ -732,7 +732,7 @@ def loras(query: dict) -> tuple:
     (:func:`lora_picture`), with ``for``, those macros, and ``note``, why there are none
     to go to. ``query``: ``character`` and ``thread``, the message's ``text`` so far and
     ``tokens``, its uploads -- a macro of an attachment of its own it names is read from
-    them -- and ``editing``, the place in the thread of the message whose edit it is, which
+    them --, ``model``, the one named before the LoRA being typed (``moss``), and ``editing``, the place in the thread of the message whose edit it is, which
     reads nothing after itself."""
     from urllib.parse import quote
 
@@ -754,7 +754,8 @@ def loras(query: dict) -> tuple:
         history = []
     try:
         found = mc_plus_loras.offered(key, str(query.get("text") or ""), history,
-                                      _staged_uploads(query.get("tokens")))
+                                      _staged_uploads(query.get("tokens")),
+                                      model=str(query.get("model") or ""))
     except Exception:
         logger.warning("Model Chain: Forge's LoRAs could not be listed for the @forge.lora list",
                        exc_info=True)

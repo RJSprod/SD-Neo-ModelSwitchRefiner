@@ -859,9 +859,9 @@ def your_words(text) -> str:
     """A message of yours as a macro's draft: its words with the macros it names, the
     LoRAs it adds (``@forge.lora``) and its picture's number taken out."""
     words = re.sub(r"^(?:\[(?:picture \d{1,2}: )?@image\.\d+\]\s*)+", "", str(text or "").strip())
-    if "@forge.lora" in words.lower():
-        import mc_plus_loras
+    import mc_plus_loras
 
+    if mc_plus_loras.names_in(words):
         words = mc_plus_loras.without(words)
 
     def named(match):
@@ -2879,6 +2879,10 @@ def decide(key, history, target_kind: str) -> dict:
     # reply does not make is made with your words, the model is told how to prompt it,
     # and the thread's pin stands aside for it.
     objects_named = _object_macros_named(key, last.text, getattr(last, "objects", None))
+    if not named and not objects_named:
+        # @forge.lora.moss with no macro named asks for the MOSS-Image macro its LoRA went
+        # to, as if it had named it: the thread's own model is what it overrides.
+        objects_named = _macros_of_loras(key, last)
     if (not named and not objects_named and settings["pin"]
             and mc_plus_macros.get(settings["pin"]) is not None):
         named = [settings["pin"]]
@@ -3040,6 +3044,24 @@ def _referred(key, history) -> dict:
     if found.get("named") or found.get("default"):
         logger.info("Model Chain: Conversation+: the message's words: %s", mc_plus_refer.counts(found))
     return found
+
+
+def _macros_of_loras(key, message) -> list:
+    """The macros a message asks for by the model it names for a LoRA
+    (:func:`mc_plus_loras.macros_asked_for`). Never raises."""
+    if not getattr(message, "loras", None):
+        return []
+    try:
+        import mc_plus_loras
+        import mc_plus_macros
+        import mc_plus_objects
+
+        return mc_plus_loras.macros_asked_for(
+            message, mc_plus_macros.catalog() + mc_plus_objects.temporaries(key))
+    except Exception:
+        logger.debug("Model Chain: could not read the macros a message's LoRAs are for",
+                     exc_info=True)
+        return []
 
 
 def _object_macros_named(key, text, objects=None) -> list:

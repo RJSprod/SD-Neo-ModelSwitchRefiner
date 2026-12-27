@@ -5824,6 +5824,21 @@ metadata, LoRA Details' library, then its tensors' names), saying why, a strengt
 at -0.5, added to @krea.photo for this conversation]* and never writes one into a call; a
 card says *LoRAs from this conversation: …* ([docs/28 §38](docs/28-conversation-plus.md)).
 
+**@. for short, and a model of your choice** (2026-12-27: "typing "@." should be the same as
+@forge.lora"; "override whatever I'm prompting in to build a new prompt by referencing a
+checkpoint that is not the current"). `@.` lists the same LoRAs as `@forge.lora.`, and a choice
+goes in by the long form; `@.realism.safetensors @0.8` typed whole is read the same. After
+either, `moss.` or `krea.` names the model -- `@forge.lora.moss.`, `@.krea.`, those two alone --
+and the list is that model's LoRAs, under a line saying the macro they go to, whatever macro
+you are on; the two words are at the top of the list too. With no macro named, the LoRA goes
+to the thread's pin if it is of that model, else that model's macro the thread ran last, else
+your only macro of it, else the one your messages have used most lately -- and the message then
+asks for that macro as if it had named it, pin or not, except that what you had added to it
+stays. Refused at Send: a message that names only macros of other models, a model you have no
+macro of, and several macros with none used yet, which has to be named. With no model written,
+everything works as before. A LoRA whose own file name begins with `krea.` or `moss.` goes in
+in quotes ([docs/28 §120](docs/28-conversation-plus.md)).
+
 **@lora.compare** (2026-12-22: "I want you to create a new tool for like LoRa compare ... it
 should make the LLM reply with a brand new subcomponent ... that lets me choose which to
 keep and apply to my current run. So I might want to keep all the LoRa of the first macro
@@ -6836,8 +6851,10 @@ place as pictures come; it stays while there is nothing to scroll, and while one
 controls has the keyboard. The status line and the **Last:** line are not in it: they
 stay over the box you write in ("i still need the status bar for the conversation").
 **Jump to latest** floats over the foot of the conversation and takes no room, and
-messages fade out at the conversation's top and bottom edges rather than stop at a hard
-line, over 9 px in Conversation+ and 18 in the WanGP studio (2026-12-26: "Reduce it by half"). LLM Studio's Conversation keeps its own header. Your own picture in a message keeps its height
+messages fade out at the conversation's bottom edge rather than stop at a hard line, over
+9 px (2026-12-26: "Reduce it by half"). Its top has no fade, and the bar no shadow under it
+(2026-12-27: "remove the entire top gradient shadow"); the WanGP studio still fades both
+edges, over 18 px. LLM Studio's Conversation keeps its own header. Your own picture in a message keeps its height
 while it is drawn again for a new revision.
 
 **The Gallery** (2026-12-11). **Gallery**, under the top bar's ⋯, shows every

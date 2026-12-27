@@ -27,7 +27,7 @@ The room's head and its bar are one top bar over the top of the conversation. Th
 - A new scroll forward -- a finger dragged up, the wheel, a key -- puts the bar away, and so does coming to the newest message; a bar asked for there stays until you scroll again. Pictures arriving never put it away.
 - It stays while the conversation is too short to scroll, and while one of its controls has the keyboard.
 - The status line and the **Last:** line are never in it: they stay over the box you write in.
-- Messages fade out at the conversation's edges.
+- Messages fade out at the conversation's bottom edge. Its top has no fade.
 
 ### The room's head
 
@@ -1519,11 +1519,14 @@ WORD is the name as written, such as `@image.3`; KIND is image or video, and THI
 - The strength is from -10 to 10: `@0.8`, `@-0.5`, or with spaces, `@forge.lora.detail.safetensors @ 0.8`. Without one, the LoRA's card's Preferred weight is used, else 0.5.
 - A message adds as many LoRAs as it names.
 - `@forge.lora.` lists the LoRAs the macro it goes to can load, with their pictures, folders, the model each is for, and the strength it is added at. The macro is the one Send gives the LoRA (below): one the message names -- a macro of an object it names among them, as Send would make it -- else the pinned Forge macro, else the last Forge macro this thread ran. The list is asked for again when the macros or objects the message names change, never while a LoRA's name or its strength is typed. Typing more narrows it, as the extra networks' search does. The list shows up to 24 at a time.
+- `@.` is `@forge.lora.` for short: the same list, and `@.realism.safetensors @0.8` typed whole reads the same. A choice from the list goes in by the long form.
+- `@forge.lora.moss.` and `@forge.lora.krea.` (or `@.moss.` and `@.krea.`) list the MOSS-Image or Krea 2 LoRAs, whatever macro you are on: `@forge.lora.moss.skin.safetensors @0.8`. No other model has a word. The list says which macro they go to.
 - Where the LoRA has no Forge macro to go to, the list says so in the words Send refuses with, and offers nothing.
 
 ### Which macro it goes to
 
 - The macros the message names. Else the pinned Forge macro. Else the last Forge macro this thread ran.
+- With a model written, a macro of that model: one the message names; else the pinned macro, if it is of that model; else the last of them this thread ran; else your only one; else the one your messages used most lately. When the message names no macro, it is then made with that macro, as if you had named it, but LoRAs added before stay.
 - It adds the LoRA, or changes the strength of one the macro already has.
 - It stays for this thread until a message names the macro again. That message starts the macro's list again, with only its own LoRAs.
 - Every run of the macro in this thread uses it. The card says "LoRAs from this conversation: …".
@@ -1551,6 +1554,14 @@ WHY says how it was told, such as "its card's Preset is krea", "it is not in the
 > @forge.lora adds a LoRA to a Forge macro, and @<NAME> makes its videos in WanGP: name a Krea 2, MOSS-Image, SDXL, Flux.2 Klein 9B or Qwen-Image 2.1 macro for it.
 
 > Name the macro the LoRA is for, such as @krea.photo: this thread has run no Forge macro yet.
+
+With a model written:
+
+> <WORD> is for a <MODEL> macro, and this message names @<NAME>: name a <MODEL> macro, or no macro.
+
+> <WORD> needs a <MODEL> macro, and you have none: press Macros… to make one.
+
+> Name the <MODEL> macro the LoRA is for, such as @<NAME>: you have <COUNT>, and this thread has run none of them.
 
 > Forge's LoRAs could not be read, so @forge.lora cannot add one.
 

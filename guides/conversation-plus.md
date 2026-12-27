@@ -539,8 +539,10 @@ manager, to add, see and change them.
 Add a Forge LoRA to a Krea 2 or MOSS-Image macro:
 `@krea.photo @forge.lora.realism.safetensors @-0.5`.
 
-- Type `@forge.lora.` for the LoRAs that macro can load, with their pictures.
-  Type more to narrow it.
+- Type `@forge.lora.`, or `@.` for short, for the LoRAs that macro can load, with
+  their pictures. Type more to narrow it.
+- `@.moss.` and `@.krea.` list that model's LoRAs, whatever macro you are on. Name
+  no macro, and your message is made with that model's macro.
 - A LoRA goes in by its whole name, in quotes where it has a space:
   `@forge.lora."photo real".safetensors`.
 - Its strength follows, from -10 to 10. Without one, it gets its card's Preferred

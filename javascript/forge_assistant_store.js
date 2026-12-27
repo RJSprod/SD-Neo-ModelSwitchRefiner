@@ -349,8 +349,9 @@
     const NEW = new RegExp("(^|[^\\w@.\\/-])@((?:object\\.info\\.(?:attach\\.)?)"
         + "(?:\"[^\"\\n]{1,200}\"(?:\\.[A-Za-z0-9]{1,16})?|[^\\s@\"<>]+?)|[a-z0-9][a-z0-9._-]{0,120}?)"
         + "\\.new(?:\\." + NEW_NAME + ")?" + ENDS, "gi");
-    // A Forge LoRA a message adds, and the strength after it (mc_plus_loras.references).
-    const LORA = /(^|[^\w@./-])@forge\.lora\.(?:"[^"\n]{1,200}"(?:\.[A-Za-z0-9]{1,16})?|[^\s@"<>]+)(?:[ \t]*@[ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+))?/gi;
+    // A Forge LoRA a message adds -- "@.NAME" is "@forge.lora.NAME" written short -- and
+    // the strength after it (mc_plus_loras.references).
+    const LORA = /(^|[^\w@./-])@(?:forge\.lora)?\.(?:(?:krea|moss)\.(?="))?(?:"[^"\n]{1,200}"(?:\.[A-Za-z0-9]{1,16})?|[^\s@"<>]+)(?:[ \t]*@[ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+))?/gi;
 
     /** Every `.new` in `text`, as written, in order. */
     function newWords(text) {

@@ -124,10 +124,15 @@
     const NEW_WORD = "new";
     const NEW_DETAIL = "Save what it runs here as a new macro of yours, and send nothing";
     const NEW_PICTURE_DETAIL = "Save its settings as a new macro of yours, and send nothing";
-    const LORA_QUERY = /(^|[\s(["'“])@(forge\.lora\.(?:"[^"\n]{0,200}|[^\s@"<>]{0,200}))$/i;
+    // "@." is "@forge.lora." written short, and a model may be named before the LoRA
+    // (mc_plus_loras.MODEL_WORDS, 2026-12-27: "I need to have another for something like
+    // @forge.lora.moss or @forge.lora.krea"): its LoRAs, whatever macro you are on.
+    const LORA_MODELS = {krea: "Krea 2", moss: "MOSS-Image"};
+    const LORA_QUERY = /(^|[\s(["'“])@((?:forge\.lora)?\.((?:(?:krea|moss)\.)?(?:"[^"\n]{0,200}|[^\s@"<>]{0,200})))$/i;
+    const LORA_OF_MODEL = /^forge\.lora\.(krea|moss)\./i;
     // The LoRA an "@" typed after it gives a strength to: the reference that ends the
     // words before it.
-    const LORA_BEFORE = /@forge\.lora\.(?:"([^"\n]{1,200})"(\.[A-Za-z0-9]{1,16})?|([^\s@"<>]+))[ \t]*$/i;
+    const LORA_BEFORE = /@(?:forge\.lora)?\.(?!\d+\.?[ \t]*$)(?:(krea|moss)\.)?(?:"([^"\n]{1,200})"(\.[A-Za-z0-9]{1,16})?|([^\s@"<>]+))[ \t]*$/i;
     // How many LoRAs the list shows at once: it scrolls, and narrows as you type.
     const LORA_MOST = 24;
     const SVG_NS = "http://www.w3.org/2000/svg";
@@ -968,7 +973,16 @@
         const before = String(value || "").slice(0, Math.max(0, caret));
         // A LoRA's or an attachment's name holds what a macro's cannot: a space after
         // an opening quote, brackets, a plus.
-        const named = LORA_QUERY.exec(before) || ATTACH_QUERY.exec(before);
+        const lora = LORA_QUERY.exec(before);
+        if (lora) {
+            const start = before.length - lora[2].length - 1;
+            // "@.5" right after a LoRA is its strength being typed.
+            if (lora[2].charAt(0) === "." && /^\d+$/.test(lora[3]) && LORA_BEFORE.test(before.slice(0, start))) {
+                return null;
+            }
+            return {query: (LORA_WORD + "." + lora[3]).toLowerCase(), start};
+        }
+        const named = ATTACH_QUERY.exec(before);
         if (named) return {query: named[2].toLowerCase(), start: before.length - named[2].length - 1};
         const found = AT_QUERY.exec(before);
         if (!found) return null;
@@ -1174,7 +1188,8 @@
 
     /** A row's rank in the history: 0 for one not used lately. */
     function rankOf(row) {
-        const name = String((row && row.name) || "").toLowerCase();
+        // A LoRA counts as one however it is written (mc_plus_loras.long_form).
+        const name = String((row && (row.used || row.name)) || "").toLowerCase();
         const kept = row && row.kind === "reference" ? atHistory.media : atHistory.tools;
         return Number(kept[name]) || 0;
     }
@@ -1348,7 +1363,11 @@
      *  of its own cannot be quoted, and goes as it is. */
     function written(name) {
         const text = String(name || "");
-        if (!/[\s@"<>]/.test(text) || text.indexOf('"') !== -1) return text;
+        return !/[\s@"<>]/.test(text) || text.indexOf('"') !== -1 ? text : quoted(text);
+    }
+
+    function quoted(name) {
+        const text = String(name || "");
         const dot = text.lastIndexOf(".");
         const ext = dot > 0 ? text.slice(dot) : "";
         return /^\.[A-Za-z0-9]{1,16}$/.test(ext) ? '"' + text.slice(0, dot) + '"' + ext : '"' + text + '"';
@@ -1377,10 +1396,12 @@
      *  the LoRAs whose name holds what follows, or whose folder does, as the extra
      *  networks' search finds them -- those whose name starts with it first -- each with
      *  its picture, its folder, the model it is for and the strength it is added at
-     *  unless you give one: its card's Preferred weight, else `fallback`. */
+     *  unless you give one: its card's Preferred weight, else `fallback`. After a model's
+     *  word, "@forge.lora.moss.", the same of that model's LoRAs, which keep the word. */
     function loraMatches(query, loras, fallback) {
         const wanted = String(query || "").toLowerCase();
-        const prefix = LORA_WORD + ".";
+        const model = LORA_OF_MODEL.exec(wanted);
+        const prefix = model ? model[0] : LORA_WORD + ".";
         if (wanted.indexOf(prefix) !== 0) {
             return LORA_WORD.indexOf(wanted) === 0
                 ? [{name: prefix, kind: "lora-word", detail: "A Forge LoRA for a macro, at a strength you choose"}]
@@ -1400,11 +1421,31 @@
         return starts.concat(holds, folders).slice(0, LORA_MOST).map((lora) => {
             const own = lora.weight !== null && lora.weight !== undefined && isFinite(Number(lora.weight));
             const weight = own ? Number(lora.weight) : fallback;
-            return {name: prefix + written(lora.name), kind: "lora", label: String(lora.name),
+            // A file whose own name begins with a model's word goes in quotes, or it would
+            // read as that model's.
+            const name = /^(?:krea|moss)\./i.test(lora.name) ? quoted(lora.name) : written(lora.name);
+            return {name: prefix + name, kind: "lora", label: String(lora.name),
+                    used: LORA_WORD + "." + written(lora.name),
                     picture: String(lora.url || ""), initials: initialsOf(lora.name), weight,
                     detail: [lora.folder ? lora.folder + "/" : "", LORA_FAMILIES[lora.family] || "",
                              "strength " + weightWords(weight)].filter(Boolean).join(" · ")};
         });
+    }
+
+    /** The rows that go on to one model's LoRAs, for "@forge.lora." and what is typed of a
+     *  model's word after it; none once one is named. */
+    function loraModelRows(query) {
+        const rest = String(query || "").toLowerCase().slice(LORA_WORD.length + 1);
+        return Object.keys(LORA_MODELS).filter((word) => word.indexOf(rest) === 0).map((word) => (
+            {name: LORA_WORD + "." + word + ".", kind: "lora-word",
+             detail: LORA_MODELS[word] + " LoRAs, whatever macro you are on"}));
+    }
+
+    /** The model named before the LoRA being typed, or before the one an "@" gives a
+     *  strength to: "krea", "moss" or "". */
+    function loraModelOf(query, before) {
+        const found = LORA_OF_MODEL.exec(query);
+        return String((found && found[1]) || (before && before[1]) || "").toLowerCase();
     }
 
     // Forge's LoRAs that the macros the message being written goes to can load (2026-12-12:
@@ -1419,13 +1460,13 @@
     /** What decides which LoRAs are offered: the thread, the macros and objects the
      *  message names and the uploads it carries -- never the LoRA being typed or a
      *  strength. */
-    function loraKeyOf(view, text, tokens, editing) {
+    function loraKeyOf(view, text, tokens, editing, model) {
         const selection = (view && view.selection) || {};
         const named = (String(text || "").match(/@[^\s@]+/g) || [])
-            .filter((word) => !/^@forge\.lora/i.test(word) && !/^@[+-]?\.?\d/.test(word))
+            .filter((word) => !/^@(?:forge\.lora|\.)/i.test(word) && !/^@[+-]?\.?\d/.test(word))
             .join(" ").toLowerCase();
         return keyOf(selection.character, selection.thread) + "\u0000" + named + "\u0000"
-            + (tokens || []).join(" ") + "\u0000" + editedAt(editing);
+            + (tokens || []).join(" ") + "\u0000" + editedAt(editing) + "\u0000" + (model || "");
     }
 
     /** The place in the thread of the message being edited, "" for one being written: the
@@ -1434,14 +1475,15 @@
         return editing ? Number(editing.index) : "";
     }
 
-    function loadLoras(view, text, tokens, editing) {
+    function loadLoras(view, text, tokens, editing, model) {
         const selection = (view && view.selection) || {};
-        const key = loraKeyOf(view, text, tokens, editing);
+        const key = loraKeyOf(view, text, tokens, editing, model);
         if (loraFiles.loading && loraFiles.asking === key) return loraFiles.loading;
         loraFiles.asking = key;
         const asked = api("/loras", {json: {character: selection.character || "",
                                             thread: selection.thread || "",
                                             text: String(text || ""), tokens: tokens || [],
+                                            model: model || undefined,
                                             editing: editing ? editedAt(editing) : undefined},
                                      deadline: 30000}).then((found) => {
             if (loraFiles.asking !== key) return loraFiles;
@@ -1503,8 +1545,8 @@
      *  ("Lets go with lora preferred"). `found` is LORA_BEFORE's match; null where the
      *  LoRA's name ended a sentence, which no strength follows. */
     function strengthRow(found, loras) {
-        if (!found || (found[3] && /[.,;:!?)\]}'*`]$/.test(found[3]))) return null;
-        const name = String(found[1] ? found[1] + (found[2] || "") : found[3]).toLowerCase();
+        if (!found || (found[4] && /[.,;:!?)\]}'*`]$/.test(found[4]))) return null;
+        const name = String(found[2] ? found[2] + (found[3] || "") : found[4]).toLowerCase();
         const lora = (loras || []).find((one) => one.name.toLowerCase() === name)
             || (loras || []).find((one) => one.name.toLowerCase().replace(/\.[A-Za-z0-9]{1,16}$/, "") === name)
             || null;
@@ -8120,21 +8162,31 @@
             if (!catalog.at) loadCatalog(false).then(again).catch(() => null);
             // Forge's LoRAs the macros the message goes to can load: asked for with the
             // message, its uploads among it, and again when what it names changes.
-            const loraKey = this.view ? loraKeyOf(this.view, input.value, this.uploadTokens(box), box.editing) : null;
-            const offered = lorasFor(loraKey);
             // An "@" typed after a LoRA gives it a strength: the strength it is added at
             // unless you type another is offered first.
             const before = found.query ? null : LORA_BEFORE.exec(input.value.slice(0, found.start));
+            const model = loraModelOf(found.query, before);
+            const loraKey = this.view ? loraKeyOf(this.view, input.value, this.uploadTokens(box), box.editing, model)
+                : null;
+            const offered = lorasFor(loraKey);
             const strength = strengthRow(before, offered);
             const loraing = found.query.indexOf(LORA_WORD + ".") === 0;
             if ((loraing || before) && this.view
                 && (loraFiles.key !== loraKey || Date.now() - loraFiles.at >= CATALOG_FRESH_MS)) {
-                loadLoras(this.view, input.value, this.uploadTokens(box), box.editing).then(again)
+                loadLoras(this.view, input.value, this.uploadTokens(box), box.editing, model).then(again)
                     .catch(() => null);
             }
             if (loraing) {
                 const loras = loraMatches(found.query, offered, loraFiles.fallback);
-                this.showAt(box, found, loras.length ? likeliest(loras).reverse() : [loraNote(loraKey)]);
+                const rows = loras.length ? likeliest(loras).reverse() : [loraNote(loraKey)];
+                // The models' own lists: farthest from the box, but for one typed in full.
+                const models = loraModelRows(found.query);
+                const typed = models.length === 1 && models[0].name === found.query + ".";
+                this.showAt(box, found, typed ? rows.concat(models) : models.concat(rows),
+                            model ? {text: LORA_MODELS[model] + " LoRAs",
+                                     side: loraFiles.key === loraKey && loraFiles.for.length
+                                         ? "for " + loraFiles.for.map((name) => "@" + name).join(", ") : ""}
+                                : null);
                 return;
             }
             const wild = wildcardMatches(found.query, wildcardNames.names);
@@ -8627,16 +8679,21 @@
         // up out of sight while the conversation is at its end, back as the reader scrolls
         // up. The conversation keeps its height above its first message, so the first
         // message is never under it.
-        // Half the studio's fade at the conversation's top and foot (2026-12-26: "lets reduce
-        // the height of the conversation+ fad on top and bottom. Reduce it by half").
+        // Half the studio's fade at the conversation's foot (2026-12-26: "lets reduce the
+        // height of the conversation+ fad on top and bottom. Reduce it by half"), and none at
+        // its top, nor a shadow under the bar (2026-12-27: "remove the entire top gradient
+        // shadow that we have fading in from the top of the conversation+").
         ".studio.plus { --fade: 9px; }",
+        ".studio.plus .transcript {",
+        "  -webkit-mask-image: linear-gradient(to top, transparent 0, #000 var(--fade, 18px));",
+        "  mask-image: linear-gradient(to top, transparent 0, #000 var(--fade, 18px)); }",
         ".studio.plus .stage { overflow: hidden; }",
         ".studio.plus .transcript { padding-top: calc(var(--topbar-h, 0px) + var(--fade, 18px)); }",
         ".topbar { position: absolute; z-index: 4; top: 0; left: 0; right: 0; display: flex;",
         "  flex-direction: column; gap: 6px; padding: 6px 0 8px;",
         "  background: var(--background-fill-primary, Canvas);",
         "  border-bottom: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
-        "  border-radius: 0 0 14px 14px; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);",
+        "  border-radius: 0 0 14px 14px;",
         "  transform: translateY(calc(-100% - 16px)); visibility: hidden;",
         "  transition: transform 0.2s ease, visibility 0s linear 0.2s; }",
         ".topbar[data-open=\"1\"] { transform: none; visibility: visible;",

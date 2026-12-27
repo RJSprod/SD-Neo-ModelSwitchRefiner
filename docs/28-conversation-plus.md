@@ -7329,7 +7329,7 @@ waits for an upload on its way, and gives up what was added and not sent.
 WanGP studio; its words are its title, and why one could not be used is said once on the status line. The
 panel keeps its chip.
 
-**The fade** is 9 px in the room (`--fade`), 18 in the studio.
+**The fade** is 9 px in the room (`--fade`), 18 in the studio; at the room's foot alone since §120.
 
 Checks: `tests/test_plus_top_bar_page.py`, `tests/test_plus_edit_retry_page.py` and
 `tests/test_plus_edit_tools.py`.
@@ -7384,3 +7384,35 @@ count while the next one counts nothing. Nothing changed in Mini Paint NEO: the 
 Checks: `tests/test_plus_video_progress.py`, with WanGP's own lines in its pipelines' order. The words
 are read from Wan2GP of 2026-12-26; a WanGP that words a phase otherwise leaves the share at the stage
 before it. Not run against a real WanGP.
+
+## 120. `@.`, a model named before a LoRA, and no fade at the top (2026-12-27)
+
+> "typing "@." should be the same as @forge.lora, and start populating the lora for the macros
+> checkpoint I'm currently activated in"; "@forge.lora.moss or @forge.lora.krea ... i want to support
+> moss and krea only right now. This gives me the ability to override whatever I'm prompting in to
+> build a new prompt by referencing a checkpoint that is not the current"; "If I don't include the
+> checkpoint ... it should just work like it does today, and make an assumption."
+
+**Read by the server** (`mc_plus_loras.references`), so words typed without the list count too. `@.`
+is a LoRA only with a name right after it, and never a number: `@.5` is a strength (`AT`). A model's
+word is a dot-ended `krea` or `moss` before the name (`MODEL_WORDS`, `Ref.model`). A file may be called
+`krea.look.safetensors`, and was written unquoted until now, so `settled` asks Forge's files: the whole
+name when it is a file and the rest is not. The list writes such a file in quotes, which never read as
+a model. The history counts a LoRA as one whichever way it is written (`long_form`, a row's `used`).
+
+**Whose macro** (`targets_of_model`): of that model, one named; the pin; the last the thread ran; the
+only one; the one used most in the @ history. Several and none used is `WHICH_MACRO`: Send refuses, the
+list still lists, because the macro may be named yet.
+
+**What the reply makes** (`macros_asked_for`, `mc_plus.decide`). A plain `@forge.lora` with no macro
+named leaves the choice to the model, which would go on with the macro the thread is on: the override
+would add a LoRA to a macro nothing calls. So a model written with no macro named asks for its macro as
+a name does -- guide, call, over the pin -- read from the message's text and its kept LoRAs, nothing
+new stored. It is not a name for `layer`, so the LoRAs added before stay.
+
+**The fade**: the room's mask is at its foot alone, and the bar has its border and no shadow. The WanGP
+studio keeps both ends.
+
+Checks: `tests/test_plus_loras_models.py`, `tests/test_plus_loras_page.py` (Chromium),
+`tests/test_plus_new_js.py`, `tests/test_plus_top_bar_page.py`. Not run on the user's machine, against
+a real Forge or with a real model.

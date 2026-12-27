@@ -292,3 +292,33 @@ class TestAnEditedMessage:
         assert outcome["error"]["message"] == ("@krea.photo.update saves the macro's last run "
                                                "into it and sends nothing to the model: "
                                                "send it alone in its message.")
+
+
+class TestAModelNamedForALora:
+    """2026-12-27: "override whatever I'm prompting in to build a new prompt by referencing a
+    checkpoint that is not the current"."""
+
+    def test_the_other_models_macro_makes_it_though_the_reply_called_nothing(
+            self, plus, photo, networks, monkeypatch):
+        skin = macro("moss.cat", family="moss")
+        card(networks, "moss_skin", **{"sd version": "moss"})
+        Model(monkeypatch, reply=CALL)
+        forge = Forge(monkeypatch)
+        send(plus, "@krea.photo a cat", "op-1")
+        run_newest(forge)
+
+        Model(monkeypatch, reply="Here you go.")
+        send(plus, "a cat at dusk @.moss.moss_skin @0.7", "op-2")
+
+        assert you(plus).loras == [{"name": "moss_skin", "file": "moss_skin.safetensors", "weight": 0.7,
+                                    "macro": "moss.cat", "macro_id": skin["id"]}]
+        job = newest_job(plus)
+        assert job["macro"] == "moss.cat"
+        assert job["thread_loras"] == [{"name": "moss_skin", "file": "moss_skin.safetensors",
+                                        "weight": 0.7}]
+
+    def test_the_short_form_reads_the_thread_for_the_macro_it_ran_last(self, plus, photo, monkeypatch):
+        Model(monkeypatch, reply=CALL)
+        send(plus, "@krea.photo a cat", "op-1")
+        send(plus, "more @.detail @0.7", "op-2")
+        assert [(one["name"], one["macro"]) for one in you(plus).loras] == [("detail", "krea.photo")]

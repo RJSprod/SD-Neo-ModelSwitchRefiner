@@ -1539,7 +1539,9 @@ def _thread_history(store, key: Key, text: str) -> list:
     ``@video.N.info``. ``[]`` for any other, and for a
     thread that cannot be read: what it names is then refused as not there."""
     lowered = str(text or "").lower()
-    if "@object.info.attach" not in lowered and "@forge.lora" not in lowered \
+    import mc_plus_loras
+
+    if "@object.info.attach" not in lowered and not mc_plus_loras.names_in(text) \
             and "@lora.compare" not in lowered and not _names_info(text):
         return []
     try:
@@ -1665,7 +1667,8 @@ def _loras_planned(envelope, key: Key, text: str, history, planned) -> list | No
         settings = mc_plus.state(key)
         pinned = mc_plus_macros.get(settings["pin"]) if settings.get("pin") else None
         return mc_plus_loras.plan(key, text, named_records=records, pinned=pinned,
-                                  last_forge=mc_plus_loras.last_forge(key, history))
+                                  last_forge=mc_plus_loras.last_forge(key, history),
+                                  history=history)
     except mc_plus_loras.LoraRefused as refusal:
         logger.info("Model Chain: LLM conversation — a message was refused for a LoRA it adds")
         raise service.Refused(service.INVALID_INPUT, str(refusal))
