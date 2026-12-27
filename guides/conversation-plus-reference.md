@@ -845,7 +845,7 @@ A run stopped before it made anything leaves a soft square tile where its pictur
 
 - A Forge run shows a bar and its share, such as "40% · about 12 s left". There is no live preview.
 - Each waiting frame shows its own run's share over a bar along its foot: 0% while the run waits or its prompt is written, 100% while its picture loads. The share never goes back. A WanGP run that reports no steps shows a moving bar.
-- A WanGP run shows its status: "In WanGP's queue", "WanGP is making it…" or WanGP's own stage. While WanGP makes it, the card shows the step, WanGP's own line, the share and the time: "Step 12 of 30 · Denoising · 40% · 0:42, about 1:03 left". The steps need Mini Paint NEO's bridge 1.22.0 or newer. An older bridge shows the status words alone.
+- A WanGP run shows its status: "In WanGP's queue", "WanGP is making it…" or WanGP's own stage. While WanGP makes it, the card shows the step, the phase, the share of the whole video and the time: "Step 4 of 8 · First pass of 2 · 22% · 0:42, about 1:03 left". The share is an estimate. It only grows, and stays at 99% or less until the video is there. The steps need Mini Paint NEO's bridge 1.22.0 or newer. An older bridge shows the status words alone.
 - While a re-roll writes its prompt, the card says "Re-rolling its prompt: setting the conversation aside, reading it up to this call…", then "Re-rolling its prompt: writing it again…".
 - A Forge run says "Running in Forge…", then "Keeping N pictures…" while it saves them.
 
