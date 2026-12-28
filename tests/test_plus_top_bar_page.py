@@ -155,11 +155,15 @@ def test_jump_to_latest_floats_over_the_conversation(page):
     assert found == {"hidden": False, "position": "absolute", "tall": tall, "inside": True}
 
 
-def test_the_conversation_fades_at_its_edges(page):
+def test_the_conversation_fades_at_its_foot_and_not_at_its_top(page):
+    """2026-12-27: "remove the entire top gradient shadow that we have fading in from the top
+    of the conversation+"."""
     opened(page)
     mask = page.evaluate("getComputedStyle($('.transcript')).maskImage || "
                          "getComputedStyle($('.transcript')).webkitMaskImage")
-    assert "linear-gradient" in mask and "transparent" in mask.replace("rgba(0, 0, 0, 0)", "transparent")
+    clear = "rgba(0, 0, 0, 0)"
+    assert mask.startswith("linear-gradient(to top, " + clear) and mask.count(clear) == 1
+    assert page.evaluate("getComputedStyle($('.topbar')).boxShadow") == "none"
 
 
 CARD_HEIGHT = """() => { const card = $$('.job').find((one) => one.getClientRects().length);

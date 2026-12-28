@@ -1184,6 +1184,10 @@ def _plan_send(store, envelope) -> dict:
     # The two macros or pictures whose LoRAs its @lora.compare asks for (2026-12-22,
     # mc_plus_compare): read now, and refused here when they cannot be compared.
     try:
+        # The picture whose boxes its @bbox opens (2026-12-28, mc_plus_boxes), read the same
+        # way, and first: it is the one that says the two go in messages of their own.
+        opened = _boxes_planned(envelope, key, text, before, uploads=uploads, held=held,
+                                planned=planned)
         compared = _compare_planned(envelope, key, text, before, uploads=uploads, held=held,
                                     planned=planned)
     except BaseException:
@@ -1200,7 +1204,7 @@ def _plan_send(store, envelope) -> dict:
         # @image.N and @video.N are Conversation+'s (2026-12-15): elsewhere they are words.
         # Those a compare names are its sides: a model that sees no pictures is told their
         # LoRAs all the same, and one that sees them is shown them as in any message.
-        if not learn and _plus_thread(envelope, key) and not (compared and not _sees()):
+        if not learn and _plus_thread(envelope, key) and not ((compared or opened) and not _sees()):
             found_all.extend(_named_all(key, text, bool(uploads) or bool(found_all), found_all))
         if planned is not None:
             import mc_plus_objects
@@ -1296,6 +1300,12 @@ def _plan_send(store, envelope) -> dict:
 
             mc_plus_compare.finish(compared, kept_as,
                                    lambda record: mc_llm_media.number_of(key, record, False))
+        if opened is not None:
+            import mc_llm_media
+            import mc_plus_boxes
+
+            mc_plus_boxes.finish(opened, kept_as,
+                                 lambda record: mc_llm_media.number_of(key, record, False))
         first = pictures[0] if pictures else ("", "", None)
         conversation.append(USER, text, image_name=first[1], image_path=first[0],
                             shown_as=shown_as, made_from=first[2] if first[0] else None,
@@ -1303,7 +1313,7 @@ def _plan_send(store, envelope) -> dict:
                                          for record, name, made in pictures[1:]],
                             drawn=drawn,
                             objects=planned.entries() if planned is not None else None,
-                            loras=loras, infos=infos, compare=compared)
+                            loras=loras, infos=infos, compare=compared, boxes=opened)
         captured["target_index"] = len(conversation.messages)
         captured["history"] = list(conversation.messages)
         captured["prefix"] = conversation.response_prefix
@@ -1535,12 +1545,15 @@ def _named_all(key: Key, text: str, has_own: bool, attached: list) -> list:
 
 def _thread_history(store, key: Key, text: str) -> list:
     """The thread's messages before this one, for a message that names something in
-    them: ``@object.info.attach``, ``@forge.lora``, ``@lora.compare``, ``@image.N.info`` or
+    them: ``@object.info.attach``, ``@forge.lora``, ``@lora.compare``, ``@bbox``, ``@image.N.info`` or
     ``@video.N.info``. ``[]`` for any other, and for a
     thread that cannot be read: what it names is then refused as not there."""
     lowered = str(text or "").lower()
-    if "@object.info.attach" not in lowered and "@forge.lora" not in lowered \
-            and "@lora.compare" not in lowered and not _names_info(text):
+    import mc_plus_loras
+
+    if "@object.info.attach" not in lowered and not mc_plus_loras.names_in(text) \
+            and "@lora.compare" not in lowered and "@bbox" not in lowered \
+            and not _names_info(text):
         return []
     try:
         conversation, _raw = store_module.read(store, key)
@@ -1665,7 +1678,8 @@ def _loras_planned(envelope, key: Key, text: str, history, planned) -> list | No
         settings = mc_plus.state(key)
         pinned = mc_plus_macros.get(settings["pin"]) if settings.get("pin") else None
         return mc_plus_loras.plan(key, text, named_records=records, pinned=pinned,
-                                  last_forge=mc_plus_loras.last_forge(key, history))
+                                  last_forge=mc_plus_loras.last_forge(key, history),
+                                  history=history)
     except mc_plus_loras.LoraRefused as refusal:
         logger.info("Model Chain: LLM conversation — a message was refused for a LoRA it adds")
         raise service.Refused(service.INVALID_INPUT, str(refusal))
@@ -1705,6 +1719,29 @@ def _compare_planned(envelope, key: Key, text: str, history, *, uploads=(), held
         logger.warning("Model Chain: the LoRAs a message compares could not be read", exc_info=True)
         raise service.Refused(service.INVALID_INPUT,
                               "The LoRAs this message compares could not be read; the log says why.")
+
+
+def _boxes_planned(envelope, key: Key, text: str, history, *, uploads=(), held=(), planned=None,
+                   own=()) -> dict | None:
+    """The boxes a Conversation+ message's ``@bbox`` opens (:func:`mc_plus_boxes.plan`), read
+    now, or None. Refused in the page's words, the message kept in its box."""
+    import mc_llm_conversation_service as service
+    import mc_plus
+    import mc_plus_boxes
+
+    if not mc_plus_boxes.names_in(text) or not mc_plus.becomes_plus(
+            key, text, asked=(envelope.payload or {}).get("plus") is True):
+        return None
+    try:
+        return mc_plus_boxes.plan(key, text, history=history, uploads=uploads, held=held,
+                                  planned=planned, own=own)
+    except mc_plus_boxes.BoxesRefused as refusal:
+        logger.info("Model Chain: LLM conversation — a message was refused for the boxes it opens")
+        raise service.Refused(service.INVALID_INPUT, str(refusal))
+    except Exception:
+        logger.warning("Model Chain: the boxes a message opens could not be read", exc_info=True)
+        raise service.Refused(service.INVALID_INPUT,
+                              "The boxes this message opens could not be read; the log says why.")
 
 
 def _numbers_of(key: Key, message) -> list:
@@ -2115,6 +2152,8 @@ class _Edit:
         self.text = text
         self.loras = None
         self.compared = None
+        self.opened = None
+        """The boxes its @bbox opens (:mod:`mc_plus_boxes`), or None."""
         self.planned = None
         """Its objects (:class:`mc_plus_objects.Planned`), or None."""
         self.kept = []
@@ -2135,7 +2174,7 @@ class _Edit:
         """``message`` given the new words as its one version and what they bring, in the
         write that saves it."""
         import mc_llm_media
-        from prompt_master.chat.history import (compare_of, infos_of, loras_of, made_from_of,
+        from prompt_master.chat.history import (boxes_of, compare_of, infos_of, loras_of, made_from_of,
                                                 more_images_of, objects_of)
 
         import mc_llm_conversation_service as service
@@ -2165,11 +2204,16 @@ class _Edit:
             import mc_plus_compare
 
             mc_plus_compare.finish(self.compared, kept_as)
+        if self.opened is not None:
+            import mc_plus_boxes
+
+            mc_plus_boxes.finish(self.opened, kept_as)
         message.versions = [self.text]
         message.active = 0
         message.drawn = list(service._drawn_for(self.text) or [])
         message.loras = loras_of(self.loras)
         message.compare = compare_of(self.compared)
+        message.boxes = boxes_of(self.opened)
         message.objects = objects_of(self.planned.entries() if self.planned is not None else None)
         if message.image and not message.image_path:
             if self.inline:
@@ -2255,11 +2299,14 @@ def _edit_planned(envelope, conversation, index: int, text: str) -> _Edit:
         edit.planned = _objects_planned(envelope, key, text,
                                         attached=_attached(edit.uploads, before + [message], text))
         edit.loras = _loras_planned(envelope, key, text, before, edit.planned)
+        edit.opened = _boxes_planned(envelope, key, text, before + [message], uploads=edit.uploads,
+                                     planned=edit.planned,
+                                     own=[each.number for each in own if each.number])
         edit.compared = _compare_planned(envelope, key, text, before + [message],
                                          uploads=edit.uploads, planned=edit.planned,
                                          own=[each.number for each in own if each.number])
         has_own = bool(own) or bool(edit.uploads) or inline
-        if plus and not (edit.compared and not _sees()):
+        if plus and not ((edit.compared or edit.opened) and not _sees()):
             edit.found.extend(_named_all(key, text, has_own, own))
         if edit.planned is not None:
             import mc_plus_objects
@@ -5388,6 +5435,11 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
     plus = plan.get("plus") or {}
     if not plus.get("plus"):
         return whole
+    if plus.get("boxes"):
+        # A reply to @bbox is words, the editor under them (mc_plus_boxes).
+        import mc_plus_boxes
+
+        return mc_plus_boxes.words_alone(whole)
     if plus.get("compare"):
         # A reply to @lora.compare is words, the choosing under them (mc_plus_compare):
         # nothing runs until you press it.

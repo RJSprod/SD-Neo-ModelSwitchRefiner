@@ -104,12 +104,23 @@ def typed(room, text, wait=250):
     return box
 
 
+# The two rows that go on to one model's LoRAs (2026-12-27), at the far end of every list of
+# them: `rows`, `details` and SHOWN read the others.
+MODELS = ["@forge.lora.moss.", "@forge.lora.krea."]
+SHOWN = ("$$('.atlist .at-row').filter((r) => !/^@forge\\.lora\\.(krea|moss)\\.$/.test("
+         "r.querySelector('.at-name').textContent))")
+
+
 def rows(room):
-    return room.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent).reverse()")  # read from the box up: the likeliest first (2026-12-15)
+    return room.evaluate(SHOWN + ".map((r) => r.querySelector('.at-name').textContent).reverse()")  # read from the box up: the likeliest first (2026-12-15)
 
 
 def details(room):
-    return room.evaluate("$$('.atlist .at-row').map((r) => (r.querySelector('.at-detail') || {}).textContent || '').reverse()")  # read from the box up: the likeliest first (2026-12-15)
+    return room.evaluate(SHOWN + ".map((r) => (r.querySelector('.at-detail') || {}).textContent || '').reverse()")  # read from the box up: the likeliest first (2026-12-15)
+
+
+def every_row(room):
+    return room.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent).reverse()")
 
 
 def asked(room, prefix, method="GET"):
@@ -204,7 +215,7 @@ def test_no_strength_is_offered_after_a_lora_that_ended_a_sentence(room):
 
 def test_a_lora_shows_its_picture_and_one_without_shows_its_initials(room):
     typed(room, "@forge.lora.", 600)
-    shown = room.evaluate("""$$('.atlist .at-row').map((r) => {
+    shown = room.evaluate(SHOWN + """.map((r) => {
         const img = r.querySelector('img.at-thumb');
         const letters = r.querySelector('.at-initials');
         return img ? ['picture', img.getAttribute('src').slice(0, 5)] : ['letters', letters.textContent]; }).reverse()""")
@@ -237,7 +248,7 @@ def test_a_list_that_cannot_be_had_says_so_and_enter_sends_the_words(room):
     room.evaluate("window.lorasAnswer = new Error(\"Forge's LoRAs could not be listed.\")")
     box = typed(room, "@forge.lora.", 400)
     assert rows(room) == ["Forge's LoRAs could not be listed."]
-    assert room.evaluate("$('.atlist .at-row').getAttribute('aria-disabled')") == "true"
+    assert room.evaluate("$('.atlist .at-row[aria-selected=true]').getAttribute('aria-disabled')") == "true"
     box.press("Enter")
     settle(room, 200)
     assert room.evaluate("$('.atlist').hidden")
@@ -307,7 +318,7 @@ def test_another_macros_list_is_never_offered_while_this_ones_comes(room):
     room.evaluate("window.hold = '/plus/loras'")
     typed(room, "@moss.cat a dog @forge.lora.", 300)
     assert rows(room) == ["Listing Forge's LoRAs…"]
-    assert room.evaluate("$('.atlist .at-row').getAttribute('aria-disabled')") == "true"
+    assert room.evaluate("$('.atlist .at-row[aria-selected=true]').getAttribute('aria-disabled')") == "true"
     room.evaluate("window.release()")
     settle(room, 300)
     assert rows(room) == ["anime.safetensors", "detail tweaker.safetensors"]
@@ -319,7 +330,7 @@ def test_a_wangp_macro_alone_is_said_as_send_would_say_it(room):
     by_what_it_names(room)
     box = typed(room, "@ltx.move a dog @forge.lora.", 400)
     assert rows(room) == [WANGP_NOTE]
-    assert room.evaluate("$('.atlist .at-row').getAttribute('aria-disabled')") == "true"
+    assert room.evaluate("$('.atlist .at-row[aria-selected=true]').getAttribute('aria-disabled')") == "true"
     # Nothing to choose: Enter sends the words.
     box.press("Enter")
     settle(room, 200)
@@ -635,7 +646,7 @@ def test_a_name_and_what_it_holds_are_a_line_each(room):
     attach_in_the_draft(room)
     for text in ("@forge.lora.", "@object.info.attach."):
         typed(room, text, 400)
-        stacked = room.evaluate("""() => $$('.atlist .at-row').map((row) => {
+        stacked = room.evaluate(SHOWN + """.map((row) => {
             const name = row.querySelector('.at-name').getBoundingClientRect();
             const detail = row.querySelector('.at-detail').getBoundingClientRect();
             return detail.top >= name.bottom - 1 && Math.abs(detail.left - name.left) < 1; })""")
@@ -774,3 +785,111 @@ def test_words_alone_are_the_boxs_own(room):
     settle(room, 100)
     assert taken is False
     assert room.evaluate("calls.filter((c) => c[0] === 'picked').length") == 0
+
+
+# -- "@." and a model named before the LoRA ------------------------------------------ #
+# 2026-12-27, the user's words: "typing "@." should be the same as @forge.lora, and start
+# populating the lora for the macros checkpoint I'm currently activated in"; "something like
+# @forge.lora.moss or @forge.lora.krea ... to override whatever I'm prompting in".
+
+def by_model(room):
+    """The server's answer by the model named before the LoRA: else @krea.cat's."""
+    room.evaluate("""(loras) => { window.lorasBy = (body) => {
+        const family = {krea: 'krea2', moss: 'moss'}[body.model || 'krea'];
+        return {ok: true, default: 0.5, note: '', loras: loras.filter((one) => one.family === family),
+                for: [family === 'moss' ? {name: 'moss.cat'} : {name: 'krea.cat'}]};
+    }; }""", LORAS)
+
+
+def test_an_at_and_a_dot_list_the_loras_and_a_choice_writes_the_long_form(room):
+    box = typed(room, "a cat @.", 400)
+    assert every_row(room) == ["realism.safetensors", "photo real.safetensors", "anime.safetensors",
+                               "detail tweaker.safetensors"] + MODELS
+    box.type("photo")
+    settle(room, 200)
+    assert every_row(room) == ["photo real.safetensors"]
+    room.keyboard.press("Enter")
+    settle(room, 150)
+    assert box.input_value() == 'a cat @forge.lora."photo real".safetensors '
+    # The same list as the long word's: asked for once.
+    assert asked(room, "/plus/loras", "POST") == 1
+    assert "model" not in lora_asks(room)[0]
+
+
+def test_a_models_word_lists_that_models_loras_and_stays_in_the_name(room):
+    by_model(room)
+    for text in ("@krea.cat @forge.lora.moss.", "@krea.cat @.moss."):
+        box = typed(room, text, 400)
+        assert every_row(room) == ["anime.safetensors"]
+        assert room.evaluate("$('.at-title').textContent") == "MOSS-Image LoRAsfor @moss.cat"
+        room.keyboard.press("Enter")
+        settle(room, 150)
+        assert box.input_value() == "@krea.cat @forge.lora.moss.anime.safetensors "
+    # Asked for the macro's own first, as it was typed, then once for the model's.
+    assert [ask.get("model") for ask in lora_asks(room)] == [None, "moss"] * 2
+    typed(room, "@.krea.", 400)
+    assert every_row(room) == ["realism.safetensors", "photo real.safetensors"]
+    typed(room, "@.", 400)
+    assert room.evaluate("$('.at-title')") is None
+
+
+def test_a_models_word_typed_in_full_is_nearest_the_box_and_goes_on_to_its_loras(room):
+    by_model(room)
+    box = typed(room, "@.mo", 400)
+    # Not yet a word: the keys stay on what the list was for.
+    assert every_row(room)[-1] == "@forge.lora.moss." and every_row(room)[0] != "@forge.lora.moss."
+    box.type("ss")
+    settle(room, 300)
+    assert every_row(room)[0] == "@forge.lora.moss."
+    room.keyboard.press("Enter")
+    settle(room, 400)
+    assert box.input_value() == "@forge.lora.moss."
+    assert every_row(room) == ["anime.safetensors"]
+
+
+def test_a_name_with_a_space_after_a_models_word_narrows_and_takes_its_strength(room):
+    by_model(room)
+    typed(room, 'try @.krea."photo r', 400)
+    assert every_row(room) == ["photo real.safetensors"]
+    typed(room, '@forge.lora.krea."photo real".safetensors @', 400)
+    assert every_row(room)[0] == "@0.8"
+    typed(room, "@.krea.realism.safetensors @", 400)
+    assert every_row(room)[0] == "@0.5"
+
+
+def test_the_strength_of_a_models_lora_is_its_cards(room):
+    room.evaluate("""() => { window.lorasBy = (body) => ({ok: true, default: 0.5, note: '', for: [],
+        loras: body.model === 'moss' ? [{name: 'skin.safetensors', folder: '', weight: 0.9,
+                                         family: 'moss', url: ''}] : []}); }""")
+    box = room.locator("#mc-plus-room .input")
+    box.click()
+    box.fill("@forge.lora.moss.skin.safetensors @")
+    settle(room, 400)
+    assert every_row(room)[0] == "@0.9"
+
+
+def test_a_strength_that_starts_with_a_dot_is_no_lora(room):
+    box = typed(room, "@.realism.safetensors @.5", 300)
+    assert room.evaluate("$('.atlist').hidden")
+    box.type(" @")
+    settle(room, 300)
+    assert "@0.5" not in every_row(room)
+
+
+def test_a_file_named_as_a_model_is_put_in_quotes(room):
+    room.evaluate("""window.loras = [{name: 'krea.look.safetensors', folder: '', weight: null,
+                                       family: 'krea2', url: ''}]""")
+    box = typed(room, "@.look", 400)
+    room.keyboard.press("Enter")
+    settle(room, 150)
+    assert box.input_value() == '@forge.lora."krea.look".safetensors '
+
+
+def test_a_lora_used_lately_comes_first_whichever_way_it_is_asked_for(room):
+    by_model(room)
+    room.evaluate("""() => { const serve = window.serve; window.serve = (m, p, b) =>
+        p.indexOf('/plus/history') === 0
+            ? {ok: true, tools: {'forge.lora."photo real".safetensors': 60}, media: {}} : serve(m, p, b); }""")
+    typed(room, "@", 400)
+    typed(room, "@.krea.", 400)
+    assert every_row(room)[0] == "photo real.safetensors"

@@ -267,6 +267,98 @@ def read(prompt) -> dict | None:
     return {"caption": caption, "background": background, "items": items, "notes": notes}
 
 
+NAMED = re.compile(r"^person (\d{1,3})(?:'s (" + "|".join(PARTS) + r"))?(?::\s*(.*))?$", re.IGNORECASE | re.DOTALL)
+"""An item's words as :func:`item_words` wrote them: whose box it is, then its caption."""
+
+
+def _unnamed(item: dict, words: str) -> dict:
+    """``item`` with what :func:`item_words` put into its words read back out of them."""
+    found = NAMED.match(words.strip())
+    if found is None:
+        return dict(item, caption=words.strip())
+    named = dict(item, label="character", person=int(found.group(1)),
+                 caption=(found.group(3) or "").strip() or words.strip())
+    if found.group(2):
+        named["part"] = found.group(2).lower()
+    return named
+
+
+def _from_krea(raw: dict) -> dict | None:
+    """The layout a finished Krea 2 Spatial Layout prompt was composed from
+    (``prompt_master.krea.spatial.compose``), the position and size words its composer
+    added to each box taken off again; None for any other JSON."""
+    from prompt_master.krea import spatial
+
+    whole = raw.get("compositional_deconstruction")
+    if not isinstance(whole, dict) or not isinstance(whole.get("elements"), list):
+        return None
+    items = []
+    for element in whole["elements"]:
+        box = _box(element.get("bbox")) if isinstance(element, dict) else None
+        if box is None:
+            continue
+        added = {spatial.position_hint(box), spatial.size_hint(box)}
+        words = ", ".join(part for part in _words(element.get("desc")).split(", ") if part not in added)
+        text = _words(element.get("text")) if element.get("type") == spatial.TEXT else ""
+        item = {"label": "text" if text else "object", "box": box}
+        if text:
+            items.append(dict(item, text=text, caption=words or text))
+        elif words:
+            items.append(_unnamed(item, words))
+    return {"caption": _words(raw.get("high_level_description")),
+            "background": _words(whole.get("background")), "items": items}
+
+
+def _from_moss(raw: dict, width: int, height: int) -> dict | None:
+    """The layout a finished MOSS-Image prompt was written from (:func:`moss_prompt`), its
+    boxes read back from pixels of a ``width`` x ``height`` picture; None for any other."""
+    if raw.get("bbox_coord_space") != "abs_centralized" or not isinstance(raw.get("items"), list):
+        return None
+    if not width or not height:
+        return None
+    items = []
+    for entry in raw["items"]:
+        box = entry.get("bbox") if isinstance(entry, dict) else None
+        if not isinstance(box, list) or len(box) != 4 \
+                or not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in box):
+            continue
+        top, left, bottom, right = box
+        box = _box([(left + width // 2) * SCALE / width, (top + height // 2) * SCALE / height,
+                    (right + width // 2) * SCALE / width, (bottom + height // 2) * SCALE / height])
+        words = _words(entry.get("caption"))
+        if box is None or not words:
+            continue
+        label = entry.get("label") if entry.get("label") in LABELS else "object"
+        item = {"label": label, "box": box}
+        if label == "text":
+            items.append(dict(item, caption=words, text=_words(entry.get("text"))))
+        else:
+            items.append(_unnamed(item, words))
+    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    caption, _, background = _words(summary.get("caption")).partition(" Background: ")
+    return {"caption": caption, "background": background, "items": items}
+
+
+def made(prompt, width: int = 0, height: int = 0) -> dict | None:
+    """The layout a picture was made from: :func:`read`'s own shape, as a reply writes one,
+    or the finished prompt an image model was given, as a picture's settings keep it.
+    ``width`` and ``height``: the picture's, which MOSS-Image's boxes are pixels of. None
+    where ``prompt`` is no layout, or one with no box."""
+    raw = _json_object(prompt)
+    found = None
+    if isinstance(raw, dict):
+        if "bbox_coord_space" in raw:
+            found = _from_moss(raw, int(width or 0), int(height or 0))
+        elif "compositional_deconstruction" in raw:
+            found = _from_krea(raw)
+        else:
+            found = read(prompt)
+    if not found or not found["items"]:
+        return None
+    return {"caption": found["caption"], "background": found["background"],
+            "items": found["items"][:MAX_ITEMS]}
+
+
 SHORTENED = ("caption", "background")
 """What :func:`fitted_words` shortens: the whole's description, its background, and each
 box's description. A box's ``text`` -- words drawn in the picture -- is never shortened."""

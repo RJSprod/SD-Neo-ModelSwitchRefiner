@@ -407,6 +407,38 @@ def keep_lora_choice(key, compare_id: str, choice: dict | None) -> None:
         _write(data)
 
 
+# The boxes you moved in one thread (2026-12-28, mc_plus_boxes): by the id of the message that
+# opened them, ``{edit, applied, at, ran, jobs, rev}``, the newest few.
+
+
+def box_edits(key) -> dict:
+    """Every picture's boxes changed in ``key``'s thread, by the id they were opened under."""
+    with _lock:
+        found = _read()["threads"].get(thread_key(key.character, key.thread_id)) or {}
+    kept = found.get("box_edits")
+    return copy.deepcopy({name: one for name, one in kept.items() if isinstance(one, dict)}) \
+        if isinstance(kept, dict) else {}
+
+
+def keep_box_edit(key, boxes_id: str, **changes) -> None:
+    """Change what is kept of one picture's boxes; ``rev`` goes up with every new ``edit``, so
+    a page knows its own from another's."""
+    import mc_plus_boxes
+
+    with _lock:
+        data = _read()
+        name = thread_key(key.character, key.thread_id)
+        found = data["threads"].get(name) or _blank()
+        kept = found.get("box_edits") if isinstance(found.get("box_edits"), dict) else {}
+        one = {**(kept.pop(str(boxes_id), None) or {}), **copy.deepcopy(changes)}
+        if "edit" in changes:
+            one["rev"] = int(one.get("rev") or 0) + 1
+        kept[str(boxes_id)] = one
+        found["box_edits"] = dict(list(kept.items())[-mc_plus_boxes.KEPT_EDITS:])
+        data["threads"][name] = found
+        _write(data)
+
+
 def fixed_seed(key, macro_id) -> int | None:
     """The seed a call fixed for ``macro_id`` in ``key``'s thread, which every later run
     of that macro there uses (2026-12-12: "lets give llm the ability to fix or set a seed
@@ -859,9 +891,9 @@ def your_words(text) -> str:
     """A message of yours as a macro's draft: its words with the macros it names, the
     LoRAs it adds (``@forge.lora``) and its picture's number taken out."""
     words = re.sub(r"^(?:\[(?:picture \d{1,2}: )?@image\.\d+\]\s*)+", "", str(text or "").strip())
-    if "@forge.lora" in words.lower():
-        import mc_plus_loras
+    import mc_plus_loras
 
+    if mc_plus_loras.names_in(words):
         words = mc_plus_loras.without(words)
 
     def named(match):
@@ -2812,7 +2844,8 @@ def decide(key, history, target_kind: str) -> dict:
     the rules for it (:func:`message_rules`) and the reference of each macro named or in
     use; ``canned``: the reply when every macro named has a fixed prompt (D, no
     model); ``refine`` and ``propose``: what a call in the reply does (B, C).
-    ``compare``: it asks for two macros' LoRAs side by side, and runs nothing.
+    ``compare``: it asks for two macros' LoRAs side by side, or for a picture's boxes
+    (``boxes``), and its reply runs nothing.
     ``mentioned``, ``words`` and ``picture``: the macros the message itself names, its
     words and the ``@image.N`` it carries -- what :func:`settle` calls a named macro
     the reply did not call with; ``pinned``: the thread's pin when the message names
@@ -2843,6 +2876,10 @@ def decide(key, history, target_kind: str) -> dict:
             import mc_plus_compare
 
             found.update(compare=True, guides=mc_plus_compare.block(asked.compare))
+        elif asked is not None and getattr(asked, "boxes", None):
+            import mc_plus_boxes
+
+            found.update(compare=True, boxes=True, guides=mc_plus_boxes.block(asked.boxes))
         elif asked is not None:
             found["guides"] = "\n\n".join(message_rules(key, asked, found["bbox"],
                                                          history=history))
@@ -2855,6 +2892,21 @@ def decide(key, history, target_kind: str) -> dict:
 
         found.update(compare=True, guides=mc_plus_compare.block(compared))
         return found
+    import mc_plus_boxes
+
+    opened = getattr(last, "boxes", None)
+    if opened:
+        # @bbox: a picture's boxes under the reply, moved there by hand (mc_plus_boxes). A
+        # message that is nothing but names needs no model.
+        found.update(compare=True, boxes=True, guides=mc_plus_boxes.block(opened))
+        if mc_plus_boxes.bare(last.text):
+            found["canned"] = mc_plus_boxes.canned(opened)
+        return found
+    # Boxes moved by hand and applied: this message works from them, as a layout, whatever
+    # the thread's BBox says.
+    applied = mc_plus_boxes.applied_block(key, history)
+    if applied:
+        found["bbox"] = True
     named = mentions(last.text)
     found["frames"] = frames_asked(history)
     found["shaped"] = shape_asked(history)
@@ -2879,6 +2931,10 @@ def decide(key, history, target_kind: str) -> dict:
     # reply does not make is made with your words, the model is told how to prompt it,
     # and the thread's pin stands aside for it.
     objects_named = _object_macros_named(key, last.text, getattr(last, "objects", None))
+    if not named and not objects_named:
+        # @forge.lora.moss with no macro named asks for the MOSS-Image macro its LoRA went
+        # to, as if it had named it: the thread's own model is what it overrides.
+        objects_named = _macros_of_loras(key, last)
     if (not named and not objects_named and settings["pin"]
             and mc_plus_macros.get(settings["pin"]) is not None):
         named = [settings["pin"]]
@@ -2900,7 +2956,7 @@ def decide(key, history, target_kind: str) -> dict:
     bbox = found["bbox"]
     # The rules for this message alone, then the reference of every macro in use: those
     # it names, then those whose pictures or videos are in play (in_use).
-    rules = message_rules(key, last, bbox, drawn, history)
+    rules = message_rules(key, last, bbox, drawn, history) + ([applied] if applied else [])
     using = in_use(key, history, found["refer"], skip=[record["name"] for record in records])
     found["guided"] = [record["name"] for record in using]
     if not records:
@@ -3040,6 +3096,24 @@ def _referred(key, history) -> dict:
     if found.get("named") or found.get("default"):
         logger.info("Model Chain: Conversation+: the message's words: %s", mc_plus_refer.counts(found))
     return found
+
+
+def _macros_of_loras(key, message) -> list:
+    """The macros a message asks for by the model it names for a LoRA
+    (:func:`mc_plus_loras.macros_asked_for`). Never raises."""
+    if not getattr(message, "loras", None):
+        return []
+    try:
+        import mc_plus_loras
+        import mc_plus_macros
+        import mc_plus_objects
+
+        return mc_plus_loras.macros_asked_for(
+            message, mc_plus_macros.catalog() + mc_plus_objects.temporaries(key))
+    except Exception:
+        logger.debug("Model Chain: could not read the macros a message's LoRAs are for",
+                     exc_info=True)
+        return []
 
 
 def _object_macros_named(key, text, objects=None) -> list:
@@ -3320,6 +3394,13 @@ def with_jobs(views: list, conversation) -> None:
                 ids = found.get(digest(view.get("text")))
                 if ids:
                     view["plus_jobs"] = list(ids)
+                # Each version's own, for a page that turns to one without a write: the
+                # versions of a reply being written again.
+                versions = view.get("versions") or []
+                if len(versions) > 1:
+                    each = [list(found.get(digest(words)) or ()) for words in versions]
+                    if any(each):
+                        view["version_jobs"] = each
                 note = notes.get(digest(view.get("text")))
                 if note:
                     view["plus_note"] = note

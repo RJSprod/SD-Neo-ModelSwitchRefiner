@@ -11,7 +11,8 @@ Every message a Conversation+ thread sends -- and every message of saves alone
 (``mc_plus_new``) -- is read for the @ names it uses (:func:`used`):
 
 - **tools**, kept across every conversation: your macros (and their ``.update`` and
-  ``.new``), ``@deepvision`` and its tools, ``@wildcard.NAME``, ``@forge.lora.NAME`` and
+  ``.new``), ``@deepvision`` and its tools, ``@wildcard.NAME``, ``@forge.lora.NAME`` --
+  one LoRA however it was written, ``@.NAME`` or with a model before it -- and
   ``@object.FILE``;
 - **pictures and videos**, kept per thread: ``@image.N`` and ``@video.N`` (their
   ``.again`` and ``.info`` count as the picture or video).
@@ -39,7 +40,7 @@ WINDOW = 50
 TOOL_WORDS = ("deepvision", "wildcard", "forge", "object", "token")
 """First parts that are tools of their own, not your macros'."""
 MEDIA_WORDS = ("image", "video")
-TOOL_NAMES = ("lora.compare",)
+TOOL_NAMES = ("lora.compare", "bbox")
 """Tools named whole: a macro of yours may be called ``lora.`` something else."""
 
 # An @ name: dotted parts, a part either a word or a quoted name with spaces (a LoRA's, an
@@ -105,7 +106,9 @@ def used(text, macros=None) -> tuple:
     read when not given): ``@someone`` in a sentence is no tool."""
     tools, media = [], []
     known = None if macros is None else {str(name).lower() for name in macros}
-    for match in NAME.finditer(str(text or "")):
+    import mc_plus_loras
+
+    for match in NAME.finditer(mc_plus_loras.long_form(text)):
         name = match.group(1).lower()
         parts = name.split(".")
         first = parts[0]

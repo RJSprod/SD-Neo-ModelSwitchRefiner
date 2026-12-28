@@ -139,6 +139,12 @@ class Message:
     ``{name, file, a, b, words}`` each, its strength on a side None where that side has
     it not. The reply to this turn shows it for you to choose from."""
 
+    boxes: dict | None = None
+    """The boxes this turn's ``@bbox`` opens, read when it was sent (the extension's
+    ``mc_plus_boxes``): ``{id, word, record, job, macro, macro_id, family, width, height,
+    layout}`` -- the picture, the macro that runs them, and the layout the picture was made
+    from. The reply to this turn shows them for you to move."""
+
     @property
     def text(self) -> str:
         return self.versions[self.active] if self.versions else ""
@@ -219,6 +225,9 @@ class Message:
         compared = compare_of(self.compare)
         if compared is not None:
             written["compare"] = compared
+        boxes = boxes_of(self.boxes)
+        if boxes is not None:
+            written["boxes"] = boxes
         return written
 
     @classmethod
@@ -244,7 +253,8 @@ class Message:
                    objects=objects_of(data.get("objects")),
                    loras=loras_of(data.get("loras")),
                    infos=infos_of(data.get("infos")),
-                   compare=compare_of(data.get("compare")))
+                   compare=compare_of(data.get("compare")),
+                   boxes=boxes_of(data.get("boxes")))
 
 
 MADE_FROM_PROMPT = 6000
@@ -419,6 +429,50 @@ def _compare_weight(value) -> float | None:
     return round(float(value), 3)
 
 
+BOXES_ID = re.compile(r"x[0-9a-f]{12}")
+BOXES_MOST = 24
+BOX_LABELS = ("object", "character", "text")
+BOX_WORDS = 1600
+
+
+def boxes_of(value) -> dict | None:
+    """``value`` as :attr:`Message.boxes` keeps it, or ``None``: an id of its own shape, a
+    macro's id, a picture's size, and a layout with at least one box -- four whole numbers
+    from 0 to 1000 with an area, and words."""
+    if not isinstance(value, dict) or not isinstance(value.get("id"), str) \
+            or not BOXES_ID.fullmatch(value["id"]) or not value.get("macro_id"):
+        return None
+    layout = value.get("layout")
+    if not isinstance(layout, dict):
+        return None
+    items = []
+    for item in layout.get("items") or ():
+        box = item.get("box") if isinstance(item, dict) else None
+        if not isinstance(box, list) or len(box) != 4 \
+                or not all(type(side) is int and 0 <= side <= 1000 for side in box) \
+                or box[0] >= box[2] or box[1] >= box[3] or item.get("label") not in BOX_LABELS:
+            continue
+        kept = {"label": item["label"], "caption": str(item.get("caption") or "")[:BOX_WORDS],
+                "box": list(box)}
+        for name in ("text", "part"):
+            if isinstance(item.get(name), str) and item[name]:
+                kept[name] = item[name][:BOX_WORDS]
+        if type(item.get("person")) is int and item["person"] > 0:
+            kept["person"] = item["person"]
+        items.append(kept)
+    if not items:
+        return None
+    sides = {name: value.get(name) if type(value.get(name)) is int and 0 < value[name] <= 16384 else 0
+             for name in ("width", "height")}
+    return {"id": value["id"],
+            **{name: str(value.get(name) or "")[:most] for name, most in (
+                ("word", 140), ("record", 400), ("job", 40), ("macro", 120), ("macro_id", 64),
+                ("family", 24))}, **sides,
+            "layout": {"caption": str(layout.get("caption") or "")[:BOX_WORDS],
+                       "background": str(layout.get("background") or "")[:BOX_WORDS],
+                       "items": items[:BOXES_MOST]}}
+
+
 def drawn_of(value) -> list:
     """``value`` as :attr:`Message.drawn` keeps it: ``{name, place, line}`` for each
     entry with a name, a known place and a line, at most :data:`MAX_DRAWN`."""
@@ -569,7 +623,7 @@ class Conversation:
     def append(self, role: str, text: str = "", image: str = "", image_name: str = "",
                image_path: str = "", shown_as: str = "", made_from=None,
                more_images=None, drawn=None, objects=None, loras=None,
-               infos=None, compare=None) -> Message:
+               infos=None, compare=None, boxes=None) -> Message:
         message = Message(role=role, versions=[text], image=image, image_name=image_name,
                           image_path=image_path,
                           shown_as=shown_as if shown_as in SHOWN_AS else "",
@@ -577,7 +631,7 @@ class Conversation:
                           more_images=more_images_of(more_images) if image_path else [],
                           drawn=drawn_of(drawn), objects=objects_of(objects),
                           loras=loras_of(loras), infos=infos_of(infos),
-                          compare=compare_of(compare))
+                          compare=compare_of(compare), boxes=boxes_of(boxes))
         self.messages.append(message)
         self.retitle()
         return message

@@ -5824,6 +5824,21 @@ metadata, LoRA Details' library, then its tensors' names), saying why, a strengt
 at -0.5, added to @krea.photo for this conversation]* and never writes one into a call; a
 card says *LoRAs from this conversation: …* ([docs/28 §38](docs/28-conversation-plus.md)).
 
+**@. for short, and a model of your choice** (2026-12-27: "typing "@." should be the same as
+@forge.lora"; "override whatever I'm prompting in to build a new prompt by referencing a
+checkpoint that is not the current"). `@.` lists the same LoRAs as `@forge.lora.`, and a choice
+goes in by the long form; `@.realism.safetensors @0.8` typed whole is read the same. After
+either, `moss.` or `krea.` names the model -- `@forge.lora.moss.`, `@.krea.`, those two alone --
+and the list is that model's LoRAs, under a line saying the macro they go to, whatever macro
+you are on; the two words are at the top of the list too. With no macro named, the LoRA goes
+to the thread's pin if it is of that model, else that model's macro the thread ran last, else
+your only macro of it, else the one your messages have used most lately -- and the message then
+asks for that macro as if it had named it, pin or not, except that what you had added to it
+stays. Refused at Send: a message that names only macros of other models, a model you have no
+macro of, and several macros with none used yet, which has to be named. With no model written,
+everything works as before. A LoRA whose own file name begins with `krea.` or `moss.` goes in
+in quotes ([docs/28 §120](docs/28-conversation-plus.md)).
+
 **@lora.compare** (2026-12-22: "I want you to create a new tool for like LoRa compare ... it
 should make the LLM reply with a brand new subcomponent ... that lets me choose which to
 keep and apply to my current run. So I might want to keep all the LoRa of the first macro
@@ -5856,6 +5871,36 @@ its LoRAs and the macro that made it; any other picture is the LoRAs in its own 
 - **Refused at Send**, the message kept in its box: one thing named, or three; two models; a
   WanGP macro, whose LoRAs can have a strength for each step; a video; a picture with no
   settings; `@forge.lora` in the same message.
+
+**@bbox** (2026-12-28: "Just like compare ... if that image was made with a box prompt, I can
+visualize and directly move around the box"). `@bbox @image.7` opens the boxes that picture
+was made from under the reply, drawn over the picture. It takes a picture of the
+conversation, one attached with its settings in its file, or `@image.7.info` and
+`@object.info`'s names; alone, it opens the newest picture here made from boxes. A macro named
+beside it runs them, else the picture's own: Krea 2's New image and edit macros, MOSS-Image's
+New image and MOSS Ref. The reply never runs a macro, and a message of names alone is answered
+without the model.
+
+- **Moving.** Each thing has a colour, a person and their parts one between them. Press a box
+  to choose it, drag it or its corners; the arrow keys move it, Delete removes it, Ctrl+Z
+  undoes. A person moves with their parts, and a second press takes the one under it.
+- **Group and Lock** are the editor's ("I don't think it needs to impact the prompt if I
+  group"): grouped boxes move and size as one, a locked one stays and lets presses through.
+  Neither is ever in the prompt.
+- **A new box** always asks what goes in it ("I would like to have to provide an input prompt
+  for every new bbox I draw"): **New box**, a drag, **Thing**, **Person** or **Text**, and
+  your words. **Write it** has the model write the box's own description, in the detail and
+  style of the others, which takes the place of your words in the prompt; a new person gets
+  boxes for their parts where the others have them. Without your words nothing can be applied
+  or made, and if the model cannot write it nothing is made and your words stay.
+- **Apply & generate** makes the picture in this reply, at its seed and size, from the new
+  prompt; what was not written yet is written first, and the picture's own description is
+  written again where boxes came, went or moved far, unless you changed it. **Apply** keeps
+  the boxes for your next message, once. **Put them back** is the picture's own boxes again,
+  and **Original** and **Newest** turn what lies under them.
+- **Full view** opens the editor on the pop-over the menus use, the same boxes and changes in
+  both. It is in the room, the Forge Assistant's panel and the WanGP studio
+  ([docs/28 §121](docs/28-conversation-plus.md)).
 
 **The Lora Viewer in a conversation** (2026-12-22: "bring over the Laura viewer from the
 text to image page. so I can directly edit or add LoRa while still in the conversation+
@@ -6401,6 +6446,16 @@ stays on screen all the way to the new branch, on a slow connection too: a branc
 has not read is drawn from what is already on it until it has (`Store.moveTo`)
 ([docs/28 §116](docs/28-conversation-plus.md)).
 
+**While a reply is being written** (2026-12-28: "when LLM is replying I can't navigate the
+threads branch or see actions by tapping the reply component. I know it's live, but I need it
+to still work in all scenario"). A tap on any message shows its actions, the reply being
+written included. Another thread, a new one, **Branches**, and **Branch** on an earlier message
+stop nothing, and the reply goes on. **‹ ›** beside a reply being written again turns to the
+versions before it, the one being written last; the one you turned to stays as the reply ends,
+and is then the thread's. **Retry**, **Continue**, **Edit**'s Send again and the deletes change
+the thread, so the reply being written is stopped first, its words kept
+([docs/28 §122](docs/28-conversation-plus.md)).
+
 **Branches** (2026-12-25: "need a way to navigate all of these internal to thread branches.
 I can think of there being a special tree / branch layout I can trigger to see all the
 branches and I can tap at once each node to see what message that branch spawned from").
@@ -6836,8 +6891,10 @@ place as pictures come; it stays while there is nothing to scroll, and while one
 controls has the keyboard. The status line and the **Last:** line are not in it: they
 stay over the box you write in ("i still need the status bar for the conversation").
 **Jump to latest** floats over the foot of the conversation and takes no room, and
-messages fade out at the conversation's top and bottom edges rather than stop at a hard
-line, over 9 px in Conversation+ and 18 in the WanGP studio (2026-12-26: "Reduce it by half"). LLM Studio's Conversation keeps its own header. Your own picture in a message keeps its height
+messages fade out at the conversation's bottom edge rather than stop at a hard line, over
+9 px (2026-12-26: "Reduce it by half"). Its top has no fade, and the bar no shadow under it
+(2026-12-27: "remove the entire top gradient shadow"); the WanGP studio still fades both
+edges, over 18 px. LLM Studio's Conversation keeps its own header. Your own picture in a message keeps its height
 while it is drawn again for a new revision.
 
 **The Gallery** (2026-12-11). **Gallery**, under the top bar's ⋯, shows every
@@ -12326,6 +12383,7 @@ javascript/model_chain_lora_details.js  the LoRA dialog's chips, clipboard, card
 javascript/model_chain_lora_viewer.js   the LoRA viewer: the Lora Viewer button under the Prompt and the dialog
 javascript/forge_assistant_strengths.js A WanGP macro's LoRA strengths, edited by phase and step
 javascript/forge_assistant_compare.js   @lora.compare's panel under a reply, and the viewer on a macro's LoRAs
+javascript/forge_assistant_boxes.js     @bbox's editor under a reply and on the pop-over
 javascript/model_chain_settings_manager.js   the settings under the prompts as accordions, and the Settings Manager
 javascript/model_chain_columns.js     Txt2Img's and Img2Img's two columns swapped by a double tap on Forge's divider
 javascript/mc_wildcards.js            the wildcards folder's manager, in Settings and on the pop-over

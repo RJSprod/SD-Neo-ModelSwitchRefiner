@@ -34,6 +34,14 @@ user that day:
   (:func:`misfit`), and Send refuses the rest in a sentence that says why, the message
   kept in its box. A LoRA nothing tells about is offered, as the panel shows a card whose
   Preset is Unknown.
+* **``@.`` is ``@forge.lora``, written short** (2026-12-27: "typing "@." should be the same
+  as @forge.lora"): ``@.realism.safetensors @0.8``. The page's list opens on it and writes
+  the long form.
+* **A model named after it** -- ``@forge.lora.moss.NAME``, ``@.krea.NAME``, those two alone
+  (:data:`MODEL_WORDS`) -- "gives me the ability to override whatever I'm prompting in to
+  build a new prompt by referencing a checkpoint that is not the current": the list is of
+  that model's LoRAs, and the LoRA goes to a macro of that model (:func:`targets_of_model`),
+  which the message then asks for as if it had named it (:func:`macros_asked_for`).
 * ``@NAME.update`` saves the macro's last run in the thread into the macro -- its LoRAs
   ("Yes, just the lora", 2026-12-11), and since 2026-12-12 the size its call asked for,
   the settings it changed and a seed it fixed ("all of the settings should be capable of
@@ -55,7 +63,7 @@ import logging
 import os
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 logger = logging.getLogger("model_chain")
@@ -103,7 +111,15 @@ PREVIEW_SUFFIXES = ("png", "jpg", "jpeg", "webp", "gif")
 """A card's picture beside its file, in Forge's order (``find_preview``), less the kinds
 no picture reader here opens."""
 
-AT = re.compile(r"(?<![\w@./-])@forge\.lora(?![\w-])", re.IGNORECASE)
+MODEL_WORDS = {"krea": KREA2, "moss": MOSS}
+"""The models a message can name for a LoRA, ``@forge.lora.moss.NAME`` (2026-12-27: "i want
+to support moss and krea only right now"), as the macro families they are."""
+
+# "@forge.lora", or "@." with a name right after it: never "@.5", which is a strength, nor
+# an "@." with nothing after it.
+AT = re.compile(r"(?<![\w@./-])@(?:forge\.lora(?![\w-])|(?=\.[\w\"])(?!\.\d+\.?(?![\w.-])))",
+                re.IGNORECASE)
+_MODEL = re.compile(r"(%s)\.(?=[^\s@<>.,;:!?])" % "|".join(MODEL_WORDS), re.IGNORECASE)
 _QUOTED = re.compile(r'"([^"\n]{1,%d})"(\.[A-Za-z0-9]{1,16}(?![\w]))?' % MAX_NAME)
 _TOKEN = re.compile(r'[^\s@"<>]+')
 _TRAILING = re.compile(r"[.,;:!?)\]}'*`]+$")
@@ -128,6 +144,8 @@ class LoraRefused(ValueError):
 
 
 UNKNOWN_MACRO = "unknown_macro"
+WHICH_MACRO = "which_macro"
+"""``code`` where a model was named for a LoRA and several of its macros could be meant."""
 
 
 def saves(name) -> bool:
@@ -145,7 +163,9 @@ def saves(name) -> bool:
 @dataclass
 class Ref:
     """One ``@forge.lora`` in a message: where it stands, as written, what it names and
-    the strength it gives, None for none."""
+    the strength it gives, None for none. ``model``: the macro family it names before the
+    LoRA (:data:`MODEL_WORDS`), or ``""``; ``whole`` is then the name with that word still
+    on it, for a file called so (:func:`settled`)."""
 
     start: int
     end: int
@@ -154,6 +174,8 @@ class Ref:
     weight: float | None = None
     status: str = OK
     weight_text: str = ""
+    model: str = ""
+    whole: str = ""
 
 
 def _number(text: str) -> float | None:
@@ -176,6 +198,9 @@ def references(text) -> list:
             found.append(Ref(start, after, match.group(0), status=UNFINISHED))
             continue
         at = after + 1
+        model = _MODEL.match(text, at)
+        if model:
+            at = model.end()
         quoted = _QUOTED.match(text, at)
         if quoted:
             name = quoted.group(1).strip() + (quoted.group(2) or "")
@@ -198,14 +223,35 @@ def references(text) -> list:
             weight = _number(strength.group(1))
             weight_text = strength.group(1)
             end = strength.end()
-        found.append(Ref(start, end, text[start:end], name=name.strip(), weight=weight,
-                         weight_text=weight_text))
+        name = name.strip()
+        found.append(Ref(start, end, text[start:end], name=name, weight=weight,
+                         weight_text=weight_text,
+                         model=MODEL_WORDS[model.group(1).lower()] if model else "",
+                         whole=(model.group(0) if model else "") + name))
     return found
 
 
 def names_in(text) -> bool:
-    """Whether ``text`` has an ``@forge.lora`` in it at all (cheap)."""
-    return "@forge.lora" in str(text or "").lower()
+    """Whether ``text`` has an ``@forge.lora``, or its short ``@.``, in it at all."""
+    return AT.search(str(text or "")) is not None
+
+
+def long_form(text) -> str:
+    """``text`` with each LoRA it names written ``@forge.lora.NAME``, whatever way it was
+    written and whatever model it named: how the ``@`` history counts one."""
+    text = str(text or "")
+    out, last = [], 0
+    for ref in references(text):
+        if ref.status != OK:
+            continue
+        name = ref.name
+        if re.search(r"\s", name):
+            stem, ext = os.path.splitext(name)
+            name = f'"{stem}"{ext}'
+        out.append(text[last:ref.start] + f"@{WORD}.{name}")
+        last = ref.end
+    out.append(text[last:])
+    return "".join(out)
 
 
 def update_names(text) -> list:
@@ -265,6 +311,32 @@ def tag_name(entry, stem: str) -> str:
     return mc_lora_viewer.tag_name(entry, stem)
 
 
+def _exact(name, entries):
+    """``(stem, entry)`` of the LoRA whose file, name or alias is ``name`` whole."""
+    wanted = str(name or "").strip().strip('"').replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if not wanted:
+        return None
+    for says in (lambda stem, entry: file_name(entry), lambda stem, entry: stem,
+                 lambda stem, entry: getattr(entry, "alias", "") or ""):
+        for stem, entry in entries:
+            if str(says(stem, entry)).lower() == wanted:
+                return str(stem), entry
+    return None
+
+
+def settled(ref: Ref, networks=None) -> Ref:
+    """``ref`` as Forge's files say it: a LoRA whose own file name begins with a model's
+    word (``krea.realism.safetensors``) is that file and names no model, unless the rest
+    is a file too; and a model's word with nothing after it is unfinished."""
+    entries = _entries(networks if networks is not None else _networks())
+    if ref.model and _exact(ref.whole, entries) and not _exact(ref.name, entries):
+        return replace(ref, name=ref.whole, model="")
+    if ref.status == OK and not ref.model and ref.name.lower() in MODEL_WORDS \
+            and not _exact(ref.name, entries):
+        return replace(ref, status=UNFINISHED)
+    return ref
+
+
 def resolve(name, networks=None):
     """``(stem, entry)`` of the LoRA ``name`` means, or None: its file name with its
     extension, ignoring case; its name without one; Forge's alias for it; else the one
@@ -277,15 +349,9 @@ def resolve(name, networks=None):
     entries = _entries(networks)
     if not entries:
         return None
-    for stem, entry in entries:
-        if file_name(entry).lower() == wanted:
-            return str(stem), entry
-    for stem, entry in entries:
-        if str(stem).lower() == wanted:
-            return str(stem), entry
-    for stem, entry in entries:
-        if str(getattr(entry, "alias", "") or "").lower() == wanted:
-            return str(stem), entry
+    whole = _exact(wanted, entries)
+    if whole is not None:
+        return whole
     started = [(stem, entry) for stem, entry in entries if file_name(entry).lower().startswith(wanted)]
     if len(started) == 1:
         return str(started[0][0]), started[0][1]
@@ -586,7 +652,7 @@ def listing(networks=None, roots=None, families=None) -> list:
     return found[:LIST_MAX]
 
 
-def offered(key, text="", history=(), uploads=(), networks=None, roots=None) -> dict:
+def offered(key, text="", history=(), uploads=(), networks=None, roots=None, model="") -> dict:
     """The ``@forge.lora.`` list for a message being written in ``key``: ``{loras, for,
     note}`` -- the LoRAs the macros it goes to can load (:func:`listing` with their
     families), ``for`` those macros (``{name, family, label}``), and ``note`` the sentence
@@ -594,7 +660,9 @@ def offered(key, text="", history=(), uploads=(), networks=None, roots=None) -> 
     empty. The macros are Send's (:func:`targets_for`): those ``text`` names -- a macro of
     an object it names among them, as the thread keeps it or as Send would make it
     (``mc_plus_objects.planned_macros``) -- else the thread's pin, else the Forge macro
-    the thread ran last."""
+    the thread ran last. ``model``: the word of the model named before the LoRA
+    (:data:`MODEL_WORDS`), whose LoRAs these then are; ``for`` is empty where Send would ask
+    which of its macros is meant, since one may still be named."""
     import mc_plus
     import mc_plus_macros
 
@@ -617,12 +685,18 @@ def offered(key, text="", history=(), uploads=(), networks=None, roots=None) -> 
     except Exception:
         logger.debug("Model Chain: a thread's pin could not be read for its LoRAs",
                      exc_info=True)
+    family = MODEL_WORDS.get(str(model or "").strip().lower(), "")
     try:
-        targets = targets_for(key, text, named, last_forge=last_forge(key, history),
-                              pinned=pinned)
+        if family:
+            targets = targets_of_model(key, family, named, pinned=pinned, history=history)
+        else:
+            targets = targets_for(key, text, named, last_forge=last_forge(key, history),
+                                  pinned=pinned)
     except LoraRefused as refusal:
-        return {"loras": [], "for": [], "note": str(refusal)}
-    families = [record.get("family") or "" for record in targets]
+        if refusal.code != WHICH_MACRO:
+            return {"loras": [], "for": [], "note": str(refusal)}
+        targets = []
+    families = [family] if family else [record.get("family") or "" for record in targets]
     return {"loras": listing(networks, roots, families),
             "for": [{"name": record["name"], "family": record.get("family") or "",
                      "label": _macro_words(record)} for record in targets],
@@ -722,10 +796,10 @@ def _forge(record) -> bool:
     return isinstance(record, dict) and record.get("target") in mc_plus.FORGE_TARGETS
 
 
-def last_forge(key, history) -> dict | None:
-    """The Forge macro the thread ran last: the newest reply that calls one, its last
-    such call -- a macro of an object's included. None for a thread that has called
-    none."""
+def last_forge(key, history, family: str = "") -> dict | None:
+    """The Forge macro the thread ran last -- of ``family``, when given: the newest reply
+    that calls one, its last such call -- a macro of an object's included. None for a
+    thread that has called none."""
     import mc_plus
     import mc_plus_macros
 
@@ -741,7 +815,7 @@ def last_forge(key, history) -> dict | None:
                     record = mc_plus_objects.temporary(key, call["name"])
                 except Exception:
                     record = None
-            if _forge(record):
+            if _forge(record) and (not family or record.get("family") == family):
                 return record
     return None
 
@@ -767,23 +841,93 @@ def targets_for(key, text, named_records, last_forge=None, pinned=None) -> list:
                       "no Forge macro yet.")
 
 
-def plan(key, text, *, named_records=(), last_forge=None, pinned=None, networks=None) -> list | None:
+def _model_word(family: str) -> str:
+    return next(word for word, each in MODEL_WORDS.items() if each == family)
+
+
+def targets_of_model(key, family: str, named_records=(), pinned=None, history=()) -> list:
+    """The macros a LoRA goes to when its message names a model for it
+    (``@forge.lora.moss.NAME``): those of that model the message names; when it names no
+    macro at all, the thread's pin if it is that model's, else that model's macro the
+    thread ran last, else your one macro of it, else the one your messages used most lately
+    (``mc_plus_history``). Raises :class:`LoraRefused` for a message that names only other
+    models' macros, for a model you have no macro of, and -- ``WHICH_MACRO`` -- where
+    several could be meant and none has been used."""
+    import mc_plus_macros
+
+    label = FAMILY_LABELS[family]
+    written = f"@{WORD}.{_model_word(family)}"
+    named_records = [record for record in named_records or () if isinstance(record, dict)]
+    if named_records:
+        mine = [record for record in named_records if _forge(record) and record.get("family") == family]
+        if not mine:
+            raise LoraRefused(f"{written} is for a {label} macro, and this message names "
+                              f"@{named_records[0]['name']}: name a {label} macro, or no "
+                              "macro.")
+        return mine
+    if _forge(pinned) and pinned.get("family") == family:
+        return [pinned]
+    ran = last_forge(key, history, family)
+    if ran is not None:
+        return [ran]
+    mine = [record for record in mc_plus_macros.catalog()
+            if _forge(record) and record.get("family") == family]
+    if not mine:
+        raise LoraRefused(f"{written} needs a {label} macro, and you have none: press "
+                          "Macros\u2026 to make one.")
+    if len(mine) > 1:
+        try:
+            import mc_plus_history
+
+            used = mc_plus_history.ranks()["tools"]
+        except Exception:
+            used = {}
+        ranked = [record for record in mine if used.get(str(record["name"]).lower())]
+        if not ranked:
+            raise LoraRefused(f"Name the {label} macro the LoRA is for, such as "
+                              f"@{mine[0]['name']}: you have {len(mine)}, and this thread has run "
+                              "none of them.", WHICH_MACRO)
+        mine = [max(ranked, key=lambda record: used[str(record["name"]).lower()])]
+    return mine
+
+
+def macros_asked_for(message, records) -> list:
+    """Of ``records`` -- every macro there is, the thread's of an object among them -- those
+    a message that names none asks for by naming a model for a LoRA (2026-12-27: "to build a
+    new prompt by referencing a checkpoint that is not the current"): the macros of those
+    models its LoRAs went to at Send."""
+    families = {ref.model for ref in references(getattr(message, "text", "")) if ref.model}
+    if not families:
+        return []
+    given = {entry["macro_id"] for entry in entries_of(getattr(message, "loras", None))}
+    return [record for record in records
+            if record.get("id") in given and record.get("family") in families]
+
+
+def plan(key, text, *, named_records=(), last_forge=None, pinned=None, networks=None,
+         history=()) -> list | None:
     """What a message's ``@forge.lora`` add, read at Send: ``{name, file, weight,
     macro, macro_id}`` for each LoRA and each macro it goes to, in the order written,
     or None for a message that names none. Raises :class:`LoraRefused` with the page's
     sentence -- a LoRA Forge does not have, a strength outside -10 to 10, one whose
-    model is not the macro's, or no Forge macro to go to."""
+    model is not the macro's, or no Forge macro to go to. One with a model before its name
+    goes to that model's macro (:func:`targets_of_model`, which reads ``history``)."""
     if not names_in(text):
         return None
     refs = references(text)
     if not refs:
         return None
+    networks = networks if networks is not None else _networks()
+    refs = [settled(ref, networks) for ref in refs]
     for ref in refs:
         if ref.status == UNFINISHED:
             raise LoraRefused("Choose a LoRA after @forge.lora. -- type @forge.lora. to list "
                               "Forge's LoRAs.")
-    targets = targets_for(key, text, named_records, last_forge=last_forge, pinned=pinned)
-    networks = networks if networks is not None else _networks()
+    goes = {}
+    for model in dict.fromkeys(ref.model for ref in refs):
+        goes[model] = (targets_of_model(key, model, named_records, pinned=pinned, history=history)
+                       if model else
+                       targets_for(key, text, named_records, last_forge=last_forge, pinned=pinned))
     if networks is None:
         raise LoraRefused("Forge's LoRAs could not be read, so @forge.lora cannot add one.")
     found = []
@@ -805,6 +949,7 @@ def plan(key, text, *, named_records=(), last_forge=None, pinned=None, networks=
         if not MIN_WEIGHT <= weight <= MAX_WEIGHT:
             raise LoraRefused(f"{_quoted_name(file_name(entry))}: a LoRA's strength is from "
                               f"{MIN_WEIGHT:g} to {MAX_WEIGHT:g}.")
+        targets = goes[ref.model]
         why = [misfit(entry, record.get("family") or "", stem, deep=True) for record in targets]
         fits = [record for record, said in zip(targets, why) if not said]
         if not fits:
@@ -854,7 +999,7 @@ def _named_ids(key, message, catalog) -> set:
     import mc_plus
 
     found = set()
-    if getattr(message, "compare", None):
+    if getattr(message, "compare", None) or getattr(message, "boxes", None):
         # @lora.compare names a macro to look at its LoRAs, never to start it again.
         return found
     text = without(getattr(message, "text", "") or "")
@@ -1056,7 +1201,8 @@ def as_sent(key, history) -> list:
     for message in history:
         text = str(getattr(message, "text", "") or "")
         compared = getattr(message, "compare", None)
-        if getattr(message, "role", "") != "user" or not (names_in(text) or compared):
+        opened = getattr(message, "boxes", None)
+        if getattr(message, "role", "") != "user" or not (names_in(text) or compared or opened):
             shown.append(message)
             continue
         try:
@@ -1064,6 +1210,10 @@ def as_sent(key, history) -> list:
                 import mc_plus_compare
 
                 text = mc_plus_compare.labelled(text)
+            if opened:
+                import mc_plus_boxes
+
+                text = mc_plus_boxes.labelled(text)
             entries = entries_of(getattr(message, "loras", None))
             copied = copy.copy(message)
             copied.versions = list(message.versions)
@@ -1082,9 +1232,11 @@ def _labelled(text: str, entries: list) -> str:
     for ref in refs:
         out.append(text[last:ref.start])
         name = ref.name.lower()
-        mine = [entry for entry in entries
-                if name and (entry["file"].lower() == name or entry["name"].lower() == name
-                             or entry["file"].lower().startswith(name))]
+        # The file, or -- for one whose own name begins with a model's word -- the whole.
+        mine = next((held for held in ([entry for entry in entries if each and (
+            entry["file"].lower() == each or entry["name"].lower() == each
+            or entry["file"].lower().startswith(each))]
+            for each in dict.fromkeys((name, ref.whole.lower()))) if held), [])
         if mine:
             macros = ", ".join(f"@{entry['macro']}" for entry in mine if entry["macro"])
             out.append(f"[LoRA {mine[0]['file']} at {mine[0]['weight']:g}, added to "

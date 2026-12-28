@@ -427,6 +427,20 @@ class TestThreads:
         assert outcome["ok"] is True
         assert chats.entombed("Ada", conversation.identifier) is True
 
+    def test_a_thread_being_replied_to_can_be_branched_and_is_left_alone(self, chats, conversation):
+        """2026-12-28: "when LLM is replying I can't navigate the threads branch": a branch
+        only reads the thread the reply is being written into."""
+        store_module.claim(chats, store_module.key_of(conversation), "op-running")
+        before = chats.path_for("Ada", conversation.identifier).read_bytes()
+
+        outcome = service.submit(envelope("branch", conversation, index=0))
+
+        assert outcome["ok"] is True
+        made = chats.load("Ada", outcome["resulting_conversation"]["thread_id"])
+        assert [message.text for message in made.messages] == [conversation.messages[0].text]
+        assert chats.path_for("Ada", conversation.identifier).read_bytes() == before
+        assert store_module.active_writer(chats, store_module.key_of(conversation)) is not None
+
     def test_a_thread_being_replied_to_cannot_be_deleted(self, chats, conversation):
         store_module.claim(chats, store_module.key_of(conversation), "op-running")
 

@@ -539,8 +539,10 @@ manager, to add, see and change them.
 Add a Forge LoRA to a Krea 2 or MOSS-Image macro:
 `@krea.photo @forge.lora.realism.safetensors @-0.5`.
 
-- Type `@forge.lora.` for the LoRAs that macro can load, with their pictures.
-  Type more to narrow it.
+- Type `@forge.lora.`, or `@.` for short, for the LoRAs that macro can load, with
+  their pictures. Type more to narrow it.
+- `@.moss.` and `@.krea.` list that model's LoRAs, whatever macro you are on. Name
+  no macro, and your message is made with that model's macro.
 - A LoRA goes in by its whole name, in quotes where it has a space:
   `@forge.lora."photo real".safetensors`.
 - Its strength follows, from -10 to 10. Without one, it gets its card's Preferred
@@ -568,6 +570,24 @@ Send `@lora.compare @moss.photo @image.7` to see two sets of LoRAs side by side.
 - **LoRAs** on a card or the top bar opens the Lora Viewer for that macro. Change,
   add or remove its LoRAs there.
 - WanGP macros can't be compared yet.
+
+## Moving the boxes a picture was made from
+
+Send `@bbox @image.7` to see the boxes that picture was made from, drawn over it.
+
+- It works for a picture made with **BBox** on. Name a macro too, and that macro runs
+  them. Name neither, and your newest such picture opens.
+- Press a box to choose it. Drag it to move it, or its corners to size it.
+- A person moves with their parts. Press again to choose one part. **Ungroup** lets
+  them move one by one.
+- **Group** and **Lock** are for moving things here. They never change the prompt.
+- **New box**, then drag where it goes. Say what goes in it, then press **Write it**.
+  The model writes a description like the others.
+- A new box needs your words. Nothing can be made until it has them.
+- **Apply & generate** makes the picture again with these boxes, at the same seed.
+- **Apply** keeps them, and your next message works from them.
+- **Put them back** gives you the boxes the picture was made from.
+- **Full view** opens it large. What you changed is the same in both.
 
 ## Saving a run into a macro
 
@@ -681,6 +701,8 @@ alone: it saves a new macro of yours, and nothing goes to the model.
   to see where it branches from, then **Go to this message**. The number beside
   **‹ ›** opens it too.
 - **Delete this branch** removes one way and leaves the others.
+- All of this works while a reply is being written. You can look at another thread,
+  and the reply goes on. Retry, Edit and Delete stop it first and keep its words.
 - Typing **@** works in an edit too: your macros, LoRAs, files and pictures.
 
 ## How your character writes

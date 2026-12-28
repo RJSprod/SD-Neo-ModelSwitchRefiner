@@ -15573,6 +15573,14 @@ div.form > div.mc-lv-launch {
     overscroll-behavior: contain;
     container-type: inline-size;
 }
+/* The full view of a picture's boxes (forge_assistant_boxes.js), which scrolls its own
+   parts and styles itself inside a shadow root; its foot is the pop-over's. */
+.mc-sheet-boxes .mc-sheet-body { overflow: hidden; }
+.mc-sheet-boxes-host { flex: 1 1 auto; min-height: 0; }
+.mc-sheet-boxes .mc-sheet-foot .bx-state {
+    font-size: 13px;
+    color: var(--body-text-color-subdued, inherit);
+}
 .mc-sheet .mc-sheet-text {
     flex: 1 1 auto;
     width: 100%;

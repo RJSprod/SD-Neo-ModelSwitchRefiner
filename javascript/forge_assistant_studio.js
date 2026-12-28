@@ -394,6 +394,13 @@
         return wasOpen;
     };
 
+    // What a press on is not a tap on its message, and how long, how still and how soon
+    // after a tap taken without a click counts as that tap (`build`).
+    const NO_TAP = "summary, a, button, img, figure, .jobs";
+    const TAP_MS = 500;
+    const TAP_PX = 10;
+    const TAP_TAKEN_MS = 350;
+
     Studio.prototype.on = function (target, type, handler, options) {
         target.addEventListener(type, handler, options);
         this.listeners.push(() => target.removeEventListener(type, handler, options));
@@ -560,7 +567,38 @@
         // The transcript: a tap on a reply shows its actions; a press on an
         // action does it; a scroll is the reader's only under their hand.
         const transcript = nodes.transcript;
-        this.on(transcript, "click", (event) => this.tapTranscript(event));
+        this.on(transcript, "click", (event) => {
+            this.pressed = null;
+            // The browser's own click after a tap already taken below.
+            if (this.tapTaken && Date.now() - this.tapTaken < TAP_TAKEN_MS) {
+                this.tapTaken = 0;
+                return;
+            }
+            this.tapTranscript(event);
+        });
+        // The words of a reply being written change under the press, and a browser sends no
+        // click for a press whose place in the page has gone: that tap is taken as it ends.
+        this.on(transcript, "pointerdown", (event) => {
+            const target = event.target;
+            const bubble = event.isPrimary && !event.button && target && typeof target.closest === "function"
+                && !target.closest(NO_TAP + ", [data-act]") ? target.closest(this.tappable()) : null;
+            this.pressed = bubble ? {target, index: bubble.dataset.index, x: event.clientX, y: event.clientY,
+                                     at: Date.now(), id: event.pointerId} : null;
+        });
+        this.on(win, "pointerup", (event) => {
+            const was = this.pressed;
+            if (!was || was.id !== event.pointerId || was.target.isConnected || Date.now() - was.at > TAP_MS
+                || Math.hypot(event.clientX - was.x, event.clientY - was.y) > TAP_PX) return;
+            win.setTimeout(() => {
+                if (this.pressed !== was) return;
+                this.pressed = null;
+                const bubble = Array.prototype.find.call(transcript.children, (node) =>
+                    node.dataset.index === was.index && node.matches(this.tappable()));
+                if (!bubble) return;
+                this.tapTaken = Date.now();
+                this.tapMessage(bubble);
+            }, 30);
+        }, true);
         // A finger's start, for which way it goes (`onward`).
         let fingerY = null;
         this.on(transcript, "wheel", (event) => {
@@ -731,7 +769,7 @@
             this.showJump();
             return;
         }
-        const rows = conversation.messages.slice();
+        let rows = conversation.messages.slice();
         const operation = view.operation;
         if (operation && !operation.terminal && (operation.text || operation.thinking)) {
             const at = operation.targetIndex;
@@ -746,6 +784,7 @@
                            operation: writing});
             }
         }
+        rows = this.rowsShown(rows, view);
         // The rows as drawn, the reply being written among them, for its gallery's frames
         // (`cardBubbles`).
         this.drawnRows = rows;
@@ -861,6 +900,22 @@
         }
     };
 
+    /** A message's words, drawn only when they are other words than it shows: drawn again
+     *  with every piece of a reply being written, the word under a finger was gone before
+     *  the tap ended, and no message's tap was heard while one was (2026-12-28: "when LLM
+     *  is replying I can't ... see actions by tapping the reply component"). */
+    function wordsInto(node, words) {
+        if (node.drawnWords === words) return;
+        node.drawnWords = words;
+        node.innerHTML = drawWords(words);
+    }
+
+    /** The rows as this view shows them: Conversation+'s room turns the reply being
+     *  written to a version it had before. */
+    Studio.prototype.rowsShown = function (rows) {
+        return rows;
+    };
+
     Studio.prototype.bubble = function (row, acts) {
         const doc = this.doc;
         const node = make(doc, "article", "bubble " + (row.role === "assistant" ? "reply" : "mine"));
@@ -869,7 +924,7 @@
         const fold = typeof NS.thinkingFold === "function" ? NS.thinkingFold(row) : null;
         if (fold) node.appendChild(fold);
         const text = make(doc, "div", "forge-assistant-text text");
-        text.innerHTML = drawWords(this.wordsOf(row));
+        wordsInto(text, this.wordsOf(row));
         node.appendChild(text);
         const saw = this.sawFold(row);
         if (saw) node.appendChild(saw);
@@ -900,7 +955,7 @@
             const made = NS.thinkingFold(row);
             if (made) node.insertBefore(made, text || node.firstChild);
         }
-        if (text) text.innerHTML = drawWords(this.wordsOf(row));
+        if (text) wordsInto(text, this.wordsOf(row));
         this.keepSaw(node, row, text);
         node.classList.toggle("provisional", !!row.provisional);
     };
@@ -1104,7 +1159,7 @@
             return;
         }
         // A tap on a card is the card's to judge (Cards' `tapCard`).
-        if (target.closest("summary, a, button, img, figure, .jobs")) return;
+        if (target.closest(NO_TAP)) return;
         const bubble = target.closest(this.tappable());
         if (!bubble) return;
         this.tapMessage(bubble);

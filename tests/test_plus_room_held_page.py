@@ -81,6 +81,8 @@ def test_a_press_on_the_transcript_as_it_shrinks_does_not_dock_them(page):
     before = opened(page)
     page.mouse.down()
     draw(page, "…")
+    # Longer than a tap, which would show the message's actions (docs/28 §122).
+    settle(page, 520)
     page.mouse.up()
     settle(page, 500)
 
