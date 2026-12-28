@@ -524,21 +524,45 @@ LoRAs work beside it.
 
 1. **Settings → Model Chain: MOSS Ref Fast → Download (430 MB)**, once. It goes into
    `models/moss_ref`; a file you put there, or in the LoRA folder with "moss" and "ref" in its
-   name, is found too. Neither the author's repository nor their page carries a licence.
+   name, is found too. Neither the author's repository nor their page carries a licence. With
+   only an older adapter there, the row says so and offers **Download the newer one**; press ↻
+   beside **Adapter** afterwards and choose it. A macro keeps the adapter it was snapped with:
+   **Retake snapshot** gives it the new one.
 2. On Txt2Img, turn **ImageStitch** on and add the reference picture.
 3. Turn **MOSS Ref Fast** on and generate.
+
+**The settings its author uses**, in every sample on their page. Forge's own MOSS preset is
+another recipe (Heun, Linear Quadratic, 30 steps, CFG 5), so set these by hand:
+
+| Setting | Value |
+| --- | --- |
+| Checkpoint | MOSS-Image **Base**. The author warns that SFT can change the face. |
+| Turbo LoRA | The 8-step DMD2 LoRA for MOSS-Image Base, at 1 |
+| Sampler, schedule type | Euler, Simple |
+| Steps, CFG, Shift | 8, 1, 5 |
+| Size | 768 x 1024 or 768 x 1152 |
+| Prompt | Short tags of the finished picture (below); the negative prompt empty |
+
+Without the turbo LoRA it needs more steps, and CFG 4 kept the person in our own test
+([docs/31 §8](docs/31-moss-ref-fast.md)).
 
 | Control | What it does |
 | --- | --- |
 | **Adapter** | The file. ↻ lists them again. |
 | **Reference strength** | 1 is the author's. 0 is the model alone. |
-| **Reference size (megapixels)** | The most the picture is read at, 0.5 to start. Larger keeps more detail and takes more VRAM. |
+| **Reference size (megapixels)** | The most the picture is read at: 1, as in the author's newest samples. Smaller takes less VRAM: about 2 GB at 1, 1 GB at 0.5. |
 | **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
 | **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
 
+**To edit a picture instead** -- keep the shot and change one thing in it -- turn MOSS Ref Fast
+**off**: while it is on, ImageStitch's picture is its own and Forge's edit mode never sees it.
+Forge's edit is **[Moss-Image] Reference Method** set to `Moss-Image-Edit` in Settings, the
+Moss-Image-Edit LoRA at 1 on MOSS-Image SFT or Base, ImageStitch on with the picture, Euler,
+Normal, 30 steps and CFG 4, and a sentence saying what to change and what to keep.
+
 **How to prompt it.** It makes a new picture while looking at the reference; it does not edit
 the reference. "Change her pose, keep everything else" gives the reference back with little but
-the face changed. Write the finished picture as short tags instead, and leave the person's
+the face changed, or, with the newest adapter, a new pose somewhere else. Write the finished picture as short tags instead, and leave the person's
 face, hair and clothes out: `solo, full body, sitting on a skateboard, leaning forward, playful
 grin, looking at viewer, sunlit skatepark, bright daylight`
 ([docs/31 §8](docs/31-moss-ref-fast.md) shows what each kind of prompt gave).

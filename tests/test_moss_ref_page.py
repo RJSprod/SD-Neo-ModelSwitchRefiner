@@ -109,6 +109,17 @@ def test_a_download_shows_how_far_it_is_and_ends_ready(opened):
     assert page.evaluate("shown") == []
 
 
+def test_an_older_adapter_is_offered_the_newer_one(opened):
+    page = opened([said(installed=True, newest=False, adapters=["old.safetensors"]),
+                   said(installed=True, newest=True, adapters=["new.safetensors", "old.safetensors"])])
+    press = page.locator(".mc-moss-ref-download")
+    sync_api.expect(line(page)).to_contain_text("You have an older adapter.")
+    sync_api.expect(press).to_have_text("Download the newer one (430 MB)")
+    press.click()
+    sync_api.expect(line(page)).to_contain_text("press ↻ beside Adapter")
+    sync_api.expect(press).to_be_hidden()
+
+
 def test_cancel_stops_it_and_download_is_there_again(opened):
     page = opened([said("running", done=5000000), said(message="Stopped. Download goes on from where it was.")])
     page.locator(".mc-moss-ref-cancel").click()

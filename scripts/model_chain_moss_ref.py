@@ -67,6 +67,10 @@ class ScriptModelChainMossRef(scripts.Script):
                 label="Negative prompt reads it too (CFG above 1)", value=False,
                 elem_id="mc-moss-ref-negative")
 
+        # Forge writes a control's first value into its UI config and puts that back at every
+        # start, so a newer adapter, or the size that suits it, would never be the one shown.
+        adapter.do_not_save_to_config = size.do_not_save_to_config = True
+
         def listed(now):
             found = _names()
             return gr.update(choices=found, value=now if now in found else (found[0] if found else ""))
@@ -82,7 +86,7 @@ class ScriptModelChainMossRef(scripts.Script):
         self.paste_field_names = list(keys.values())
         return [enabled, adapter, strength, size, end, negative]
 
-    def process(self, p, enabled=False, adapter="", strength=1.0, size=0.5, end=1.0, negative=False,
+    def process(self, p, enabled=False, adapter="", strength=1.0, size=mc_moss_ref.SIZE, end=1.0, negative=False,
                 *args):
         mc_moss_ref.begin(p, enabled, adapter, strength, size, end, negative)
 

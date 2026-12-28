@@ -69,6 +69,7 @@
 
         function paint(found) {
             const running = found.state === "running";
+            const older = Boolean(found.installed) && found.newest === false;
             const wrong = found.error || (found.state === "failed" ? found.message : "");
             let words = "Not downloaded yet.";
             if (wrong) {
@@ -76,16 +77,21 @@
             } else if (running) {
                 words = "Downloading… " + megabytes(found.done) + " of " + megabytes(found.total) + " MB";
                 if (found.done >= found.total) { words = "Checking the file…"; }
+            } else if (older) {
+                words = found.message || "You have an older adapter. A newer one, trained far longer, is ready to download.";
+            } else if (found.installed && (found.adapters || []).length > 1) {
+                words = "Ready. On Txt2Img, press ↻ beside Adapter in MOSS Ref Fast and choose the newest one.";
             } else if (found.installed) {
                 words = "Ready: turn on MOSS Ref Fast on Txt2Img, with a MOSS-Image checkpoint and a picture in ImageStitch.";
             } else if (found.message) {
                 words = found.message;
             }
             line.textContent = words;
-            box.dataset.state = wrong ? "wrong" : running ? "running" : found.installed ? "ready" : "none";
+            box.dataset.state = wrong ? "wrong" : running ? "running" : found.installed && !older ? "ready" : "none";
             bar.hidden = !running;
             fill.style.width = (running && found.total ? Math.min(100, 100 * found.done / found.total) : 0) + "%";
-            press.hidden = running || (Boolean(found.installed) && !wrong);
+            press.hidden = running || (Boolean(found.installed) && !older && !wrong);
+            press.textContent = older ? "Download the newer one (430 MB)" : "Download (430 MB)";
             stop.hidden = !running;
             if (found.source) { source.href = found.source; }
             source.hidden = !found.source;

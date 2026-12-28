@@ -71,6 +71,9 @@ Any file of the format is listed, whatever its name, from `models/moss_ref`; fro
 folders, where the author's own instructions put it, only a file named with "moss" and "ref"
 is opened to look. No adapter chosen is the newest by name.
 
+With only an older adapter there, the row says so and offers **Download the newer one**
+(`status()`'s `newest`).
+
 **Licence.** Neither the author's repository nor the Hugging Face page carries one. All code
 here was written from the file's format and MOSS-Image's structure; nothing of the node is
 copied, and its weights are not in this repository.
@@ -78,9 +81,9 @@ copied, and its weights are not in this repository.
 ## 5. The controls (`scripts/model_chain_moss_ref.py`)
 
 Txt2Img alone, beside ImageStitch: the switch, **Adapter**, **Reference strength** (1),
-**Reference size (megapixels)** (0.5; the picture keeps its shape and is never enlarged),
+**Reference size (megapixels)** (1; the picture keeps its shape and is never enlarged),
 **Stop reading it after (share of the steps)** (1) and **Negative prompt reads it too (CFG
-above 1)** (off). They are the author's defaults, and are written into the picture as
+above 1)** (off). They are what the author's samples use (§9), and are written into the picture as
 `MOSS Ref adapter`, `strength`, `size`, `end` and `negative`; a paste puts them back, and turns
 it off for a picture made without it. The reference picture is not in the infotext.
 
@@ -156,3 +159,31 @@ scene, a person at the left with both arms up and a red bicycle at the right, wr
 So the layout is allowed (`LAYOUT_KINDS`) and its rule keeps how the person looks out of it.
 Not checked: how well a chat model writes one by the rule, more than one seed a layout, a
 second person, who the one reference does not hold.
+
+## 9. The author's newest adapter and settings (2026-12-28)
+
+"Our development of moss ref fast seems to not get me what i want ... Did we implement it per
+spec?" The node's code had not changed, and §7's check passes on Forge Neo of that day. What
+had changed was the adapter: Settings was pinned to the author's first (6,500 steps), whose
+newest has 44,810, and the row hid Download once any adapter was there.
+
+Read from the workflows inside the author's 20 newest sample pictures, all alike: MOSS-Image
+Base, the 8-step DMD2 LoRA at 1, Euler, Simple, 8 steps, CFG 1, strength 1, end 1, the
+reference at **1.0** megapixel, tags for a prompt. Their README still says 0.5, the size their
+first adapter's samples used; the file says it was trained at 0.59. Forge's MOSS preset is
+Heun, Linear Quadratic, 30 steps and CFG 5. The author asks for Base, not SFT.
+
+So the size starts at 1, and neither it nor the adapter is kept in Forge's UI config, which
+would have held an older install to its first values.
+
+Both adapters were then run through `mc_moss_ref` on Forge's own MOSS-Image Base (bf16, on a
+processor) with those settings, at 448 x 576 and one seed, from one 768 x 1024 picture of a
+woman in a yellow raincoat, a striped sweater and green boots:
+
+| Prompt | First adapter, size 0.5 | Newest, 0.5 | Newest, 1 |
+| --- | --- | --- | --- |
+| Tags, on a park bench with a mug | Person and outfit kept, a stripe lost, the mug not held | Kept, every stripe, the mug held | The same, the face a little nearer |
+| "Change her pose so she is sitting on a park bench ... Keep everything else the same" | A bench in the reference's own studio, a stiff pose | not run | A natural pose, the place changed to a park |
+
+So the newest follows a prompt better, an edit's wording too, and still edits nothing: what was
+to stay the same did not. One seed each: a look, not a measurement.
