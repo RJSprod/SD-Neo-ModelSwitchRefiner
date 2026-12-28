@@ -999,7 +999,7 @@ def _named_ids(key, message, catalog) -> set:
     import mc_plus
 
     found = set()
-    if getattr(message, "compare", None):
+    if getattr(message, "compare", None) or getattr(message, "boxes", None):
         # @lora.compare names a macro to look at its LoRAs, never to start it again.
         return found
     text = without(getattr(message, "text", "") or "")
@@ -1201,7 +1201,8 @@ def as_sent(key, history) -> list:
     for message in history:
         text = str(getattr(message, "text", "") or "")
         compared = getattr(message, "compare", None)
-        if getattr(message, "role", "") != "user" or not (names_in(text) or compared):
+        opened = getattr(message, "boxes", None)
+        if getattr(message, "role", "") != "user" or not (names_in(text) or compared or opened):
             shown.append(message)
             continue
         try:
@@ -1209,6 +1210,10 @@ def as_sent(key, history) -> list:
                 import mc_plus_compare
 
                 text = mc_plus_compare.labelled(text)
+            if opened:
+                import mc_plus_boxes
+
+                text = mc_plus_boxes.labelled(text)
             entries = entries_of(getattr(message, "loras", None))
             copied = copy.copy(message)
             copied.versions = list(message.versions)

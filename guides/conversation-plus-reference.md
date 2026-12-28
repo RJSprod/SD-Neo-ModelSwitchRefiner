@@ -333,7 +333,7 @@ The default guides:
 ### Names
 
 - A name is 1 to 48 characters: lower-case letters, digits, dots, dashes and underscores, starting with a letter or a digit. A typed name is made lower case, and a leading `@` is dropped.
-- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision`, `token` or `lora` as its first part. These words name the conversation's own things.
+- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision`, `token`, `lora` or `bbox` as its first part. These words name the conversation's own things.
 - In a message, a name is read after an `@` that does not stand inside a word or after a dot. Case is ignored, and a full stop after it is not part of it.
 - A name matches a macro of that exact name. It also matches when exactly one macro's name starts with it and a dot: `@moss` means `moss.image` when that is the only macro starting with `moss.`.
 - Two macros may not share a name. Saving under a name you have replaces that macro, once you say so (see *Saving over a macro*).
@@ -1605,6 +1605,58 @@ In the compare:
 
 > Applied, and not run: @<NAME> has nothing here to run again yet. Ask for a picture with it.
 
+## @bbox: moving the boxes a picture was made from
+
+`@bbox` and a picture opens the boxes that picture was made from, drawn over it, under the reply. They can be moved, sized, described again, removed, and added to, and the picture made again from them. The reply itself never runs a macro.
+
+- `@bbox @image.7` opens a picture of the conversation. `@bbox` with an attached picture reads the settings in its file. `@image.7.info`, `@object.info.cat.png` and `@object.info.attach.cat.png` name one too. `@bbox` alone opens the newest picture here that was made from boxes.
+- The picture must have been made from boxes: with **BBox** on, by a macro of Krea 2 or MOSS-Image. A picture made elsewhere works when its settings hold such a prompt.
+- A macro named beside it, as in `@bbox @image.7 @moss.photo`, is the one that runs them. With none named, the picture's own macro does, or the picture's settings when they came in its file. Krea 2's New image and edit macros take boxes, and so do MOSS-Image's New image and MOSS Ref macros.
+- With other words beside it, the model answers them. With names alone, the reply is written at once, without the model.
+- Typing `@bbox ` lists the pictures that have boxes, and the macros that can run them.
+
+In the editor:
+
+- Each thing has a colour of its own. A person and their parts share one, and the parts are dashed.
+- Press a box to choose it, then drag it, or drag a corner or a side to size it. The arrow keys move it, with Shift further. Delete removes it. Escape lets go of it.
+- A person and their parts are a group from the start: they move and size together. A press on a group that is already chosen chooses the one box under the press. **Group** joins the chosen boxes, and **Ungroup** parts them. Shift with a press, or the list button beside it, chooses several.
+- **Lock** keeps a box where it is, and presses go through it to the boxes under it. **Unlock** lets it move again. Groups and locks are for the editor alone: the prompt never holds them.
+- The round arrows are undo and redo, and Ctrl+Z works too. The eye hides the boxes to show the picture.
+- The list names every box. Press a name to choose that box alone, or its padlock to lock it.
+- A chosen box shows its **Description**, which can be changed. **The whole picture** holds the picture's own **Description** and **Background**. When boxes were added, removed or moved to another part of the picture, the model writes the picture's description again so that it fits them, unless you changed it yourself.
+
+A new box:
+
+- **New box**, then drag on the picture where it goes. A tap puts one of a middling size there.
+- Choose **Thing**, **Person** or **Text**, and answer "What goes here?". Every new box needs these words of yours, and **Apply** and **Apply & generate** wait for them. A text box also needs the words it shows.
+- **Write it**, or Enter, has the model write the box's own description from your words, in the detail and style of the other boxes. That description takes the place of your words in the prompt. When the other people have boxes for their parts, a new person is given them too.
+- **Change** has it written again from other words. **Stop** ends a description being written.
+- A new box that has your words and no description yet is written as you press **Apply** or **Apply & generate**. If the model cannot write it, nothing is made, and your words stay.
+
+Using them:
+
+- **Apply & generate** makes the picture in this reply with these boxes, at the seed and size it was made at. The card says "The same seed, with the boxes you moved."
+- **Apply** keeps the boxes, and your next message works from them: ask for a change in words, and the model writes the new layout from these boxes. They are used once.
+- **Put them back** returns to the boxes the picture was made from. Undo brings yours back.
+- Once a picture is made from them, it lies under the boxes. **Original** and **Newest** turn between it and the first one.
+- **Full view** opens the editor over the page, with the same boxes and the same changes. Ctrl+Enter there is **Apply & generate**.
+- What you change is kept while the page is open. What you apply or generate is kept with the thread.
+- A picture takes at most 24 boxes.
+
+> @bbox opens a picture's boxes: name one after it, such as @bbox @image.7, or attach it. No picture here was made from boxes yet.
+
+> @bbox opens one picture at a time: this message names <COUNT>.
+
+> @bbox runs one macro: this message names <COUNT>.
+
+> Send @lora.compare and @forge.lora in a message of their own, without @bbox.
+
+> A new box needs a prompt: say what goes in it, or remove it.
+
+> There are no boxes left: keep one, or draw one.
+
+> The macro that runs these boxes is gone: send @bbox again and name another.
+
 ## @NAME.update: saving a run into a macro
 
 - Send `@krea.photo.update` alone to save that macro's last run in this thread into the macro. It saves:
@@ -1704,6 +1756,13 @@ What each does:
 - **Copy** copies the reply or your message.
 - **Delete** deletes this message. **Delete from here** deletes it and every message after it. Both need a second press within 3 seconds: "Delete? Press again", or with a count, such as "Delete 3? Press again".
 
+All of it works while a reply is being written, on that reply too:
+
+- Another thread, a new one, **Branches** and **Branch** on an earlier message stop nothing. The reply goes on in its own thread.
+- **‹** and **›** turn between the versions of a reply that is being written again, the one being written last. The version you turned to stays on screen when the new one ends, and is the thread's from then on.
+- **Retry**, **Continue**, **Send again** and the two deletes stop the reply being written first and keep what it wrote. Then they do what they do.
+- A reply being written has no **Continue**.
+
 The room says where it went:
 
 > A branch of the thread, from that message.
@@ -1715,6 +1774,8 @@ The room says where it went:
 > Sent again: ‹ › beside your message goes back to the one before.
 
 > Deleted.
+
+> Stopped before anything was written.
 
 ### Edit: your message sent again
 

@@ -1476,7 +1476,7 @@ def _branch(envelope: Envelope) -> dict:
     version = version if isinstance(version, int) and not isinstance(version, bool) else None
     committed = _branch_from(store, key, envelope.expected_revision, index,
                              envelope.operation_id, envelope.issued_at, envelope.digest(),
-                             version=version)
+                             version=version, while_writing=True)
     branched = committed.conversation
     made = Key(character=branched.character, thread_id=branched.identifier)
     publish(THREAD_CREATED, made, revision=committed.revision)
@@ -1496,7 +1496,8 @@ def _drawn_for(text) -> list:
 
 
 def _branch_from(store, key: Key, expected, index: int, operation_id: str,
-                 issued_at: str, digest: str, edit=None, version: int | None = None):
+                 issued_at: str, digest: str, edit=None, version: int | None = None,
+                 while_writing: bool = False):
     """The shared half of every branching action. Returns the new conversation.
 
     Used by Branch from here, by mid-thread Regenerate, by Continue on an
@@ -1509,6 +1510,11 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     again in a branch (Conversation+'s Edit, 2026-12-11: "If I edit my message ...
     a branch is created and I arrive at that new branch. The old thread stays as
     is"). Called in the same write that makes the branch.
+
+    ``while_writing``: made though a reply is being written into the source, which a
+    branch only reads: what is saved in it by then (2026-12-28: "when LLM is replying I
+    can't navigate the threads branch"). Not for a branch a reply is written into at
+    once: ``ops.begin`` starts one only for a thread with none under way.
     """
     if _learn(key):
         import mc_plus_learn
@@ -1521,7 +1527,7 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     if not store_module.matches(expected, current):
         raise Refused(STALE_REVISION, "This conversation changed in another window. "
                                       "Your draft is safe.", current_revision=current)
-    owner = store_module.active_writer(store, key)
+    owner = None if while_writing else store_module.active_writer(store, key)
     if owner:
         raise Refused(THREAD_BUSY, "Reply in progress. Stop it before changing this "
                                    "conversation.", operation_id=owner.get("operation_id"))
@@ -1639,10 +1645,12 @@ def _plus_of(key: Key, views: list, conversation) -> dict:
                         if isinstance(entry, dict)]
                 if more:
                     view["plus_more"] = more
+        import mc_plus_boxes
         import mc_plus_compare
         import mc_plus_tree
 
         mc_plus_compare.with_compares(views, key, conversation)
+        mc_plus_boxes.with_boxes(views, key, conversation)
         # Where its family's threads part from it: ‹ n/m › beside a message, and Branches.
         branches = mc_plus_tree.ways(key, conversation)
         ids = [job_id for view in views for job_id in view.get("plus_jobs") or []]

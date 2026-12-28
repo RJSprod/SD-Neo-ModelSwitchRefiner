@@ -597,6 +597,17 @@ class TestARepliesJobs:
         mc_plus.with_jobs(views, found)
         assert "plus_jobs" not in views[0] and views[1]["plus_jobs"] == ["j1", "j2"]
 
+    def test_each_version_of_a_reply_says_its_own_jobs(self):
+        found = self.conversation(["one", "two", "three"], ["alone"])
+        mc_plus.keep_jobs(found, "one", ["j1"])
+        mc_plus.keep_jobs(found, "three", ["j3"])
+        mc_plus.keep_jobs(found, "alone", ["j4"])
+        views = [{"role": "assistant", "text": "three", "versions": ["one", "two", "three"]},
+                 {"role": "assistant", "text": "alone", "versions": ["alone"]}]
+        mc_plus.with_jobs(views, found)
+        assert views[0]["version_jobs"] == [["j1"], [], ["j3"]] and views[0]["plus_jobs"] == ["j3"]
+        assert "version_jobs" not in views[1]
+
     def test_a_job_added_to_a_reply_comes_after_those_it_has(self):
         found = self.conversation(["one"])
         mc_plus.keep_jobs(found, "one", ["j1", "j2"])

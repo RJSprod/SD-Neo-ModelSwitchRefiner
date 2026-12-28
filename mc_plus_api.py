@@ -78,6 +78,13 @@ wrote into it), each a request and its answer -- nothing is held open
                                             ``save`` it into the macro or as a ``new`` one;
                                             ``{said, macro, job, ran, compare}``, the last
                                             the compare as its reply draws it now
+    POST   {PREFIX}/boxes                   ``{character, thread, do, id, edit, ...}``: the
+                                            boxes a picture was made from (``mc_plus_boxes``)
+                                            -- ``list`` what can go after ``@bbox``, ``write``
+                                            the description of the boxes you drew (``token``),
+                                            ``written`` what has come of it, ``stop`` it,
+                                            ``apply``, ``reset`` or ``run`` them; the last
+                                            three answer ``{said, job, boxes}``
     GET    {PREFIX}/attached?character&thread  the thread's pictures and videos of yours,
                                             for the ``@object.info.attach.`` list
                                             (``mc_plus_attached``)
@@ -164,6 +171,7 @@ LORA_SAVE_ROUTE = f"{PREFIX}/loras/save"
 LORA_COMPARE_ROUTE = f"{PREFIX}/loras/compare"
 LORA_MACRO_ROUTE = f"{PREFIX}/loras/macro"
 LORA_USE_ROUTE = f"{PREFIX}/loras/use"
+BOXES_ROUTE = f"{PREFIX}/boxes"
 SAVE_MESSAGE_ROUTE = f"{PREFIX}/save"
 ATTACHED_ROUTE = f"{PREFIX}/attached"
 LEARN_ROUTE = f"{PREFIX}/learn"
@@ -180,7 +188,7 @@ RESUME_ROUTE = f"{PREFIX}/resume"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
-          LORA_COMPARE_ROUTE, LORA_MACRO_ROUTE, LORA_USE_ROUTE, SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE,
+          LORA_COMPARE_ROUTE, LORA_MACRO_ROUTE, LORA_USE_ROUTE, BOXES_ROUTE, SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE,
           LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
           LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE, STRIP_ROUTE, TOKENS_ROUTE,
           MADE_NOTES_ROUTE, CARD_ROUTE, READY_ROUTE, RESUME_ROUTE)
@@ -951,6 +959,47 @@ def lora_use(body: dict) -> tuple:
             answer["said"] = "Applied, and not run: it could not be started; the log says why."
     if asked:
         answer["compare"] = compare.view_of(key, history, asked)
+    return 200, answer
+
+
+def boxes(body: dict) -> tuple:
+    """A picture's boxes in a conversation (:mod:`mc_plus_boxes`): ``do`` says what of."""
+    import mc_plus_boxes
+
+    body = body if isinstance(body, dict) else {}
+    do = str(body.get("do") or "")
+    if do == "written":
+        return 200, {"ok": True, **mc_plus_boxes.written(body.get("token"))}
+    if do == "stop":
+        mc_plus_boxes.stop_writing(body.get("token"))
+        return 200, {"ok": True}
+    asked = str(body.get("id") or "")[:40]
+    try:
+        key, conversation = _thread_read(body)
+        history = list(conversation.messages)
+        if do == "list":
+            held = [one for one in body.get("held") or () if isinstance(one, dict)][:16]
+            return 200, {"ok": True, **mc_plus_boxes.offered(
+                key, str(body.get("text") or "")[:20000], history, _staged_uploads(body.get("tokens")), held)}
+        if do == "write":
+            _index, _opened, macro = mc_plus_boxes.opened_in(history, asked)
+            return 200, {"ok": True, "token": mc_plus_boxes.start_writing(key, macro, body.get("edit"))}
+        answer = {"ok": True}
+        if do == "apply":
+            answer["said"] = mc_plus_boxes.apply(key, history, asked, body.get("edit"))
+        elif do == "reset":
+            answer["said"] = mc_plus_boxes.reset(key, history, asked)
+        elif do == "run":
+            answer["job"] = mc_plus_boxes.run(key, conversation, asked, body.get("edit"))
+            answer["said"] = "Making it with your boxes."
+        else:
+            return _error("Say what to do with those boxes.")
+    except (Refused, mc_plus_boxes.BoxesRefused) as said:
+        return _error(str(said), 409)
+    except Exception:
+        logger.warning("Model Chain: a picture's boxes could not be changed", exc_info=True)
+        return _error("Those boxes could not be changed; the log says why.")
+    answer["boxes"] = mc_plus_boxes.view_of(key, history, asked)
     return 200, answer
 
 
@@ -1863,6 +1912,7 @@ def install(_demo=None, app=None) -> bool:
                                        (LORA_COMPARE_ROUTE, lora_route(lora_compare), ["POST"]),
                                        (LORA_MACRO_ROUTE, lora_route(lora_macro), ["POST"]),
                                        (LORA_USE_ROUTE, lora_route(lora_use), ["POST"]),
+                                       (BOXES_ROUTE, lora_route(boxes), ["POST"]),
                                        (SAVE_MESSAGE_ROUTE, save_message_route, ["POST"]),
                                        (ATTACHED_ROUTE, attached_route, ["GET"]),
                                        (LEARN_ROUTE, learn_route, ["POST"]),
@@ -1884,7 +1934,7 @@ def install(_demo=None, app=None) -> bool:
     return True
 
 
-__all__ = ["ATTACHED_ROUTE", "CLEARED", "GUIDE_DEFAULTS_ROUTE", "HISTORY_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
+__all__ = ["ATTACHED_ROUTE", "BOXES_ROUTE", "boxes", "CLEARED", "GUIDE_DEFAULTS_ROUTE", "HISTORY_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
            "LANES", "LANE_ROUTE", "LEARN_CLOSE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE",
            "LORA_COMPARE_ROUTE", "LORA_MACRO_ROUTE", "LORA_PICTURE_ROUTE", "LORA_USE_ROUTE",
            "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "MADE_NOTES_ROUTE", "CARD_ROUTE",

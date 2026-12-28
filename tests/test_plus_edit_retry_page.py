@@ -476,7 +476,7 @@ def test_a_turn_shows_the_version_before_and_leaves_the_actions_as_they_were(pag
     assert versions(page)[1] == {"count": "1/2", "back": False, "next": True, "label": "Version 1 of 2"}
 
 
-def test_a_reply_of_one_version_or_being_written_has_no_pager(page):
+def test_a_reply_of_one_version_has_no_pager_and_one_being_written_again_is_the_last_of_them(page):
     page.evaluate("openPlus()")
     settle(page, 120)
     assert versions(page) == [None, None]
@@ -492,7 +492,8 @@ def test_a_reply_of_one_version_or_being_written_has_no_pager(page):
         fake.view.conversation.conversation.revision = "r2"; fake.announce(); }""")
     settle(page, 120)
     assert page.evaluate("$$('.bubble.reply.provisional').length") == 1
-    assert versions(page) == [None, None]
+    # The ones before it are a turn away (2026-12-28, tests/test_plus_while_writing_page.py).
+    assert page.evaluate("$('.bubble.reply .versions .count').textContent") == "3/3"
 
 
 # -- the ways, always beside the message (2026-12-17: "something that is always present,

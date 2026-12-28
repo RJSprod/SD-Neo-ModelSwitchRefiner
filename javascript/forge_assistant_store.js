@@ -1268,6 +1268,7 @@
         if (event.payload && event.payload.target_index !== undefined && event.payload.target_index !== null) {
             operation.targetIndex = event.payload.target_index;
         }
+        if (event.payload && event.payload.target_kind) operation.targetKind = event.payload.target_kind;
         operation.phase = (event.payload && event.payload.phase) || "generating";
         operation.provisional = true;
         operation.since = operation.since || Date.now();
@@ -1785,6 +1786,7 @@
                 id: outcome.operation_id, key, phase: outcome.phase, seq: 0,
                 status: "", text: "", terminal: false, provisional: true,
                 targetIndex: outcome.target && outcome.target.index,
+                targetKind: (outcome.target && outcome.target.kind) || "",
                 since: Date.now(), heard: Date.now(),
                 start: typeof outcome.revision === "number" ? outcome.revision : undefined,
             });
@@ -2584,6 +2586,7 @@
         }
         known.error = found.error || "";
         if (found.target_index !== undefined) known.targetIndex = found.target_index;
+        if (found.target_kind) known.targetKind = found.target_kind;
         if (typeof found.elapsed === "number") {
             known.since = Date.now() - Math.max(0, found.elapsed) * 1000;
         }

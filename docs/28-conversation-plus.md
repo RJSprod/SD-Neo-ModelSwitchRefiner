@@ -7416,3 +7416,66 @@ studio keeps both ends.
 Checks: `tests/test_plus_loras_models.py`, `tests/test_plus_loras_page.py` (Chromium),
 `tests/test_plus_new_js.py`, `tests/test_plus_top_bar_page.py`. Not run on the user's machine, against
 a real Forge or with a real model.
+
+## 121. `@bbox`: a picture's boxes, moved by hand (2026-12-28)
+
+> "I want a new tool. Just like compare, but I should be able to provide the mode and image and run
+> @bbox and if that image was made with a box prompt, I can visualize and directly move around the box
+> ! It would them have an apply and generate button. The UI needs to also support our full view of up
+> style the menus have, different colored our highlighted boxes, easy to move and option to lock or
+> group in the editor (I don't think it needs to impact the prompt if I group ...). I can also image in
+> this mode, I can drop a box prompt and the LLM has to come up with a box description that matches the
+> detail and style of others and them create the new composite prompt when want to generate"; then "I
+> would like to have to provide an input prompt for every new bbox I draw that the model will then
+> create its own replacement in an attempt to match style of others".
+
+`mc_plus_boxes.py`, `POST ...plus/boxes`, `javascript/forge_assistant_boxes.js`. It is laid out as
+`@lora.compare` is (§103): read at Send, kept on the message (`Message.boxes`), a block for the reply
+alone, the editor drawn by `Cards.paint` beside it.
+
+**Where the boxes come from.** A job keeps the layout it ran (its prompt); a picture's own settings
+hold the finished prompt its model read, so `mc_plus_layout.made` reads both models' finished prompts
+back into the one layout this extension uses. Whenever `krea_prompt` or `moss_prompt` changes what it
+writes, `made` changes with it (`TestALayoutReadBack`).
+
+**What is kept.** The edit is the thread's (`mc_plus.box_edits`), in the page's shape: an item's
+`locked`, `group`, `new` and `words` are the editor's and `layout_of` leaves them out, so nothing of a
+group or a lock can reach a prompt. `rev` goes up with each edit the *server* made, and the page
+takes a newer one into what the user is still changing: descriptions, never places.
+
+**A new box has two texts**: `words`, the user's, required, and `caption`, the model's. A run never
+puts `words` in a prompt: `compose` asks for what is unwritten (`question`, held to `answer_format`),
+and an answer that cannot be used fails the run, saying why. The question carries every other box as
+the style to match. The whole picture's description is written again only where it could now be wrong
+(`whole_needed`) and the user did not change it.
+
+**One seed.** The run is `again`'s or `add_run`'s with the seed and size the picture had, so what
+differs is the boxes.
+
+Checks: `tests/test_plus_boxes.py`, `tests/test_plus_boxes_page.py` (Chromium). Not run on the user's
+machine, against a real Forge or with a real model.
+
+## 122. The room while a reply is being written (2026-12-28)
+
+> "when LLM is replying I can't navigate the threads branch or see actions by tapping the reply
+> component. I know it's live, but I need it to still work in all scenario"
+
+**Why no tap was heard.** `updateBubble` wrote every message's words again with every piece of the
+reply. A browser sends no click for a press whose element has left the page, so a tap longer than the
+time between two pieces was lost, on every message. Words are written only when they changed
+(`wordsInto`, in the studio and the panel). The reply being written does change under a finger: its
+tap is taken as the press ends, when the element pressed has gone (`build`), and the browser's own
+click for it, where one comes, is that same tap.
+
+**What stops the reply and what does not.** Looking never does: the thread list, New thread,
+Branches, ‹ › to another branch. The server makes a plain branch while a reply is written
+(`_branch_from(while_writing=True)`), since it only reads the thread. What writes the thread, or has a
+reply written, stops the one under way first (`commandStopped`, `sendEdit`): asked of the message as
+it is after it, and again for a moment while the stopped reply is put away.
+
+**A version turned to** while its reply is written again is the page's alone (`turned`,
+`rowsShown`): a write would make the reply being written stale. It becomes the thread's 2.5 s after
+the reply ends (`keepTurned`), or stays as it is when a Count's next reply has begun by then. The
+snapshot gives each version's jobs (`version_jobs`), so it shows its own pictures.
+
+Checks: `tests/test_plus_while_writing_page.py` (Chromium, real presses while the words change).

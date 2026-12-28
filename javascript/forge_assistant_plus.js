@@ -211,6 +211,7 @@
     // is text inside of the user input field"): how long the room waits for the model to
     // stop before it gives the button back and leaves the message in its box.
     const STOP_SEND_MS = 20000;
+    const TURN_KEPT_MS = 2500;
     // A scroll of the row this soon after the reader's hand was on it is the reader's own
     // -- and so is the next, so a fling stays theirs for as long as it goes on.
     const ROW_HAND_MS = 400;
@@ -1606,6 +1607,12 @@
         return NS.loraCompare && typeof NS.loraCompare.Panel === "function" ? NS.loraCompare : null;
     }
 
+    /** The editor of a picture's boxes (forge_assistant_boxes.js), or null where it did not
+     *  load. */
+    function boxEditor() {
+        return NS.boxEditor && typeof NS.boxEditor.Panel === "function" ? NS.boxEditor : null;
+    }
+
     // What the message being written can compare with what it names already: asked for once
     // a message, its uploads and the pictures held for it among what it names, and again a
     // while after. `asking` is the newest one asked: an older answer is dropped.
@@ -1619,14 +1626,17 @@
                                tokens, held]);
     }
 
-    function loadCompare(view, key, tokens, held) {
+    /** `boxes`: what can go after @bbox (`mc_plus_boxes.offered`) in place of what can be
+     *  compared; its key says so, so neither is shown for the other. */
+    function loadCompare(view, key, tokens, held, boxes) {
         if (compareFiles.loading && compareFiles.asking === key) return compareFiles.loading;
         compareFiles.asking = key;
         const selection = (view && view.selection) || {};
-        const asked = api("/loras/compare", {json: {character: selection.character || "", thread: selection.thread || "",
-                                                    text: JSON.parse(key)[1], tokens, held}})
-            .then((found) => ({found, error: ""}), (error) => ({found: null, error: failure(error, "What can be "
-                + "compared could not be listed.")})).then((answer) => {
+        const asked = api(boxes ? "/boxes" : "/loras/compare", {json: Object.assign({
+            character: selection.character || "", thread: selection.thread || "", text: JSON.parse(key)[1], tokens,
+            held}, boxes ? {do: "list"} : {})})
+            .then((found) => ({found, error: ""}), (error) => ({found: null, error: failure(error, boxes
+                ? "The pictures with boxes could not be listed." : "What can be compared could not be listed.")})).then((answer) => {
                 if (compareFiles.asking === key) Object.assign(compareFiles, answer, {key, at: Date.now()});
                 return compareFiles;
             }).finally(() => {
@@ -3038,6 +3048,8 @@
         // (forge_assistant_compare.js): each keeps its node, and what is being chosen on
         // it, through every redraw.
         this.compares = new Map();
+        // The pictures' boxes of the thread's replies, the same way (forge_assistant_boxes.js).
+        this.boxes = new Map();
         EVERY_CARDS.add(this);
     }
 
@@ -3089,6 +3101,23 @@
             return panel.update(data, writing);
         } catch (error) {
             console.warn("Conversation+: a LoRA compare could not be drawn", error);
+            return null;
+        }
+    };
+
+    /** The editor of the boxes the message before a reply opened, drawn under its words. */
+    Cards.prototype.boxesOf = function (data, writing) {
+        const editor = boxEditor();
+        if (!editor || !data || !data.id) return null;
+        let panel = this.boxes.get(data.id);
+        if (!panel) {
+            panel = new editor.Panel(this.compareEnv());
+            this.boxes.set(data.id, panel);
+        }
+        try {
+            return panel.update(data, writing);
+        } catch (error) {
+            console.warn("Conversation+: a picture's boxes could not be drawn", error);
             return null;
         }
     };
@@ -3520,16 +3549,19 @@
         });
         // The LoRA compare your message asked for, for the reply after it.
         let asked = null;
+        let opened = null;
         bubbles.forEach((entry) => {
             const node = entry && entry.node;
             const row = entry && entry.row;
             if (!node || !row) return;
             if (row.role === "user") {
                 asked = row.lora_compare || null;
+                opened = row.boxes || null;
                 if (this.paintBadge(node, row, doc)) moved = true;
                 return;
             }
-            const compared = asked ? this.compareOf(asked, !!row.provisional) : null;
+            const compared = asked ? this.compareOf(asked, !!row.provisional)
+                : opened ? this.boxesOf(opened, !!row.provisional) : null;
             // The bubble holding one is as wide as its view lets a bubble be.
             if (node.hasAttribute("data-compare") !== !!compared) {
                 node.toggleAttribute("data-compare", !!compared);
@@ -6051,8 +6083,8 @@
         };
 
         /** In Learn's conversation a word is a word: no @ list of the conversation's
-         *  pictures opens (mc_media.js's `quiet`). Nor in a message with @lora.compare,
-         *  whose list is what can be compared. */
+         *  pictures opens (mc_media.js's `quiet`). Nor in a message with @lora.compare or
+         *  @bbox, whose list is what can be compared, or has boxes. */
         Plus.prototype.quietMedia = function () {
             return this.inLearn() || this.comparing();
         };
@@ -6062,7 +6094,9 @@
         Plus.prototype.comparing = function (box) {
             const compare = loraCompare();
             const input = box ? box.input : this.nodes && this.nodes.input;
-            return !!(compare && input && compare.comparing(input.value));
+            const editor = boxEditor();
+            return !!(input && ((compare && compare.comparing(input.value))
+                || (editor && editor.opening(input.value))));
         };
 
         /** Ask about this: the character's Learn conversation, made on the server when
@@ -6989,6 +7023,7 @@
             if (!this.root || !view) return;
             base.render.call(this, view);
             this.paintWays(view);
+            this.keepTurned(view);
             this.putForkBack();
             this.renderPlus(view);
             this.renderStrip(view, false);
@@ -7021,6 +7056,9 @@
         Plus.prototype.renderHead = function (view) {
             base.renderHead.call(this, view);
             const character = String((view.selection && view.selection.character) || "");
+            // Another thread is a look away while a reply is written, and that reply goes on.
+            this.nodes.threads.disabled = !this.threadList(view).length;
+            this.nodes.fresh.disabled = !character || !view.ready;
             if (character && character !== this.plusLoaded) this.loadPlusThreads(false);
         };
 
@@ -7259,7 +7297,161 @@
         /** Only the message tapped shows its actions, a reply or one of yours --
          *  never one of yours the thread does not hold yet (the store's `sentRow`). */
         Plus.prototype.showsActions = function (row) {
-            return !!row && !row.provisional && !row.sending && row.index === this.opened;
+            return !!row && !row.sending && row.index === this.opened;
+        };
+
+        /** The message at `index` as it is drawn: a reply being written, or a version
+         *  turned to while it is, among them. */
+        Plus.prototype.rowAt = function (index) {
+            const drawn = (this.drawnRows || []).find((row) => row.index === index);
+            return (this.view && this.view.conversation && drawn) || base.rowAt.call(this, index);
+        };
+
+        // -- while a reply is being written (2026-12-28: "when LLM is replying I can't
+        //    navigate the threads branch or see actions by tapping the reply component. I
+        //    know it's live, but I need it to still work in all scenario") ------------- //
+
+        /** The reply being written into the thread on screen, or null. */
+        Plus.prototype.writingNow = function (view) {
+            const operation = view && view.operation;
+            return operation && !operation.terminal ? operation : null;
+        };
+
+        /** Stop that reply, what it has written kept, and answer once the thread is read as
+         *  it ended: true; false when it did not stop in time, or the room went elsewhere. */
+        Plus.prototype.stopFirst = function () {
+            const store = this.store();
+            const key = viewKey(this.view);
+            const until = Date.now() + STOP_SEND_MS;
+            let asked = "";
+            const look = () => {
+                const now = store.snapshot();
+                if (viewKey(now) !== key) return false;
+                const writing = this.writingNow(now);
+                if (!writing) {
+                    return Promise.resolve(typeof store.refresh === "function" ? store.refresh() : null)
+                        .catch(() => null).then(() => viewKey(store.snapshot()) === key);
+                }
+                if (Date.now() > until) {
+                    this.tell("The reply has not stopped yet. Try again in a moment.", "warn");
+                    return false;
+                }
+                // A count's next one is another reply, and is stopped too.
+                if (asked !== String(writing.id)) {
+                    asked = String(writing.id);
+                    Promise.resolve(store.stop(writing.id)).catch(() => null);
+                }
+                return new Promise((done) => window.setTimeout(done, 100)).then(look);
+            };
+            return Promise.resolve().then(look);
+        };
+
+        /** Send what `make(view)` answers, asked again for a moment while the reply just
+         *  stopped is still being put away. Null from `make` ends it. */
+        Plus.prototype.sendStopped = function (make, tries) {
+            const store = this.store();
+            const envelope = make(store.snapshot());
+            if (!envelope) return Promise.resolve(null);
+            return Promise.resolve(store.send(envelope)).then((outcome) => {
+                const code = outcome && !outcome.ok && outcome.error && outcome.error.code;
+                if (["THREAD_BUSY", "STALE_REVISION"].indexOf(code) === -1 || tries <= 0) return outcome;
+                return new Promise((done) => window.setTimeout(done, 300))
+                    .then(() => (typeof store.refresh === "function" ? store.refresh() : null))
+                    .catch(() => null).then(() => this.sendStopped(make, tries - 1));
+            });
+        };
+
+        /** A command that changes the thread, or has a reply written, while one is being
+         *  written: that reply stopped first, then the command on the message as it is. */
+        Plus.prototype.commandStopped = function (action, row, payload) {
+            const character = String((this.view.selection && this.view.selection.character) || "");
+            const here = String((this.view.selection && this.view.selection.thread) || "");
+            let missing = false;
+            return this.stopFirst().then((stopped) => {
+                if (!stopped) return false;
+                return this.sendStopped((now) => {
+                    const messages = (now.conversation && now.conversation.messages) || [];
+                    const found = messages.find((one) => one.index === row.index);
+                    missing = !found;
+                    if (!found) return null;
+                    this.view = now;
+                    return this.envelopeFor(action, found, action === "delete_from"
+                        ? {confirm_count: Math.max(messages.length - found.index, 1)} : payload);
+                }, 6).then((outcome) => {
+                    if (missing) return this.nothingWritten(action);
+                    if (!outcome || !outcome.ok) {
+                        this.tell((outcome && outcome.error && outcome.error.message)
+                            || "That could not be done.", "warn");
+                        return false;
+                    }
+                    return this.arrived(outcome, action, payload, true, character, here);
+                });
+            }).catch((error) => {
+                this.tell(failure(error, "That could not be done."), "warn");
+                return false;
+            });
+        };
+
+        /** The reply was stopped before its first word, so there is no message to act on:
+         *  Retry sends yours again, and anything else is done. */
+        Plus.prototype.nothingWritten = function (action) {
+            if (action === "regenerate") return this.sendAgain().then((outcome) => !!(outcome && outcome.ok));
+            this.tell("Stopped before anything was written.", "info");
+            return Promise.resolve(true);
+        };
+
+        /** The rows with the reply the reader turned back from: a version it had before,
+         *  shown while the new one is written and kept on screen as that ends (`turnBack`). */
+        Plus.prototype.rowsShown = function (rows, view) {
+            const back = this.turned;
+            if (!back) return rows;
+            const at = rows.findIndex((row) => row.index === back.index);
+            const row = at < 0 ? null : (view.conversation.messages || []).find((one) => one.index === back.index);
+            const versions = (row && row.versions) || [];
+            if (back.key !== viewKey(view) || back.version >= versions.length) {
+                this.turned = null;
+                return rows;
+            }
+            if (!this.writingNow(view) && Number(row.active) === back.version) {
+                this.turned = null;
+                return rows;
+            }
+            const shown = Object.assign({}, row);
+            if (Number(row.active) !== back.version) {
+                ["thinking", "plus_note", "plus_jobs", "saw"].forEach((name) => { delete shown[name]; });
+                const jobs = (row.version_jobs || [])[back.version] || [];
+                if (jobs.length) shown.plus_jobs = jobs.slice();
+            }
+            const drawn = rows.slice();
+            drawn[at] = Object.assign(shown, {text: String(versions[back.version] || ""), active: back.version});
+            return drawn;
+        };
+
+        /** The version the reader turned back to, once its reply has ended: the thread's own
+         *  now. After a moment, for a count's next reply starts then and keeps it as it is. */
+        Plus.prototype.keepTurned = function (view) {
+            const back = this.turned;
+            if (!back || this.writingNow(view)) {
+                window.clearTimeout(this.turnedTimer);
+                this.turnedTimer = 0;
+                return;
+            }
+            if (this.turnedTimer) return;
+            this.turnedTimer = window.setTimeout(() => {
+                this.turnedTimer = 0;
+                const now = this.view;
+                if (this.turned !== back || !now || this.writingNow(now) || viewKey(now) !== back.key) return;
+                const row = ((now.conversation && now.conversation.messages) || [])
+                    .find((one) => one.index === back.index);
+                const done = () => {
+                    if (this.turned !== back) return;
+                    this.turned = null;
+                    if (this.view) this.render(this.view);
+                };
+                if (!row || Number(row.active) === back.version) { done(); return; }
+                this.command("select_version", row, {}, false, back.version)
+                    .then((ok) => { if (!ok) done(); });
+            }, TURN_KEPT_MS);
         };
 
         Plus.prototype.tappable = function () {
@@ -7270,6 +7462,8 @@
             const doc = this.doc;
             const bar = make(doc, "div", "actions");
             const reply = row.role === "assistant";
+            const live = !!row.provisional;
+            const stops = this.writingNow(this.view) ? ". The reply being written is stopped first" : "";
             const add = (name, text, title, danger) => {
                 const node = button(doc, "act " + name + (danger ? " danger" : ""), text, title);
                 node.dataset.act = name;
@@ -7281,28 +7475,30 @@
                 // is written again or carried on in place, and nothing else is.
                 const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
                 const newest = messages.length ? messages[messages.length - 1].index : -1;
-                if (reply && row.index === newest) {
-                    add("retry", "Retry", "Write this reply again; the one it replaces is kept behind ‹ ›");
-                    add("continue", "Continue", "Carry this reply on");
+                if (reply && (live || row.index === newest)) {
+                    add("retry", "Retry", "Write this reply again; the one it replaces is kept behind ‹ ›" + stops);
+                    if (!live) add("continue", "Continue", "Carry this reply on" + stops);
                 }
                 add("copy", "Copy", reply ? "Copy the reply" : "Copy your message");
-                add("delete", "Delete", "Delete this message", true);
-                add("delete_from", "Delete from here", "Delete this message and every one after it", true);
+                add("delete", "Delete", "Delete this message" + stops, true);
+                add("delete_from", "Delete from here", "Delete this message and every one after it" + stops, true);
                 return bar;
             }
             if (reply) {
                 add("retry", "Retry", "Write this reply again. The newest reply keeps the one it replaces "
-                    + "behind ‹ ›, and so does an earlier one, with what came after it");
-                add("continue", "Continue", "Carry this reply on. An earlier reply is carried on in a branch "
-                    + "of its own");
+                    + "behind ‹ ›, and so does an earlier one, with what came after it" + stops);
+                if (!live) add("continue", "Continue", "Carry this reply on. An earlier reply is carried on in a "
+                    + "branch of its own" + stops);
             } else {
-                add("edit", "Edit", "Change your message and send it again. What is here now is kept behind ‹ ›");
+                add("edit", "Edit", "Change your message and send it again. What is here now is kept behind ‹ ›"
+                    + stops);
             }
-            add("branch", "Branch", "A new thread of everything up to and including this message");
+            add("branch", "Branch", "A new thread of everything up to and including this message"
+                + (live ? stops : ""));
             add("new", "New thread", "Start a new Conversation+ thread");
             add("copy", "Copy", reply ? "Copy the reply" : "Copy your message");
-            add("delete", "Delete", "Delete this message", true);
-            add("delete_from", "Delete from here", "Delete this message and every one after it", true);
+            add("delete", "Delete", "Delete this message" + stops, true);
+            add("delete_from", "Delete from here", "Delete this message and every one after it" + stops, true);
             return bar;
         };
 
@@ -7320,7 +7516,8 @@
             if (name === "branches") return openBranches(this, row.index);
             if (name === "version") return this.turnVersion(row, Number(node && node.dataset.version));
             if (name !== "delete" && name !== "delete_from") return Promise.resolve(false);
-            const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
+            const messages = this.drawnRows || (this.view && this.view.conversation
+                && this.view.conversation.messages) || [];
             const count = name === "delete" ? 1 : Math.max(messages.length - row.index, 1);
             if (!node || node.getAttribute("data-armed") !== "1") {
                 if (node) {
@@ -7367,6 +7564,18 @@
             if (RAM_DISK_ACTIONS.indexOf(action) >= 0 && ramDiskHolds()) return Promise.resolve(false);
             const store = this.store();
             const view = this.view;
+            const writing = this.writingNow(view);
+            // A branch only reads the thread, so it needs nothing stopped but the reply it
+            // would end on.
+            const back = this.turned && this.turned.index === row.index ? this.turned : null;
+            if (action !== "select_version") this.turned = null;
+            if (writing && action === "branch" && back) payload = {version: back.version};
+            else if (writing && (action !== "branch" || Number(writing.targetIndex) === row.index)) {
+                if (action === "select_version") return Promise.resolve(false);
+                this.opened = -1;
+                this.render(view);
+                return this.commandStopped(action, row, payload);
+            }
             const envelope = this.envelopeFor(action, row, payload, version);
             if (!envelope) return Promise.resolve(false);
             const character = String((view.selection && view.selection.character) || "");
@@ -7549,10 +7758,22 @@
             const changes = {text: words};
             if (chosen.changed) changes.keep_pictures = chosen.keep;
             if (chosen.tokens.length) changes.attachment_tokens = chosen.tokens;
-            const envelope = this.envelopeFor("resend_from_user", row, changes);
             const store = this.store();
-            if (!envelope || !store) return {ok: false, message: "That thread is not on screen any more."};
-            return Promise.resolve(store.send(envelope)).then((outcome) => {
+            if (!store || !view.conversation) return {ok: false, message: "That thread is not on screen any more."};
+            const writing = !!this.writingNow(view);
+            this.turned = null;
+            return (writing ? this.stopFirst() : Promise.resolve(true)).then((stopped) => {
+                if (!stopped) return {ok: false, error: {message: "The reply being written has not stopped yet. "
+                    + "Press Send again in a moment."}};
+                if (!writing) return store.send(this.envelopeFor("resend_from_user", row, changes));
+                return this.sendStopped((read) => {
+                    const messages = (read.conversation && read.conversation.messages) || [];
+                    const found = messages.find((one) => one.index === row.index);
+                    if (!found) return null;
+                    this.view = read;
+                    return this.envelopeFor("resend_from_user", found, changes);
+                }, 6);
+            }).then((outcome) => {
                 if (!outcome || !outcome.ok) {
                     return {ok: false, message: (outcome && outcome.error && outcome.error.message)
                         || "That could not be sent."};
@@ -7638,21 +7859,32 @@
         };
 
         Plus.prototype.paintWays = function (view) {
-            const read = JSON.stringify(this.plusOf(view).ways || null);
+            const live = this.liveWay();
+            const read = JSON.stringify([this.plusOf(view).ways || null, live, this.turned]);
             if (read === this.waysPainted) return;
             this.waysPainted = read;
-            const messages = (view.conversation && view.conversation.messages) || [];
             Array.prototype.forEach.call(this.nodes.transcript.children, (node) => {
-                const row = messages.find((one) => String(one.index) === node.dataset.row);
-                if (row && !node.classList.contains("provisional")) this.paintVersions(node, row);
+                const row = this.rowAt(Number(node.dataset.row));
+                if (row) this.paintVersions(node, row);
             });
+        };
+
+        /** The place of the reply being written when it is one more version of a reply the
+         *  thread has (Retry, a Count), once it has words to show; else null. */
+        Plus.prototype.liveWay = function () {
+            const writing = this.writingNow(this.view);
+            if (!writing || !(writing.text || writing.thinking) || writing.targetKind === "in_place") return null;
+            const at = Number(writing.targetIndex);
+            const messages = (this.view.conversation && this.view.conversation.messages) || [];
+            return messages.some((row) => row.index === at) ? at : null;
         };
 
         /** ‹ n/m › beside a message when there is more than one way it goes: a reply's
          *  versions -- Retry keeps the one it replaced, a Count writes several -- and the
          *  threads of its family that part from this one here (2026-12-17: "a way to
          *  navigate branches ... Even though they are really different threads, i am
-         *  navigating them in one page"). Never on a reply being written. A turn shows
+         *  navigating them in one page"). A reply being written again is the last of them,
+         *  and the ones before it a turn away while it is written. A turn shows
          *  that version, or that thread from here on; a swipe on the message's words does
          *  the same (``wireSwipe``). */
         Plus.prototype.paintVersions = function (node, row) {
@@ -7712,6 +7944,21 @@
          *  it, and ``branch`` a version that later messages here do not follow. A thread
          *  whose branches are not read has the versions of the message alone. */
         Plus.prototype.waysOf = function (row) {
+            const live = !!row && row.index === this.liveWay();
+            const back = row && this.turned && this.turned.index === row.index ? this.turned.version : null;
+            if (!row || (!live && back === null && !row.provisional)) return this.savedWays(row);
+            // As the thread holds it: one carried on is written over the version it shows.
+            const saved = ((this.view.conversation && this.view.conversation.messages) || [])
+                .find((one) => one.index === row.index);
+            if (!live && back === null) return this.savedWays(saved);
+            const ways = this.savedWays(saved).map((way) => Object.assign({}, way, {branch: false,
+                here: back !== null && !way.thread && way.own === back}));
+            return live ? ways.concat([{own: null, version: null, thread: "", here: back === null, live: true,
+                                        branch: false}]) : ways;
+        };
+
+        /** Those of a message the thread holds (`waysOf`). */
+        Plus.prototype.savedWays = function (row) {
             if (!row || row.provisional) return [];
             const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
             const last = messages.length ? messages[messages.length - 1].index : -1;
@@ -7743,6 +7990,19 @@
             if (!way || way.here) return Promise.resolve(false);
             const selection = (this.view && this.view.selection) || {};
             const character = String(selection.character || "");
+            const writing = this.writingNow(this.view);
+            if (way.live || (writing && !way.thread && Number(writing.targetIndex) === row.index)) {
+                // The reply's own versions while it is written again: turned to here alone,
+                // for the thread cannot change until it has ended.
+                const saved = (this.view.conversation.messages || []).find((one) => one.index === row.index);
+                const carried = writing && writing.targetKind === "in_place" && saved
+                    && Number(saved.active) === way.own;
+                this.turned = way.live || carried ? null : {key: viewKey(this.view), index: row.index, version: way.own};
+                this.holdForkInPlace(row);
+                this.render(this.view);
+                return Promise.resolve(true);
+            }
+            this.turned = null;
             if (way.thread) {
                 this.plusThreads.add(way.thread);
                 keep(ROOM_THREAD_KEY + character, way.thread);
@@ -7809,11 +8069,7 @@
             words.style.touchAction = "pan-y";
             let start = null;
             const room = this;
-            const rowOf = () => {
-                const index = Number(words.dataset.swipeIndex);
-                const messages = (room.view && room.view.conversation && room.view.conversation.messages) || [];
-                return messages.find((one) => Number(one.index) === index) || null;
-            };
+            const rowOf = () => room.rowAt(Number(words.dataset.swipeIndex));
             const settle = (offset, animate) => {
                 words.style.transition = animate ? "transform 160ms ease-out, opacity 160ms ease-out" : "none";
                 words.style.transform = offset ? "translateX(" + offset + "px)" : "";
@@ -8217,7 +8473,8 @@
             }
             const loraWord = loraMatches(found.query, [], loraFiles.fallback).concat(
                 deepMatches(found.query), tokenMatches(found.query),
-                loraCompare() ? loraCompare().wordRow(found.query) : []);
+                loraCompare() ? loraCompare().wordRow(found.query) : [],
+                boxEditor() ? boxEditor().wordRow(found.query) : []);
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
             // The manager opens under the editor's dialog: it is the composer's alone.
             const manage = naming && !box.editing && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
@@ -8246,18 +8503,22 @@
          *  names already. False for a word the list has nothing for, which is another
          *  tool's. */
         Plus.prototype.compareAt = function (box, found, text, again) {
-            const compare = loraCompare();
+            // @bbox's list is drawn the same way, of the pictures that have boxes.
+            const editor = boxEditor();
+            const boxes = !!(editor && editor.opening(text));
+            const compare = boxes ? editor : loraCompare();
             // The word itself, being typed or changed, is the list's own row.
             if (found.query && compare.wordRow(found.query).length) return false;
             const tokens = this.uploadTokens(box);
             const held = box.editing ? pictureRefs(box.editing)
                 : this.cards ? this.cards.attachedRefs().filter((ref) => !ref.thread) : [];
-            const key = compareKeyOf(this.view, text, found.start, tokens, held);
+            const key = compareKeyOf(this.view, text, found.start, tokens, held) + (boxes ? " " : "");
             if (compareFiles.key !== key || Date.now() - compareFiles.at >= CATALOG_FRESH_MS) {
-                loadCompare(this.view, key, tokens, held).then(again).catch(() => null);
+                loadCompare(this.view, key, tokens, held, boxes).then(again).catch(() => null);
             }
             if (compareFiles.key !== key) {
-                this.showAt(box, found, [{name: "", kind: "note", label: "Reading what can be compared\u2026"}]);
+                this.showAt(box, found, [{name: "", kind: "note", label: boxes
+                    ? "Reading which pictures have boxes\u2026" : "Reading what can be compared\u2026"}]);
                 return true;
             }
             if (compareFiles.error) {
@@ -8265,14 +8526,15 @@
                 return true;
             }
             // Two are named already: there is nothing more to add.
-            if (compareFiles.found.full) {
+            if (compareFiles.found.full || (compareFiles.found.picture && compareFiles.found.macro)) {
                 this.closeAt(box);
                 return true;
             }
             const rows = compare.offeredRows(found.query, compareFiles.found);
             if (!rows.length) {
                 if (found.query) return false;
-                rows.push({name: "", kind: "note", label: compareFiles.found.with
+                rows.push({name: "", kind: "note", label: boxes ? "No picture here was made from boxes yet."
+                    : compareFiles.found.with
                     ? "Nothing else here is " + compareFiles.found.label + "."
                     : "You have no macro of Forge's yet: press Macros\u2026 to make one."});
             }
@@ -9194,7 +9456,8 @@
         "  border-radius: var(--radius-sm, 6px); border: 1px solid var(--border-color-primary, rgba(127, 127, 127, 0.35));",
         "  background: var(--background-fill-primary, rgba(127, 127, 127, 0.9)); color: var(--body-text-color, inherit); }",
         "@media (prefers-reduced-motion: reduce) { .strip-handle { transition: none; } }",
-    ].join("\n") + "\n" + ((NS.loraCompare && NS.loraCompare.STYLE) || "");
+    ].join("\n") + "\n" + ((NS.loraCompare && NS.loraCompare.STYLE) || "")
+        + "\n" + ((NS.boxEditor && NS.boxEditor.STYLE) || "");
 
     // -- the full-screen viewer's style: in its own shadow root ------------------------------ //
 

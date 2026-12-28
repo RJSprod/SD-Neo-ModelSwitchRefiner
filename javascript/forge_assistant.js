@@ -8839,6 +8839,15 @@
         jump.textContent = view && view.unread ? "New response" : "Jump to latest";
     };
 
+    /** A message's words, drawn only when they are other words than it shows: drawn again
+     *  with every piece of a reply being written, the word under a finger was gone before
+     *  the tap ended, and no message's tap was heard while one was (2026-12-28). */
+    function wordsInto(node, words) {
+        if (node.drawnWords === words) return;
+        node.drawnWords = words;
+        node.innerHTML = drawWords(words);
+    }
+
     Shell.prototype.bubble = function (row, view) {
         const node = element("article", "forge-assistant-bubble forge-assistant-"
             + (row.role === "assistant" ? "reply" : "mine"));
@@ -8847,7 +8856,7 @@
         const thinking = thinkingFold(row);
         if (thinking) node.appendChild(thinking);
         const text = element("div", "forge-assistant-text");
-        text.innerHTML = drawWords(this.wordsOf(row));
+        wordsInto(text, this.wordsOf(row));
         node.appendChild(text);
         const saw = this.sawFold(row);
         if (saw) node.appendChild(saw);
@@ -8941,7 +8950,7 @@
             const made = thinkingFold(row);
             if (made) node.insertBefore(made, text || node.firstChild);
         }
-        if (text) text.innerHTML = drawWords(this.wordsOf(row));
+        if (text) wordsInto(text, this.wordsOf(row));
         this.keepSaw(node, row, text);
         node.classList.toggle("forge-assistant-provisional", !!row.provisional);
     };

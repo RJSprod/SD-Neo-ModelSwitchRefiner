@@ -40,7 +40,7 @@ WINDOW = 50
 TOOL_WORDS = ("deepvision", "wildcard", "forge", "object", "token")
 """First parts that are tools of their own, not your macros'."""
 MEDIA_WORDS = ("image", "video")
-TOOL_NAMES = ("lora.compare",)
+TOOL_NAMES = ("lora.compare", "bbox")
 """Tools named whole: a macro of yours may be called ``lora.`` something else."""
 
 # An @ name: dotted parts, a part either a word or a quoted name with spaces (a LoRA's, an

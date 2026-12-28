@@ -584,7 +584,7 @@ def _logged(name) -> str:
 def describe(job: dict) -> dict:
     """A job as a page may see it: no file, no path, no WanGP job id."""
     shown = {key: copy.deepcopy(value) for key, value in job.items()
-             if key not in ("wangp_job", "character", "thread_id")}
+             if key not in ("wangp_job", "character", "thread_id", "boxes")}
     shown["state_text"] = STATE_TEXT.get(job.get("state"), "")
     shown["over"] = job.get("state") in OVER
     shown["lane"] = _lane_of(job)
@@ -1700,7 +1700,8 @@ def wrote(job: dict) -> str:
     return WROTE_REFINE if job.get("chosen") or not str(job.get("draft") or "").strip() else WROTE_REPLY
 
 
-def again(job_id: str, reroll: bool = False, thread: str = "", keep_seed: bool = False) -> dict:
+def again(job_id: str, reroll: bool = False, thread: str = "", keep_seed: bool = False,
+          source: dict | None = None) -> dict:
     """Run a job's call once more: a new job on the same reply, with the prompt the
     last one ran (or its draft, written again, when it never got one).
 
@@ -1723,7 +1724,10 @@ def again(job_id: str, reroll: bool = False, thread: str = "", keep_seed: bool =
     generation ... the retry is not using my input image").
 
     ``keep_seed``: at the seed the last one ran at, for a run whose LoRAs you chose
-    (:mod:`mc_plus_compare`), so what is different is the LoRAs."""
+    (:mod:`mc_plus_compare`), so what is different is the LoRAs.
+
+    ``source``: another prompt for it, as :func:`add_run` takes one -- the boxes you moved
+    (:mod:`mc_plus_boxes`)."""
     import mc_llm_conversation_service as service
     from mc_llm_conversation_store import Receipt, StoreRefusal, ThreadBusy, transaction
 
@@ -1756,13 +1760,16 @@ def again(job_id: str, reroll: bool = False, thread: str = "", keep_seed: bool =
     if keep_seed and _is_seed(old.get("seed")):
         fresh["seed_kept"] = old["seed"]
     fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "",
-                  "note": " ".join(part for part in (CHOSEN_LORAS if keep_seed else "",
+                  "note": " ".join(part for part in ((source or {}).get("note")
+                                                     or (CHOSEN_LORAS if keep_seed else ""),
                                                      old.get("worked_from") or "",
                                                      mc_plus.batch_note(_key(old), record) if record else "")
                                    if part),
                   "created": time.time(), "started": 0.0, "finished": 0.0, "task": "",
                   "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1,
                   "progress": None, "reroll": None, "wrote": wrote(old)})
+    if source is not None:
+        _given_prompt(fresh, source)
     if reroll:
         fresh.update({"prompt": "", "refine": True, "reroll": {"how": wrote(old), "of": old["id"]},
                       "pass_wait": True})
@@ -1904,12 +1911,26 @@ def named_inputs(job: dict) -> dict:
     return found
 
 
+def _given_prompt(job: dict, source: dict) -> None:
+    """``job`` given ``source``'s prompt, in place: as it is, or -- ``source["boxes"]`` --
+    once the model has written what is missing of it (:func:`mc_plus_boxes.write_prompt`)."""
+    written_first = source.get("boxes")
+    job.pop("boxes", None)
+    job.update(prompt="" if written_first else str(source.get("prompt") or "")[:MAX_PROMPT],
+               refine=bool(written_first), wrote=WROTE_REPLY, fixed=False,
+               bbox=bool(source.get("bbox")))
+    if written_first:
+        job["boxes"] = copy.deepcopy(written_first)
+    if _is_seed(source.get("seed")):
+        job["seed_kept"] = int(source["seed"])
+
+
 def add_run(key, record: dict, index: int, source: dict) -> dict:
     """A run of ``record`` put in the reply at ``index``, which made none of it yet: its call
     written at the reply's end, as the model would have written it, and run
     (:mod:`mc_plus_compare`'s Apply & run). ``source``: what to run -- ``prompt``,
     ``inputs``, ``changes``, ``seed``, and the ``wildcards``, ``given`` and ``bbox`` it was
-    first run with. Raises :class:`Refused`."""
+    first run with; ``note``, what its card says; ``boxes`` (:func:`_given_prompt`). Raises :class:`Refused`."""
     import mc_llm_conversation_service as service
     import mc_llm_thinking
     from mc_llm_conversation_store import Receipt, StoreRefusal, ThreadBusy, transaction
@@ -1920,7 +1941,8 @@ def add_run(key, record: dict, index: int, source: dict) -> dict:
 
     _load()
     prompt = str(source.get("prompt") or "").strip()[:MAX_PROMPT]
-    fixed = record["prompt"]["mode"] == macros.FIXED
+    # Boxes moved by hand run in place of a fixed prompt too.
+    fixed = record["prompt"]["mode"] == macros.FIXED and not source.get("bbox_moved")
     changes = {name: value for name, value in _allowed(record, source.get("changes")).items()
                if name != "seed"}
     inputs = dict(source.get("inputs") or {}) if macros.takes_pictures(record) else {}
@@ -1951,11 +1973,12 @@ def add_run(key, record: dict, index: int, source: dict) -> dict:
         context = _context(named=(record["name"],), given=source.get("given") or "",
                            wildcards=source.get("wildcards"), bbox=bool(source.get("bbox")))
         job = _job_for_call(key, call, job_id, step, ids, context, time.time())
-        if job["state"] == QUEUED and not job.get("fixed"):
-            job.update(prompt=prompt, refine=False, wrote=WROTE_REPLY)
-        if _is_seed(source.get("seed")):
+        if job["state"] == QUEUED and not fixed:
+            _given_prompt(job, dict(source, prompt=prompt))
+        elif _is_seed(source.get("seed")):
             job["seed_kept"] = int(source["seed"])
-        job["note"] = " ".join(part for part in (CHOSEN_LORAS, job.get("note") or "") if part)
+        job["note"] = " ".join(part for part in (source.get("note") or CHOSEN_LORAS,
+                                                 job.get("note") or "") if part)
         reasoning = mc_llm_thinking.reasoning_for(conversation, text)
         message.versions[message.active] = changed
         mc_plus.keep_jobs(conversation, changed, [job_id], replace=text)
@@ -1977,8 +2000,8 @@ def add_run(key, record: dict, index: int, source: dict) -> dict:
         _jobs[job_id] = job
         _save_locked()
     service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
-    logger.info("Model Chain: Conversation+ job for @%s run with the LoRAs chosen for it",
-                _logged(record["name"]))
+    logger.info("Model Chain: Conversation+ job for @%s run with %s", _logged(record["name"]),
+                "the boxes you moved" if source.get("bbox_moved") else "the LoRAs chosen for it")
     _say_failure(job)
     _wake()
     return describe(job)
@@ -2314,8 +2337,8 @@ def _pictures_before(key, conversation, reply) -> list:
 
         messages = list(getattr(conversation, "messages", None) or ())
         at = next(index for index, message in enumerate(messages) if message is reply)
-        if at and getattr(messages[at - 1], "compare", None):
-            # Pictures it named to compare the LoRAs of, not to edit.
+        if at and (getattr(messages[at - 1], "compare", None) or getattr(messages[at - 1], "boxes", None)):
+            # Pictures it named to compare the LoRAs of, or to open the boxes of, not to edit.
             return []
         return ops._your_pictures(key, messages[:at])
     except Exception:
@@ -3296,6 +3319,16 @@ def clean_prompt(text: str, one_line: bool) -> str:
 def _refine(job: dict, record: dict, token):
     """``(prompt, note)``: the final prompt the model writes from its draft with the
     macro's guide, or the draft and why it ran as written."""
+    if job.get("boxes"):
+        # A picture's boxes changed by hand, a new one among them (mc_plus_boxes).
+        import mc_plus_boxes
+
+        try:
+            prompt = mc_plus_boxes.write_prompt(job, record, token or _model_token())
+        except mc_plus_boxes.BoxesRefused as said:
+            raise Refused(str(said))
+        job.pop("boxes", None)
+        return prompt, ""
     import mc_plus
     import mc_llm_conversation_ops as ops
     import mc_llm_sessions as sessions
@@ -3320,6 +3353,12 @@ def _refine(job: dict, record: dict, token):
     if job.get("yours"):
         raise Refused(NOT_YOUR_WORDS.format(why=note.rstrip(".")))
     return draft, note
+
+
+def _model_token():
+    import mc_llm_sessions as sessions
+
+    return sessions.Cancellation()
 
 
 def _reply_of(job: dict) -> str:

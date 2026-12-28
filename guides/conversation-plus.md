@@ -571,6 +571,24 @@ Send `@lora.compare @moss.photo @image.7` to see two sets of LoRAs side by side.
   add or remove its LoRAs there.
 - WanGP macros can't be compared yet.
 
+## Moving the boxes a picture was made from
+
+Send `@bbox @image.7` to see the boxes that picture was made from, drawn over it.
+
+- It works for a picture made with **BBox** on. Name a macro too, and that macro runs
+  them. Name neither, and your newest such picture opens.
+- Press a box to choose it. Drag it to move it, or its corners to size it.
+- A person moves with their parts. Press again to choose one part. **Ungroup** lets
+  them move one by one.
+- **Group** and **Lock** are for moving things here. They never change the prompt.
+- **New box**, then drag where it goes. Say what goes in it, then press **Write it**.
+  The model writes a description like the others.
+- A new box needs your words. Nothing can be made until it has them.
+- **Apply & generate** makes the picture again with these boxes, at the same seed.
+- **Apply** keeps them, and your next message works from them.
+- **Put them back** gives you the boxes the picture was made from.
+- **Full view** opens it large. What you changed is the same in both.
+
 ## Saving a run into a macro
 
 Send `@krea.photo.update` alone to save its last run here into it.
@@ -683,6 +701,8 @@ alone: it saves a new macro of yours, and nothing goes to the model.
   to see where it branches from, then **Go to this message**. The number beside
   **‹ ›** opens it too.
 - **Delete this branch** removes one way and leaves the others.
+- All of this works while a reply is being written. You can look at another thread,
+  and the reply goes on. Retry, Edit and Delete stop it first and keep its words.
 - Typing **@** works in an edit too: your macros, LoRAs, files and pictures.
 
 ## How your character writes

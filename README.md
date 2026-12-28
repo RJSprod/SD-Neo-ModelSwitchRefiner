@@ -5872,6 +5872,36 @@ its LoRAs and the macro that made it; any other picture is the LoRAs in its own 
   WanGP macro, whose LoRAs can have a strength for each step; a video; a picture with no
   settings; `@forge.lora` in the same message.
 
+**@bbox** (2026-12-28: "Just like compare ... if that image was made with a box prompt, I can
+visualize and directly move around the box"). `@bbox @image.7` opens the boxes that picture
+was made from under the reply, drawn over the picture. It takes a picture of the
+conversation, one attached with its settings in its file, or `@image.7.info` and
+`@object.info`'s names; alone, it opens the newest picture here made from boxes. A macro named
+beside it runs them, else the picture's own: Krea 2's New image and edit macros, MOSS-Image's
+New image and MOSS Ref. The reply never runs a macro, and a message of names alone is answered
+without the model.
+
+- **Moving.** Each thing has a colour, a person and their parts one between them. Press a box
+  to choose it, drag it or its corners; the arrow keys move it, Delete removes it, Ctrl+Z
+  undoes. A person moves with their parts, and a second press takes the one under it.
+- **Group and Lock** are the editor's ("I don't think it needs to impact the prompt if I
+  group"): grouped boxes move and size as one, a locked one stays and lets presses through.
+  Neither is ever in the prompt.
+- **A new box** always asks what goes in it ("I would like to have to provide an input prompt
+  for every new bbox I draw"): **New box**, a drag, **Thing**, **Person** or **Text**, and
+  your words. **Write it** has the model write the box's own description, in the detail and
+  style of the others, which takes the place of your words in the prompt; a new person gets
+  boxes for their parts where the others have them. Without your words nothing can be applied
+  or made, and if the model cannot write it nothing is made and your words stay.
+- **Apply & generate** makes the picture in this reply, at its seed and size, from the new
+  prompt; what was not written yet is written first, and the picture's own description is
+  written again where boxes came, went or moved far, unless you changed it. **Apply** keeps
+  the boxes for your next message, once. **Put them back** is the picture's own boxes again,
+  and **Original** and **Newest** turn what lies under them.
+- **Full view** opens the editor on the pop-over the menus use, the same boxes and changes in
+  both. It is in the room, the Forge Assistant's panel and the WanGP studio
+  ([docs/28 §121](docs/28-conversation-plus.md)).
+
 **The Lora Viewer in a conversation** (2026-12-22: "bring over the Laura viewer from the
 text to image page. so I can directly edit or add LoRa while still in the conversation+
 mode"). **LoRAs** on a finished Forge card, and **LoRAs 3** on the top bar -- the pinned
@@ -6415,6 +6445,16 @@ every message after yours; to delete them, press **Delete from here**. The conve
 stays on screen all the way to the new branch, on a slow connection too: a branch this page
 has not read is drawn from what is already on it until it has (`Store.moveTo`)
 ([docs/28 §116](docs/28-conversation-plus.md)).
+
+**While a reply is being written** (2026-12-28: "when LLM is replying I can't navigate the
+threads branch or see actions by tapping the reply component. I know it's live, but I need it
+to still work in all scenario"). A tap on any message shows its actions, the reply being
+written included. Another thread, a new one, **Branches**, and **Branch** on an earlier message
+stop nothing, and the reply goes on. **‹ ›** beside a reply being written again turns to the
+versions before it, the one being written last; the one you turned to stays as the reply ends,
+and is then the thread's. **Retry**, **Continue**, **Edit**'s Send again and the deletes change
+the thread, so the reply being written is stopped first, its words kept
+([docs/28 §122](docs/28-conversation-plus.md)).
 
 **Branches** (2026-12-25: "need a way to navigate all of these internal to thread branches.
 I can think of there being a special tree / branch layout I can trigger to see all the
@@ -12343,6 +12383,7 @@ javascript/model_chain_lora_details.js  the LoRA dialog's chips, clipboard, card
 javascript/model_chain_lora_viewer.js   the LoRA viewer: the Lora Viewer button under the Prompt and the dialog
 javascript/forge_assistant_strengths.js A WanGP macro's LoRA strengths, edited by phase and step
 javascript/forge_assistant_compare.js   @lora.compare's panel under a reply, and the viewer on a macro's LoRAs
+javascript/forge_assistant_boxes.js     @bbox's editor under a reply and on the pop-over
 javascript/model_chain_settings_manager.js   the settings under the prompts as accordions, and the Settings Manager
 javascript/model_chain_columns.js     Txt2Img's and Img2Img's two columns swapped by a double tap on Forge's divider
 javascript/mc_wildcards.js            the wildcards folder's manager, in Settings and on the pop-over
