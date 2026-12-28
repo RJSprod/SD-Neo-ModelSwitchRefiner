@@ -562,7 +562,7 @@ Normal, 30 steps and CFG 4, and a sentence saying what to change and what to kee
 
 **How to prompt it.** It makes a new picture while looking at the reference; it does not edit
 the reference. "Change her pose, keep everything else" gives the reference back with little but
-the face changed. Write the finished picture as short tags instead, and leave the person's
+the face changed, or, with the newest adapter, a new pose somewhere else. Write the finished picture as short tags instead, and leave the person's
 face, hair and clothes out: `solo, full body, sitting on a skateboard, leaning forward, playful
 grin, looking at viewer, sunlit skatepark, bright daylight`
 ([docs/31 §8](docs/31-moss-ref-fast.md) shows what each kind of prompt gave).

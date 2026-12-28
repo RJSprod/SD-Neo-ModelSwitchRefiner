@@ -175,3 +175,15 @@ Heun, Linear Quadratic, 30 steps and CFG 5. The author asks for Base, not SFT.
 
 So the size starts at 1, and neither it nor the adapter is kept in Forge's UI config, which
 would have held an older install to its first values.
+
+Both adapters were then run through `mc_moss_ref` on Forge's own MOSS-Image Base (bf16, on a
+processor) with those settings, at 448 x 576 and one seed, from one 768 x 1024 picture of a
+woman in a yellow raincoat, a striped sweater and green boots:
+
+| Prompt | First adapter, size 0.5 | Newest, 0.5 | Newest, 1 |
+| --- | --- | --- | --- |
+| Tags, on a park bench with a mug | Person and outfit kept, a stripe lost, the mug not held | Kept, every stripe, the mug held | The same, the face a little nearer |
+| "Change her pose so she is sitting on a park bench ... Keep everything else the same" | A bench in the reference's own studio, a stiff pose | not run | A natural pose, the place changed to a park |
+
+So the newest follows a prompt better, an edit's wording too, and still edits nothing: what was
+to stay the same did not. One seed each: a look, not a measurement.
