@@ -76,8 +76,9 @@ ADAPTER_ID = "mc-moss-ref-adapter"
 INFOTEXT = {"adapter": "MOSS Ref adapter", "strength": "MOSS Ref strength",
             "size": "MOSS Ref size", "end": "MOSS Ref end", "negative": "MOSS Ref negative"}
 
-STRENGTH, SIZE, END = 1.0, 0.5, 1.0
-"""The node's own defaults."""
+STRENGTH, SIZE, END = 1.0, 1.0, 1.0
+"""What the author made their newest adapter's samples with, every one; the node itself still
+starts the size at 0.5, which the first adapter's were made with (docs/31 §9)."""
 
 ACTIVE = "_mc_moss_ref"
 """Set on a generation this is on for: its :class:`Session`."""

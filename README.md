@@ -550,7 +550,7 @@ Without the turbo LoRA it needs more steps, and CFG 4 kept the person in our own
 | --- | --- |
 | **Adapter** | The file. ↻ lists them again. |
 | **Reference strength** | 1 is the author's. 0 is the model alone. |
-| **Reference size (megapixels)** | The most the picture is read at, 0.5 to start. Larger keeps more detail and takes more VRAM. |
+| **Reference size (megapixels)** | The most the picture is read at: 1, as in the author's newest samples. Smaller takes less VRAM: about 2 GB at 1, 1 GB at 0.5. |
 | **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
 | **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
 

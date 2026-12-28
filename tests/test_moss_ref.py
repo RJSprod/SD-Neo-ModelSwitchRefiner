@@ -253,7 +253,9 @@ class TestTheScript:
         assert made_.show(True) is False and made_.show(False) == sys.modules["modules.scripts"].AlwaysVisible
         controls = made_.ui(False)
         assert [control.elem_id for control in controls][:2] == [ref.ACCORDION_ID, ref.ADAPTER_ID]
-        assert (controls[0].value, controls[2].value, controls[3].value, controls[4].value) == (False, 1.0, 0.5, 1.0)
+        assert (controls[0].value, controls[2].value, controls[3].value, controls[4].value) == (False, 1.0, 1.0, 1.0)
+        # Forge keeps no first value of these two, so a newer adapter's reach an older install.
+        assert controls[1].do_not_save_to_config is True and controls[3].do_not_save_to_config is True
         fields = dict((id(control), name) for control, name in made_.infotext_fields)
         switch = fields[id(controls[0])]
         assert switch({"MOSS Ref adapter": "a"}) is True and switch({}) is False
