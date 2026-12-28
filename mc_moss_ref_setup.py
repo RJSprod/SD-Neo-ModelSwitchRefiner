@@ -39,11 +39,12 @@ SECTION = ("model_chain_moss_ref", "Model Chain: MOSS Ref Fast")
 OPT_SETUP = "model_chain_moss_ref_setup"
 PREFIX = "/model-chain/moss-ref"
 SOURCE = "https://huggingface.co/dawn6666/ComfyUI-MOSS-Ref-Fast"
-REVISION = "8b0b307d6b91344b7f539a8008196289352b859a"
-FILE = "moss_ref_fast_v2_r64_ep02_best_step006500_loss43969.safetensors"
-SIZE = 429_612_104
-SHA256 = "d5d4715efbfca20bd3ed56f358a2bcf2bd73f1f8a2c08fd8d8f7174cf49ba56b"
-"""The adapter as the author's page listed it on 2026-12-22."""
+REVISION = "be25ed41fd3c617076ed3c50d17200984de4889c"
+FILE = "moss_ref_fast_v2_r64_ep11_best_step044810_loss43050.safetensors"
+SIZE = 429_612_112
+SHA256 = "34e758b28cbdb4389b3ac50d31ff9f14f21133fd0193a3a9ba1c17b7acf1ef4c"
+"""The newest adapter on the author's page on 2026-12-28. Until then this was their first,
+of 6,500 training steps; this one has 44,810."""
 SPARE = 256 * 1024 * 1024
 
 IDLE, RUNNING, FAILED = "idle", "running", "failed"
@@ -77,7 +78,8 @@ def component():
 
 
 def status() -> dict:
-    """What the row shows."""
+    """What the row shows. ``newest`` is whether the file it downloads is among those found: an
+    older one is no reason to stop offering it."""
     try:
         found = list(mc_moss_ref.adapters())
     except Exception:
@@ -85,7 +87,7 @@ def status() -> dict:
         found = []
     with _lock:
         now = {key: _now[key] for key in ("state", "done", "message")}
-    return {"ok": True, "installed": bool(found), "adapters": found, "total": SIZE,
+    return {"ok": True, "installed": bool(found), "newest": FILE in found, "adapters": found, "total": SIZE,
             "source": SOURCE, **now}
 
 

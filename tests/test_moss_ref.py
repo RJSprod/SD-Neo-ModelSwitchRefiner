@@ -290,6 +290,16 @@ class TestTheDownload:
         assert setup.status()["installed"] is False
         found = self.fetched(monkeypatch, work)
         assert (found["state"], found["installed"], found["adapters"]) == ("idle", True, [setup.FILE])
+        assert found["newest"] is True
+
+    def test_an_older_adapter_does_not_pass_for_the_one_it_downloads(self, folders):
+        older = "moss_ref_fast_v2_r64_ep02_best_step006500_loss43969.safetensors"
+        written(folders.own, older)
+        found = setup.status()
+        assert (found["installed"], found["newest"]) == (True, False)
+        # And the newer one, once here, is the accordion's own choice.
+        written(folders.own, setup.FILE)
+        assert list(ref.adapters()) == [setup.FILE, older]
 
     def test_cancel_stops_it_and_says_it_goes_on_later(self, folders, monkeypatch):
         def work(component, destination, tick):
