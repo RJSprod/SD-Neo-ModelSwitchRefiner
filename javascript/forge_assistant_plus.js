@@ -2040,7 +2040,7 @@
         // times it has (a press counts them as it goes down), and a glide's frame (`flick`).
         this.wheeling = null;
         this.openedAt = 0;
-        this.quick = !!(from && from.quick);
+        this.quick = (from && from.quick) || null;
         this.wheeledAt = 0;
         this.wheels = 0;
         this.glide = 0;
@@ -2416,9 +2416,11 @@
         // One that came with the wheel -- a remote's fingers landing or lifting as they
         // scroll -- is none: it would move to another, or leave, under the zoom.
         if (this.justWheeled(DOUBLE_TAP_MS)) return;
-        // The second tap of the pair whose first opened it (`quick`): said DOUBLE_TAP_MS
-        // after it landed.
-        if (this.quick && Date.now() - this.openedAt < 2 * DOUBLE_TAP_MS) return;
+        // The second tap of the pair whose first opened it (`quick`, where that landed): in
+        // the same place, and said DOUBLE_TAP_MS after it landed. One anywhere else is its
+        // zone's, however soon.
+        if (this.quick && Date.now() - this.openedAt < 2 * DOUBLE_TAP_MS
+            && Math.hypot(event.clientX - this.quick.x, event.clientY - this.quick.y) <= DOUBLE_TAP_PX) return;
         if (!this.video) {
             this.zoneTap(event);
             return;
@@ -11118,12 +11120,13 @@
                 video.addEventListener("play", onePlays);
             },
         });
-        const full = () => {
+        const full = (event) => {
             film.rest();
             // Its video goes on full screen from where it is, and waits in its tile.
             return openViewer(film.video() || still, {list, load: (url) => store.picture(url), url: item.url,
                                                       look: (url) => viewOf(store, url, true),
-                                                      quick: !playable});
+                                                      quick: !playable && event ? {x: event.clientX, y: event.clientY}
+                                                          : null});
         };
         onTaps(tile, {single: playable ? film.toggle : full, double: full, quick: !playable,
                       ready: () => {
