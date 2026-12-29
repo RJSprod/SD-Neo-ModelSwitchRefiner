@@ -80,8 +80,8 @@ copied, and its weights are not in this repository.
 
 ## 5. The controls (`scripts/model_chain_moss_ref.py`)
 
-Txt2Img alone, beside ImageStitch: the switch, **Adapter**, **Reference strength** (1),
-**Reference size (megapixels)** (1; the picture keeps its shape and is never enlarged),
+Txt2Img alone, beside ImageStitch: the switch, **Adapter**, **Adapter influence** (1, §10),
+**Reference size (megapixels)** (1; the picture keeps its shape and is reduced or enlarged to it),
 **Stop reading it after (share of the steps)** (1) and **Negative prompt reads it too (CFG
 above 1)** (off). They are what the author's samples use (§9), and are written into the picture as
 `MOSS Ref adapter`, `strength`, `size`, `end` and `negative`; a paste puts them back, and turns
@@ -187,3 +187,31 @@ woman in a yellow raincoat, a striped sweater and green boots:
 
 So the newest follows a prompt better, an edit's wording too, and still edits nothing: what was
 to stay the same did not. One seed each: a look, not a measurement.
+
+## 10. A small reference, and what strength is (2026-12-29)
+
+"all of my characters come out asian"; "it got her shirt collar but not her face"; "even 0.05,
+it's better than 1"; "at 0 I get an anime result". The user's settings were the author's. Their
+reference was a dim snapshot of a woman looking down.
+
+Run as in §9 at 768 x 1024, one seed, from a made-up snapshot of that kind at 400 x 400:
+
+| Adapter influence | Read at 400 x 400 | Enlarged to 1024 x 1024 |
+| --- | --- | --- |
+| 1 | Another woman, another coat | Skin tone, braids, hoops and jacket; the skin a little light |
+| 0.4 | An Asian woman | The nearest: skin tone, face, braids and jacket |
+| 0.05 | An anime girl | not run |
+
+- **Size.** 400 x 400 is 625 tokens beside the picture's 3,072. It held at 448 x 576 (1,008
+  tokens) and not at 768 x 1024, so a check at a small size proves nothing for the size used.
+  `reference_size` had never enlarged, as the author's node does not. It reads every picture at
+  the size chosen now ("it should resize up or down").
+- **Who it falls back to.** With no reference the same prompt gave an Asian woman on SFT and an
+  anime girl on Base. A stranger of that kind means the reference is not holding.
+- **Strength** scales the adapter on the new picture's tokens and the bias on the reference's
+  keys. The reference itself is always read in full. So it is **Adapter influence**, and 0 reads
+  the reference with no steering, where it had been the switch turned off. 2 gave the user the
+  adapter's own kind of face. It starts at 1 still: 0.4 was nearer from this one picture, and
+  was not tried from a good one.
+- **Base and SFT.** Both held a red-haired woman, a Black woman and a Black man from clear
+  pictures at 448 x 576. SFT's faces drifted more and it swapped one coat for its own.

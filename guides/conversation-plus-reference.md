@@ -232,7 +232,8 @@ A MOSS Ref macro makes a new picture of the character in one reference picture. 
 - With **BBox** on it is called with a layout. The boxes of the person and of their parts say only pose, expression and gaze. Every other thing is described fully. A large box for the person keeps the likeness better.
 - A macro made before 2026-12-22 keeps its older prompt text. **Use system default** in its editor brings this one.
 - MOSS-Image's Reference Method on the Settings page has no part in it.
-- The macro keeps the accordion's settings: the adapter, the strength, the size and the rest.
+- The macro keeps the accordion's settings: the adapter, its influence, the size and the rest.
+- A small picture is enlarged to the size chosen in the accordion before it is read. A clear, bright picture facing the camera keeps the face best. If the face is not kept, take the snapshot again with **Adapter influence** at 0.4.
 - **Retake snapshot** needs the accordion on again:
 
 > @<NAME> makes <KIND>, and with MOSS Ref Fast <STATE> the tab makes something else. Turn it <STATE>, or save the snapshot as a new macro.

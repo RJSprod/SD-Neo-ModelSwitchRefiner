@@ -56,7 +56,7 @@ class ScriptModelChainMossRef(scripts.Script):
                 refresh = ToolButton(value=refresh_symbol, elem_id="mc-moss-ref-refresh",
                                      tooltip="MOSS Ref Fast's adapters: refresh")
             strength = gr.Slider(
-                label="Adapter influence", info="Lower can keep the face better. 0 is the picture alone.",
+                label="Adapter influence", info="Try 0.4 if the face is not kept. Very low can lose the person.",
                 minimum=0.0, maximum=2.0, step=0.05,
                 value=mc_moss_ref.STRENGTH, elem_id="mc-moss-ref-strength")
             size = gr.Slider(
