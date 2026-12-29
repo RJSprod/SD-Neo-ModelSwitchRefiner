@@ -394,6 +394,7 @@
         quick: null,        // the drawer
         networks: null,     // {hosts: {tabname: {host, nav, chrome, strip, controls, pages, page, observer, view, ...}}, open, width, setting, mode, titles, perRow, card}
         infoPanels: new Map(), // Forge's infotext element -> {panel, html}
+        untied: new WeakSet(),  // the section switches parted from their titles
         scroll: null,       // {entries: {tabname: {row, column, results}}, observer, observed, body, frame}
         unload: null,       // the beforeunload handler while asked for
         wired: false,
@@ -2799,6 +2800,34 @@
         }
     }
 
+    // -- a section's switch and its title ------------------------------------------------ //
+    //
+    // "two toggles on each button row for the accordion title: 1. Open / close
+    // accordion 2. On the left, toggle on off if applicable" (2026-12-29). The
+    // stylesheet makes the whole row the title's button and its left end the
+    // switch; this keeps the two apart. Forge's inputAccordion.js ties them:
+    // opening a section switches it on and closing it switches it off, and
+    // switching it opens or closes it -- until the first press on its checkbox,
+    // whose click listener lets go of the tie for good. So each switch is told
+    // of a click that is no press: a plain Event, not a MouseEvent, runs that
+    // listener and changes no checkbox. A pasted picture still sets the switch;
+    // it only leaves the section open or shut as it was. The tie is Forge's own
+    // and cannot be put back, so a theme switched off keeps them apart until
+    // the page is loaded again.
+
+    const SECTION_SWITCHES = "#txt2img_settings .input-accordion, #img2img_settings .input-accordion";
+
+    function rowSwitches() {
+        queryAll(SECTION_SWITCHES).forEach((accordion) => {
+            const box = accordion.visibleCheckbox;
+            if (!box || state.untied.has(box)) return;
+            state.untied.add(box);
+            box.dispatchEvent(new Event("click"));
+            const name = String((box.parentElement && box.parentElement.textContent) || "").trim();
+            if (name && !box.getAttribute("aria-label")) box.setAttribute("aria-label", "Use " + name);
+        });
+    }
+
     // -- the icons --------------------------------------------------------------------- //
 
     function installIcons(config) {
@@ -2910,6 +2939,7 @@
         attempt("install the extra networks drawer", function () { installNetworks(config); });
         attempt("draw the generation info", function () { installInfo(config); });
         attempt("mark the prompt boxes", function () { installPrompts(config); });
+        attempt("part each section's switch from its title", rowSwitches);
         attempt("draw the icons", function () { installIcons(config); });
         attempt("ask before leaving", function () { installConfirm(config); });
         attempt("load the typeface", function () { installFont(config); });

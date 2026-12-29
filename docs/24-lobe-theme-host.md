@@ -1284,3 +1284,41 @@ swap's pixel of margin, and the dock's hidden divider, one track, pixel of margi
 and reading of "beside" -- each fail it; a seventh, the swap's rule for the results
 off while docked, changes nothing (the dock gives the same pixel, and one column has
 no order). Not run on the user's machine or in a Gecko build.
+
+## An accordion's title row, all of it a control (2026-12-29)
+
+Asked, over a screenshot of Txt2Img's settings column on a phone: "you would think
+the entire area in the boarder of a accordion title activates that one, but it
+doesnt! seems like only the narrow strip where text lands can be interacted with!
+... I want these to be touch friendly now, with two toggles on each button row for
+the accordion title 1. Open / close accordion 2. On the left, toggle on off if
+applicable"; and "with other theme stuff", so it is the theme's.
+
+**Why only the strip.** Gradio 4.40 draws an accordion as a padded block holding a
+button (`button.label-wrap`) as tall as its text: 21 px of a row of 45. The padding
+is the block's, which hears nothing.
+
+**What is done** (style.css, *an accordion's title row*). On `#txt2img_settings` and
+`#img2img_settings` the button takes the block's padding, by a negative margin as
+wide, and is at least 48 px tall. The body below it is untouched. Every accordion in
+the two columns, inner ones too, but the pipeline's stage cards, whose two-line
+header is laid out on its own. The switch is Forge's own visible checkbox, stretched
+to the row's height and 64 px wide; what is seen of it, a pill with a hole for its
+knob, is a mask, because a mask takes no press away and a clip does.
+
+**The tie, and letting go of it.** Forge's `inputAccordion.js` ties a section's
+switch to its title: opening switches on, closing switches off, switching opens and
+closes, until the first press on the checkbox, whose click listener clears `linked`
+for good. The flag is a closure's, so `rowSwitches` (model_chain_theme.js) sends each
+checkbox one plain `Event("click")`: the listener runs, and no browser changes a
+checkbox for an event that is no MouseEvent. Once a checkbox. Forge's own
+`inputAccordionChecked`, which a paste runs, then sets the switch and writes the
+value without opening anything. It cannot be tied again without a reload.
+
+Tests: `tests/test_theme_accordion_rows.py` (Chromium: every edge of a row by mouse
+and by finger, the switch's whole end, the two apart, the keyboard, a paste, the
+theme off, applied again). Twelve mutations each fail one. The rows were also pressed
+on a real Gradio 4.40 page with Forge Neo's own script and stylesheet, in Chromium
+and in a Gecko build (Firefox 162's engine), by mouse and by finger. Chromium gives a
+finger just beside the switch, within some 10 px, to the switch. Not run on the
+user's machine.
