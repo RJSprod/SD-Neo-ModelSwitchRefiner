@@ -504,6 +504,7 @@ With **Switch**:
 - It comes back four times as wide and tall, sharp, as a new picture.
 - A picture over 1 megapixel is brought down to that first.
 - It needs one file: Settings → **Model Chain: MOSS Ref Fast**.
+- Settings → **Model Chain: Upscale** says where it runs. A busy card is passed over.
 
 ## Pasting into the box
 

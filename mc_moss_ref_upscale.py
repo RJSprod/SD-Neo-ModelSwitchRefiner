@@ -6,8 +6,8 @@ input image and size down if it has to". A soft reference makes a soft picture (
 Its Detailed model makes the reference four times as large and sharp, and it is resized to the
 Reference size from there (:func:`mc_moss_ref.fitted`).
 
-It runs on the processor, once a picture: the reference's latent is kept, and the card is the
-image model's and the language model's to share.
+Where it runs, and in what order with everything else it is asked for, is
+:mod:`mc_winky_queue`'s: a graphics card with nothing to do, else the processor.
 
 Conversation+'s ``@upscale`` runs it too (:mod:`mc_plus_upscale`).
 
@@ -22,7 +22,6 @@ import importlib.util
 import logging
 import math
 import os
-import time
 from pathlib import Path
 
 logger = logging.getLogger("model_chain")
@@ -55,14 +54,15 @@ def ready() -> bool:
         return False
 
 
-def _network():
+def network(weights: str = ""):
+    """The Detailed model in system RAM, its weights from ``weights``, or from where they are kept."""
     from safetensors.torch import load_file
 
     spec = importlib.util.spec_from_file_location("mc_winkynet", CODE)
     code = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(code)
     net = code.WinkyNet(**NETWORK).fuse()
-    net.load_state_dict(load_file(path()), strict=True)
+    net.load_state_dict(load_file(weights or path()), strict=True)
     return net.eval()
 
 
@@ -80,49 +80,62 @@ def on_white(picture):
     return picture.convert("RGB")
 
 
-def _run(net, picture, tick=None):
-    """``picture`` (RGB) four times as large, a tile at a time, each with some of its
-    neighbours round it that are cut away again. ``tick(done, tiles)`` is called before the
-    first and after each; True from it stops (:class:`Stopped`)."""
-    import numpy as np
+def on_processor():
+    """A maker for :func:`tiled` that runs the network in this process, on the processor."""
+    net = network()
     import torch
+
+    def make(part):
+        with torch.inference_mode():
+            given = torch.from_numpy(part.copy()).permute(2, 0, 1)[None].float() / 255.0
+            return (net(given)[0].clamp(0, 1) * 255).round().byte().permute(1, 2, 0).numpy()
+
+    return make
+
+
+def tiled(make, picture, tick=None):
+    """``picture`` (RGB) four times as large, a tile at a time, each with some of its
+    neighbours round it that are cut away again. ``make`` takes a tile's pixels, height by
+    width by 3, and answers with them four times as large. ``tick(done, tiles)`` is called
+    before the first and after each; True from it stops (:class:`Stopped`)."""
+    import numpy as np
     from PIL import Image
 
     held = np.asarray(picture, dtype=np.uint8)
     height, width = held.shape[:2]
     out = np.empty((height * TIMES, width * TIMES, 3), np.uint8)
-    tiles, done = math.ceil(height / TILE) * math.ceil(width / TILE), 0
+    tiles, done = count(picture.size), 0
 
     def told():
         if tick is not None and tick(done, tiles):
             raise Stopped()
 
     told()
-    with torch.inference_mode():
-        for top in range(0, height, TILE):
-            for left in range(0, width, TILE):
-                bottom, right = min(top + TILE, height), min(left + TILE, width)
-                above, before = max(top - AROUND, 0), max(left - AROUND, 0)
-                part = held[above:min(bottom + AROUND, height), before:min(right + AROUND, width)]
-                given = torch.from_numpy(part.copy()).permute(2, 0, 1)[None].float() / 255.0
-                made = net(given)[0].clamp(0, 1)
-                y, x = (top - above) * TIMES, (left - before) * TIMES
-                made = made[:, y:y + (bottom - top) * TIMES, x:x + (right - left) * TIMES]
-                out[top * TIMES:bottom * TIMES, left * TIMES:right * TIMES] = (
-                    (made * 255).round().byte().permute(1, 2, 0).numpy())
-                done += 1
-                told()
+    for top in range(0, height, TILE):
+        for left in range(0, width, TILE):
+            bottom, right = min(top + TILE, height), min(left + TILE, width)
+            above, before = max(top - AROUND, 0), max(left - AROUND, 0)
+            made = make(held[above:min(bottom + AROUND, height), before:min(right + AROUND, width)])
+            y, x = (top - above) * TIMES, (left - before) * TIMES
+            out[top * TIMES:bottom * TIMES, left * TIMES:right * TIMES] = (
+                made[y:y + (bottom - top) * TIMES, x:x + (right - left) * TIMES])
+            done += 1
+            told()
     return Image.fromarray(out)
 
 
-def enlarged(picture, tick=None):
-    """``picture`` (RGB) four times as large and sharp; raises when it cannot be, and
-    :class:`Stopped` when ``tick`` says to."""
-    began = time.perf_counter()
-    made = _run(_network(), picture, tick)
-    logger.info("Model Chain: WinkyUpscaler 2 made a picture of %dx%d into %dx%d in %.1f s on the "
-                "processor", *picture.size, *made.size, time.perf_counter() - began)
-    return made
+def count(size) -> int:
+    """How many tiles a picture of ``size`` takes."""
+    return math.ceil(size[1] / TILE) * math.ceil(size[0] / TILE)
+
+
+def enlarged(picture, tick=None, *, first=False, on=None):
+    """``picture`` (RGB) four times as large and sharp, on the device and in the order
+    :mod:`mc_winky_queue` says; raises when it cannot be, and :class:`Stopped` when ``tick``
+    says to. ``first``: a generation is waiting for it. ``on(name)`` is told where it runs."""
+    import mc_winky_queue
+
+    return mc_winky_queue.run(picture, tick, first=first, on=on)
 
 
 def sharpened(picture, tick=None):
@@ -130,7 +143,7 @@ def sharpened(picture, tick=None):
     if not ready():
         return picture
     try:
-        return enlarged(picture, tick)
+        return enlarged(picture, tick, first=True)
     except Stopped:
         logger.info("Model Chain: MOSS Ref Fast's sharpening was stopped; the reference is resized "
                     "plainly")

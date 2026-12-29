@@ -1137,6 +1137,14 @@ def _install_hooks() -> None:
                          number)
 
 
+def working() -> bool:
+    """Whether the worker is answering this moment."""
+    if _lock.acquire(blocking=False):
+        _lock.release()
+        return False
+    return True
+
+
 def running() -> bool:
     with _lock:
         return _process is not None and _process.poll() is None
