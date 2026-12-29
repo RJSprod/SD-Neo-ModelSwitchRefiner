@@ -19,10 +19,16 @@ KEPT = "Object.entries(localStorage).filter(([name]) => /plus-viewer-whole/.test
 @pytest.fixture()
 def room(page):
     page.evaluate("localStorage.clear()")
-    page.evaluate("""() => { window.asks = []; const own = Element.prototype.requestFullscreen;
+    page.evaluate("""() => { window.asks = []; let frames = 0; let shownAt = null;
+        const beat = () => { frames += 1; requestAnimationFrame(beat); };
+        requestAnimationFrame(beat);
+        new MutationObserver(() => { shownAt = document.querySelector('.mc-plus-viewer') ? frames : null; })
+            .observe(document.body, {childList: true});
+        const own = Element.prototype.requestFullscreen;
         Element.prototype.requestFullscreen = function (options) {
             const media = this.shadowRoot && this.shadowRoot.querySelector('.media');
-            asks.push(!!(media && media.getAttribute('src') && media.getClientRects().length));
+            // With its picture in it, and a frame drawn since it came.
+            asks.push(!!(media && media.getAttribute('src')) && shownAt !== null && frames > shownAt);
             if (window.refuse) return Promise.reject(new Error("refused"));
             return own.call(this, options); }; }""")
     shown(page, ["j1"], {"j1": run("j1", 1)})
@@ -83,6 +89,7 @@ def test_the_choice_is_kept_and_the_picture_is_drawn_first(room):
     press(room)
     room.wait_for_function(f"document.fullscreenElement === {VIEWER}")
     left(room)
+    room.wait_for_timeout(100)
     room.evaluate("asks.length = 0")
     opened(room)
     room.wait_for_function(f"document.fullscreenElement === {VIEWER}")
