@@ -3987,8 +3987,11 @@ three, but further messages should not. They can only see the notes!"). A thread
 reply to a message sees every picture it carries; after the reply the character is asked,
 on the reply's own wire and held to one note a picture by a JSON schema, to write a note of
 each (*Noting the pictures…*), and from the next message on each picture goes as its note
-in its place. A picture already noted by the character is not asked about again. The notes
-are kept per picture and character (`<LLM data root>/picture-notes/`), grow with what
+in its place. A picture already noted by the character is not asked about again -- but one
+uploaded into another conversation is (2026-12-29: "if I upload an image to a different
+thread, it should have no notes from the previous activities"): it starts with no notes there,
+and keeps those it gets for that conversation and its branches. A picture a macro made keeps its
+notes in every thread. The notes are kept per picture and character (`<LLM data root>/picture-notes/`), grow with what
 `@deepvision` finds, never written over, and are read, edited, cut and deleted from
 **Picture notes…** at the foot of the `@image` list or **Picture notes** in the Conversation
 menu's More. *The last one* and *Every one* are as they were; Setup's *Show the model every
@@ -4122,6 +4125,23 @@ a word count or a prompt's length gets the same counts without the word. They ar
 the conversation's model while it runs and estimated when it does not, and the line says which;
 the picture or video model's own text encoder may count a little differently. `token` is no
 macro's name, and the room's @ list offers it.
+
+**@inspect** (2026-12-29: "that will show me the full notes of that image"; "I want it to be
+visual when I look at it, unless it has to be code"). In a Conversation+ thread it shows, inside
+the reply, everything noted of a picture: the pose drawn over it, its depth and depth map, its 3D
+skeleton to turn, and the boxes of every layout over it -- the ones a macro made it from too --
+then the note whole and each finding with its date, with the text behind each drawing folded
+under it. A drawing tapped takes the whole width. `@inspect.image2` (or `.image.2`, or `.2`, or
+`.video.1`) names one, up to four a message; `@inspect` alone is what the message carries or
+names, else the newest picture. A message of such names alone needs no model; with a question
+beside it the character answers from the notes, and no macro runs in that reply. Pose and depth
+are there once Enhanced deep vision has worked them out. `inspect` is no macro's name.
+
+**Moving between a conversation's versions** (2026-12-29: "switching between sub threads ( from
+retries and send again ) is very slow"). ‹ › and a swipe go to a branch without drawing again what
+the two share, and the branches one step away are read ahead while nothing is being written, six
+at most. **Full screen** (the same day: "very slow to enter and exit") opens and closes without
+Forge's page being laid out again behind it.
 
 **@upscale** (2026-12-29: "I should be able to tell the LLM to upscale an image winky with
 @upscale"). In a Conversation+ thread it makes a picture four times as wide and tall, and sharper,

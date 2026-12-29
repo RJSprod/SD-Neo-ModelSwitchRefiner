@@ -10,9 +10,10 @@ notes for an image should grow in detail as the LLM finds out more."
 So a note belongs to **a picture and a character**, as a video's description does
 (:mod:`mc_llm_video_descriptions`):
 
-* the picture is its record -- ``<character>/<hash>.jpg`` for one you attached, which
-  is the same record wherever the same picture is attached again, or a macro's output
-  (``plus:j...:N``);
+* the picture is its record -- ``<character>/<hash>.jpg`` for one you attached, or a
+  macro's output (``plus:j...:N``). A picture uploaded again into the same conversation, or
+  a branch of it, is the same record; uploaded into another one it is a record of that
+  one's own, with no notes yet (``mc_llm_attachments.store_upload``, 2026-12-29);
 * the character is the one whose conversation the picture was shown in: the note is
   asked under that conversation's system prompt, right after the reply that saw it
   (``mc_llm_conversation_ops._note_pictures``), so it is that character's account.

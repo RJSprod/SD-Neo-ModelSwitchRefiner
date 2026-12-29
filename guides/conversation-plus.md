@@ -443,6 +443,8 @@ With **Switch**:
 - **Picture notes…** at the foot of the `@image` list shows every note. You can
   read, edit or delete one there.
 - A note, and each thing found in a picture, holds up to 5,000 tokens.
+- A picture you upload to a new thread gets new notes. In the same thread, and its branches,
+  it keeps them.
 
 ## Notes of what your macros make
 
@@ -498,6 +500,16 @@ With **Switch**:
   long was the prompt?" and the counts go with your message.
 - The count uses your conversation model's tokenizer. The picture's own model
   may count a little differently.
+
+## Seeing a picture's notes: @inspect
+
+- `@inspect` shows all that is noted of your newest picture, in the reply.
+- `@inspect.image2` shows picture 2. You can name up to 4.
+- The pose, the boxes and the depth are drawn, not written. Tap one to make it larger.
+- Drag the 3D skeleton to turn it. Tap a box in the list to light it alone.
+- With nothing else in your message, the model is not used. Ask a question beside it and the
+  character answers from the notes.
+- **Picture notes…** there lets you change or delete a note.
 
 ## Making a picture larger: @upscale
 

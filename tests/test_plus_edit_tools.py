@@ -185,7 +185,7 @@ def test_a_reply_saved_while_the_thread_is_read_is_in_the_snapshot_one_way_or_th
                             operation_id="op-race"))
     assert writing.wait(10)
 
-    def ended_meanwhile(key):
+    def ended_meanwhile(key, *ahead):
         go.set()
         assert ops.drain(timeout=10)
         return None
@@ -195,7 +195,7 @@ def test_a_reply_saved_while_the_thread_is_read_is_in_the_snapshot_one_way_or_th
     assert found["messages"][-1]["role"] == "user"
     assert found["operation"]["generated_text"] == "Let me see."
     # And the next one holds it, with nothing running.
-    monkeypatch.setattr(service, "_context_of", lambda key: None)
+    monkeypatch.setattr(service, "_context_of", lambda key, *ahead: None)
     found = service.snapshot("Ada", plus.identifier)
     assert found["messages"][-1]["text"] == "Let me see." and found["operation"] is None
 

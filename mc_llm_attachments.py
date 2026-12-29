@@ -138,6 +138,27 @@ def store(picture, character: str) -> str:
     return record
 
 
+def store_upload(picture, character: str, held=(), scope: str = "") -> str:
+    """:func:`store` for a picture uploaded into a conversation: its record.
+
+    A picture's notes are kept by its record, and a record was its bytes' alone, so a
+    picture uploaded into one conversation had the notes written of it in another. One
+    whose record is on disk already and not ``held`` by this conversation -- the records it
+    and its branches show -- is kept under a record of its own, ``scope`` (the family's
+    first thread) in its name, with no note yet (2026-12-29: "if I upload an image to a
+    different thread, it should have no notes from the previous activities"). Uploaded into
+    the same conversation again it is the same picture, notes and all."""
+    from prompt_master.imaging.preprocess import fit_bytes, jpeg_bytes
+
+    raw = bytes(fit_bytes(bytes(picture)) if isinstance(picture, (bytes, bytearray))
+                else jpeg_bytes(picture))
+    known = _place(raw, character)
+    own = "" if _record(known) in set(held) or not known.is_file() else str(scope or "")
+    record = _write(raw, character, own)
+    keep_original(record, picture)
+    return record
+
+
 ORIGINALS_DIRNAME = ".originals"
 """Where each picture is kept as it was attached, beside the copies the folders hold:
 a PNG named by its record (:func:`original_path`), upright and without what its file
@@ -228,9 +249,17 @@ def _bases() -> list:
     return bases
 
 
-def _write(raw: bytes, character: str) -> str:
-    digest = hashlib.sha256(raw).hexdigest()[:NAME_LENGTH]
-    destination = folder(character) / f"{digest}{SUFFIX}"
+def _place(raw: bytes, character: str, scope: str = "") -> Path:
+    """Where ``raw`` is kept: named by its bytes, and by ``scope`` for a conversation's own
+    copy (:func:`store_upload`)."""
+    named = hashlib.sha256(raw)
+    if scope:
+        named.update(f"\n{scope}".encode("utf-8"))
+    return folder(character) / f"{named.hexdigest()[:NAME_LENGTH]}{SUFFIX}"
+
+
+def _write(raw: bytes, character: str, scope: str = "") -> str:
+    destination = _place(raw, character, scope)
     if not destination.is_file():
         destination.parent.mkdir(parents=True, exist_ok=True)
         # Written beside and renamed, so a crash mid-write cannot leave a
@@ -676,4 +705,4 @@ def _escape(text: str) -> str:
 
 __all__ = ["AVATARS_DIRNAME", "DIRNAME", "MISSING", "OPPOSITE", "adopt", "allow", "avatar_root",
            "data_url", "default_avatar", "file_data", "folder", "locate", "markup",
-           "root", "store"]
+           "root", "store", "store_upload"]

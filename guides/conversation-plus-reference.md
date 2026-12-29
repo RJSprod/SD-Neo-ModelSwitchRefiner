@@ -334,7 +334,7 @@ The default guides:
 ### Names
 
 - A name is 1 to 48 characters: lower-case letters, digits, dots, dashes and underscores, starting with a letter or a digit. A typed name is made lower case, and a leading `@` is dropped.
-- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision`, `token`, `lora`, `bbox` or `upscale` as its first part. These words name the conversation's own things.
+- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision`, `token`, `lora`, `bbox`, `upscale` or `inspect` as its first part. These words name the conversation's own things.
 - In a message, a name is read after an `@` that does not stand inside a word or after a dot. Case is ignored, and a full stop after it is not part of it.
 - A name matches a macro of that exact name. It also matches when exactly one macro's name starts with it and a dot: `@moss` means `moss.image` when that is the only macro starting with `moss.`.
 - Two macros may not share a name. Saving under a name you have replaces that macro, once you say so (see *Saving over a macro*).
@@ -1106,11 +1106,11 @@ How many of a thread's pictures go with each message is the thread's **Pictures 
 
 > Noting the pictures…
 
-- A picture it already has a note of, attached again, is not noted again.
+- A picture it already has a note of, attached again in the same conversation, is not noted again.
 - **The last one** sends the thread's newest picture with every message. **Every one** sends every picture in view.
 - Setup's *Show the model every picture* on makes **Every one** the default instead.
 
-A note belongs to the picture and the character: the same picture attached in another thread of the same character has the same note. In a prompt, a note goes in its picture's place, after "`@image.3` was shown here.":
+A note belongs to the picture and the character. A picture uploaded with the paperclip, pasted or dropped into another conversation starts with no note there and gets one of its own, even when the same file was noted in an earlier one. Uploaded again into the same conversation, or a branch of it, it keeps the note it has. A picture a macro made keeps its notes in every thread. In a prompt, a note goes in its picture's place, after "`@image.3` was shown here.":
 
 > What you noted:
 
@@ -1507,6 +1507,26 @@ WORD is the name as written, such as `@image.3`; KIND is image or video, and THI
 - The tokens are counted by the conversation's model while it runs, and estimated when it does not; the line the model reads says which. The picture or video model's own text encoder may count a little differently.
 - A picture or video whose prompt is not kept is said as having none.
 - `token` is no macro's name.
+
+## @inspect: a picture's notes, shown
+
+`@inspect` shows everything noted of a picture, inside the reply. It works only in a Conversation+ thread; anywhere else it is a word.
+
+- `@inspect.image2`, `@inspect.image.2` and `@inspect.2` name a picture, `@inspect.video.1` a video. One message opens up to 4.
+- `@inspect` alone is the picture the message carries or names, else the conversation's newest one.
+- A message of nothing but such names is answered at once, with no reply from the model: "Here is everything I noted of @image.2." With other words in it, the character answers them from the notes. The picture itself is not sent again, and no macro runs in that reply.
+- What is drawn: the pose over the picture, the depth with nearer lighter, the depth map, the 3D skeleton, which turns as it is dragged, and the boxes of every layout over the picture -- the ones a macro made it from, and the ones `@deepvision.layout` noted. Only what has been worked out is there: `@deepvision.pose`, `@deepvision.depth` and `@deepvision.spatial` make the first four, with Enhanced deep vision on.
+- A drawing tapped takes the whole width; tapped again it goes back. In a layout's list, a box pointed at or tapped is the only one lit.
+- Under the drawings: the macro and prompt it was made with, the note whole, and each finding with its date. What is drawn is folded there as text too.
+- **Refresh** reads the notes again. **Picture notes…** opens them all, to change or delete one.
+- Of a video it shows its first frame and what was written down about it.
+- `inspect` is no macro's name.
+
+A message is refused with one of these:
+
+> @inspect shows a picture's notes, and this conversation has no picture yet.
+
+A message that names more than 4 is refused too, in a sentence that says how many it named.
 
 ## @upscale: a picture made larger
 

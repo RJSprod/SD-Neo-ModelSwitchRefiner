@@ -976,7 +976,7 @@ def _edit(envelope: Envelope, conversation) -> dict:
     ask about, and silently re-running the model would be an edit that costs a
     GPU minute nobody asked for.
     """
-    import mc_llm_attachments
+    import mc_llm_media
 
     message = _message(envelope, conversation)
     version = envelope.target_version
@@ -1014,8 +1014,7 @@ def _edit(envelope: Envelope, conversation) -> dict:
             if clip is not None:
                 message.image_path = mc_llm_video.keep(clip, conversation.character)
             else:
-                message.image_path = mc_llm_attachments.store(staged.image,
-                                                              conversation.character)
+                message.image_path = mc_llm_media.keep_upload(staged.image, envelope.conversation, conversation)
         except Exception as exc:
             raise Refused(SAVE_FAILED, f"Could not keep that picture: {exc}")
         message.image = ""
@@ -1647,10 +1646,12 @@ def _plus_of(key: Key, views: list, conversation) -> dict:
                     view["plus_more"] = more
         import mc_plus_boxes
         import mc_plus_compare
+        import mc_plus_inspect
         import mc_plus_tree
 
         mc_plus_compare.with_compares(views, key, conversation)
         mc_plus_boxes.with_boxes(views, key, conversation)
+        mc_plus_inspect.with_inspects(views, key, conversation)
         # Where its family's threads part from it: ‹ n/m › beside a message, and Branches.
         branches = mc_plus_tree.ways(key, conversation)
         ids = [job_id for view in views for job_id in view.get("plus_jobs") or []]
@@ -1682,13 +1683,16 @@ def _stop(envelope: Envelope) -> dict:
 
 
 def snapshot(character: str, thread_id: str, selection_epoch: str = "",
-             cursor: int | None = None) -> dict:
+             cursor: int | None = None, ahead: bool = False) -> dict:
     """The whole displayed truth about one conversation, at one moment.
 
     Read-only, and the *only* way a second window learns what the first one
     did. It carries no filesystem path: an attachment is a name, an availability
     and the serving route the tab already uses, because a browser that is handed
     a path is a browser that can be persuaded to ask for a different one.
+
+    ``ahead``: read before it is looked at (the store's ``readAhead``), so its tokens are
+    estimated and not counted.
     """
     store = chats()
     key = Key(character=character or "", thread_id=thread_id or "")
@@ -1739,7 +1743,7 @@ def snapshot(character: str, thread_id: str, selection_epoch: str = "",
     }
     found["emotions"] = _emotions()
     found["emotion_mode"] = _emotion_mode()
-    found["context"] = _context_of(key)
+    found["context"] = _context_of(key, ahead)
     found["injection"] = _injection_of(key)
     found["control_vector"] = _control_vector_view()
     found["messages"] = [_message_view(index, message)
@@ -1786,13 +1790,14 @@ def _control_vector_view():
         return None
 
 
-def _context_of(key: Key):
+def _context_of(key: Key, ahead: bool = False):
     """How full the thread's context window is (``mc_llm_conversation_ops.
-    context_reading``), or None when it cannot be said."""
+    context_reading``), or None when it cannot be said. Never what a thread waits for to
+    be drawn: one not counted yet is estimated, and counted behind."""
     try:
         import mc_llm_conversation_ops as ops
 
-        return ops.context_reading(key)
+        return ops.context_reading(key, wait=0.0 if ahead else ops.VIEW_WAIT)
     except Exception:
         logger.debug("Model Chain: could not read how full a thread's context is",
                      exc_info=True)

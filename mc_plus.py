@@ -58,7 +58,7 @@ sentence by the digest of its text, as its jobs are, which the page shows where 
 cards would be (:func:`keep_note`)."""
 
 RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object", "deepvision",
-            "token", "upscale")
+            "token", "upscale", "inspect")
 """First parts that name no macro, being the conversation's own words: as
 :data:`mc_plus_macros.RESERVED`, which refuses them as names -- here so that a
 macro saved before one was reserved is never what ``@media`` names."""
@@ -887,6 +887,26 @@ def mentions(text) -> list:
         record = resolve(name, every)
         if record is not None and record["name"] not in found:
             found.append(record["name"])
+    return found
+
+
+def _inspects(message) -> bool:
+    """Whether a message asks to see a picture's notes (:mod:`mc_plus_inspect`)."""
+    import mc_plus_inspect
+
+    return mc_plus_inspect.names_in(getattr(message, "text", "") or "")
+
+
+def _inspected(key, history: list, index: int) -> dict:
+    """What a message with ``@inspect`` does (:func:`decide`): its reply is words, the
+    notes under them, and no macro runs. One that is nothing but names needs no model."""
+    import mc_plus_inspect
+
+    opened = mc_plus_inspect.targets(key, history, index)
+    found = {"compare": True, "inspect": True,
+             "guides": mc_plus_inspect.block(key, opened, history[:index + 1])}
+    if mc_plus_inspect.bare(history[index].text):
+        found["canned"] = mc_plus_inspect.canned(key, opened)
     return found
 
 
@@ -2891,6 +2911,8 @@ def decide(key, history, target_kind: str) -> dict:
             import mc_plus_boxes
 
             found.update(compare=True, boxes=True, guides=mc_plus_boxes.block(asked.boxes))
+        elif asked is not None and _inspects(asked):
+            found.update(_inspected(key, list(history), list(history).index(asked)), canned=None)
         elif asked is not None:
             found["guides"] = "\n\n".join(message_rules(key, asked, found["bbox"],
                                                          history=history))
@@ -2912,6 +2934,9 @@ def decide(key, history, target_kind: str) -> dict:
         found.update(compare=True, boxes=True, guides=mc_plus_boxes.block(opened))
         if mc_plus_boxes.bare(last.text):
             found["canned"] = mc_plus_boxes.canned(opened)
+        return found
+    if _inspects(last):
+        found.update(_inspected(key, list(history), len(history) - 1))
         return found
     # Boxes moved by hand and applied: this message works from them, as a layout, whatever
     # the thread's BBox says.

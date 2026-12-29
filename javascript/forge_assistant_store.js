@@ -150,7 +150,13 @@
     const RENEW_COOLDOWN = 10000;
 
     const DRAFT_DEBOUNCE = 250;
-    const MAX_CACHED_THREADS = 10;
+    // The thread on screen, the branches a turn away from it (`readAhead`) and the ones
+    // looked at before.
+    const MAX_CACHED_THREADS = 20;
+    // How many branches a turn away are read ahead at one time, and how old a reading may
+    // be before it is made again: a turn shows it at once and reads it afresh then.
+    const AHEAD_MOST = 6;
+    const AHEAD_AGAIN = 120000;
 
     function basePath() {
         // Forge can be served under a path by a reverse proxy. The one thing
@@ -1329,19 +1335,21 @@
     };
 
     /** One thread's snapshot asked for and kept: the selected one's with its `epoch`, or
-     *  another's with none, which is drawn nowhere until it is selected (`moveTo`). */
-    Store.prototype.readThread = function (character, thread, epoch) {
+     *  another's with none, which is drawn nowhere until it is selected (`moveTo`).
+     *  `ahead`: read before anyone looks at it, after everything else the page asks for. */
+    Store.prototype.readThread = function (character, thread, epoch, ahead) {
         if (!character || !thread) return Promise.resolve(null);
         const path = "/snapshot?character=" + encodeURIComponent(character)
             + "&thread=" + encodeURIComponent(thread)
-            + "&selection_epoch=" + encodeURIComponent(epoch || "");
+            + "&selection_epoch=" + encodeURIComponent(epoch || "") + (ahead ? "&ahead=1" : "");
         // What the snapshot can know of is what had happened by the time it was
         // asked for, so that is the time it is kept with (`failureFor`).
         const asked = Date.now();
         // And which question it answers, in the order they were asked (`fresher`).
         this._asks += 1;
         const seq = this._asks;
-        return this.request(path).then((found) => {
+        // Before the pictures waiting for one of the browser's few connections.
+        return this.request(path, {priority: ahead ? "low" : "high"}).then((found) => {
             const key = conversationKey(character, thread);
             // An answer that lands after a newer one is older than what is drawn,
             // and an answer asked for before your message was accepted cannot
@@ -1468,12 +1476,17 @@
     };
 
     Store.prototype.select = function (character, thread) {
+        this.choose(character, thread);
+        return this.refresh();
+    };
+
+    /** The thread the page is on, shown as it is known. */
+    Store.prototype.choose = function (character, thread) {
         this.flushDrafts();
         this.selection = {character: String(character || ""), thread: String(thread || ""),
                           epoch: uuid()};
+        // Announces the change.
         this.clearUnread();
-        this.announce();
-        return this.refresh();
     };
 
     /** `select`, with the conversation never leaving the screen on the way (2026-12-25): a
@@ -1485,8 +1498,45 @@
         if (standIn && !this.snapshots.get(key)) this.standIn = {key, conversation: standIn};
         if (standIn || this.snapshots.get(key)) return this.select(character, thread);
         const from = this.selection.epoch;
-        return this.readThread(String(character || ""), String(thread || ""), "").then((found) => (
-            this.selection.epoch === from ? this.select(character, thread) : found));
+        return this.readThread(String(character || ""), String(thread || ""), "").then((found) => {
+            if (this.selection.epoch !== from) return found;
+            const read = this.snapshots.get(key);
+            if (!read || !read.conversation) return this.select(character, thread);
+            // Just read: asked for once, not again as it is shown.
+            this.choose(character, thread);
+            this.error = "";
+            this.review();
+            return read;
+        });
+    };
+
+    /** The branches a turn away from the thread on screen, nearest first, read before
+     *  they are looked at -- one at a time, in the background, never while a reply is on
+     *  its way or the page is out of sight -- so that a turn shows one at once
+     *  (2026-12-29: "switching between sub threads ( from retries and send again ) is very
+     *  slow"). Asked again, what is left of the last ones is dropped. */
+    Store.prototype.readAhead = function (character, threads) {
+        this._ahead = (threads || []).slice(0, AHEAD_MOST).map((thread) => ({
+            character: String(character || ""), thread: String(thread || "")}));
+        return this.readNextAhead();
+    };
+
+    Store.prototype.readNextAhead = function () {
+        if (this._readingAhead) return this._readingAhead;
+        const next = () => {
+            if (!this.ready || this.asleep || !this.onScreen() || this.needsFeed() || this.waiting()) {
+                this._ahead = [];
+            }
+            const one = (this._ahead || []).shift();
+            if (!one) return Promise.resolve();
+            const key = conversationKey(one.character, one.thread);
+            const last = this.snapshots.has(key) ? this.askedAt.get(key) || 0 : 0;
+            if (key === conversationKey(this.selection.character, this.selection.thread)
+                || Date.now() - last < AHEAD_AGAIN) return next();
+            return this.readThread(one.character, one.thread, "", true).then(next);
+        };
+        this._readingAhead = next().then(() => { this._readingAhead = null; });
+        return this._readingAhead;
     };
 
     // -- drafts ------------------------------------------------------------ //
@@ -2355,7 +2405,9 @@
     /** A picture asked for with the capability, as a blob URL that is the caller's to
      *  keep: none of the 48 above (the Threads sheet's rows, which outnumber them). */
     Store.prototype.fetchPicture = function (address) {
-        return fetch(basePath() + address, {credentials: "same-origin", headers: this.headers()})
+        // After whatever the page asks for its words: a conversation waited behind the
+        // pictures of the one before it.
+        return fetch(basePath() + address, {credentials: "same-origin", headers: this.headers(), priority: "low"})
             .then((response) => {
                 if (!response.ok) throw new Error("The picture answered " + response.status);
                 return response.blob();
