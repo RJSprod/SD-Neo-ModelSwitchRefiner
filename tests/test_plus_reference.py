@@ -148,7 +148,8 @@ def test_it_stays_within_its_words():
     a reply is written, 2026-12-28; 30,200 until ``@upscale``, 2026-12-29; 30,500 until every picture
     in the strip, the same day; 30,700 until ``@inspect``, and an upload's own notes, the
     same day.)"""
-    assert len(text().split()) <= 31_100
+    # And what loads when, in full screen and the conversation (2026-12-29).
+    assert len(text().split()) <= 31_300
 
 
 def test_it_names_nothing_of_the_code():

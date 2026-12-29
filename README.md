@@ -4142,12 +4142,27 @@ retries and send again ) is very slow"). ‹ › and a swipe go to a branch with
 the two share, and the branches one step away are read ahead while nothing is being written, six
 at most. **Full screen** (the same day: "very slow to enter and exit") opens and closes without
 Forge's page being laid out again behind it. It opens on a lighter copy of the picture
-(2026-12-29: "opening takes way too long"): its own size, up to 2560 pixels, as a JPEG at high
-quality, usually a fifth to a half of the PNG. That copy is asked for as your first tap lands,
-ahead of everything else, for the pictures either side of the one you are on, and, in a quiet
-moment, for the newest pictures on screen. The original comes when you zoom in, and is what you
-download and save. A tap on a picture in the Gallery or the strip opens it at once, with no wait
-for a second one.
+(2026-12-29: "opening takes way too long"): its own size, up to 2560 pixels, as a WebP at high
+quality, usually a tenth of the PNG. That copy is asked for as your first tap lands, ahead of
+everything else, and, in a quiet moment, for the newest pictures on screen. The original comes
+when you zoom in, and is what you download and save. A tap on a picture in the Gallery or the
+strip opens it at once, with no wait for a second one.
+
+**What is loaded, and when** (2026-12-29: "I just tried to open an image in a previous thread. It
+takes about 4 seconds!"). A thread that was opened fetched every picture you had attached in it,
+whole, and the one you tapped waited behind them. Now:
+
+- **A conversation** fetches small copies, the ones on screen first, and no further than two
+  screens above and below: five times what you see. The rest come as you scroll.
+- **Full screen** fetches the picture you opened first, then, one by one, the next, the one before,
+  and so on to five each way. Only those are kept in memory. Moving on starts again from there.
+- **One video at a time** is loaded. Playing another turns the first back into its first frame, and
+  in full screen a video shows its first frame until its file is here.
+- **A turning ring with a percentage** at the top left says how much is here: of the pictures being
+  fetched in a conversation; in full screen of the picture you are on, and then, fainter, of the
+  ones around it.
+- Pictures and videos are no longer compressed again by Forge on their way, which gained nothing
+  and held up everything else the page had asked for.
 
 **@upscale** (2026-12-29: "I should be able to tell the LLM to upscale an image winky with
 @upscale"). In a Conversation+ thread it makes a picture four times as wide and tall, and sharper,

@@ -7655,3 +7655,42 @@ asked for at the second tap -- and since §125 at low priority, behind every oth
 Checks: `tests/test_screen_copy.py` (its routes on a real FastAPI app, which skip without one),
 `tests/test_plus_full_screen_opens_page.py` and `tests/test_plus_threads_page.py` (Chromium). Not
 run on the user's machine or over their connection.
+
+## 128. What is loaded, and when (2026-12-29)
+
+> "I just tried to open an image in a previous thread. It takes about 4 seconds!"
+
+§127 made the picture light and asked for it with priority. It still waited, in a thread just
+opened: `Studio.figure` fetched every picture attached in the thread, whole, the moment it was
+drawn. A browser opens six connections to a server and a priority reorders what waits for one, not
+what holds one. Measured on a 20 Mbit line with 60 ms of delay and twenty attached PNGs of 2.5 MB:
+the tapped picture sharp after 6.2 to 7.4 s, against 0.3 s with none attached -- and its tile's own
+small copy not there either. After this: 0.1 to 0.25 s, with twenty or with sixty.
+
+> "Opening a single image would first load that image, and then one by one load the next, and the
+> previous, and continue to do that up to ten. Only keep ten in memory ... we should load about the
+> content the user is currently viewing up to a limit of 5 times what's on screen ... only one video
+> can load at a time, all other videos are treated as thumbnails ... a spinning loading indicator
+> animating on the left most upper part of the canvas ... As well as a percentage."
+
+* **Small copies.** `?small=1` on an attachment answers `mc_screen_copy.copy_of(path, small=True)`,
+  768 pixels at most. Both copies are WebP now (JPEG where Pillow has none), about a quarter of
+  §127's bytes, and keep what shows through. A message's picture goes through `ownPicture`.
+* **Near the view.** `whenNear`'s margin is two views either side, and a tile in a reply's row waits
+  for the row as well: watched in its row alone, every row of a long thread asked at once. Each
+  round of them is asked for the farthest first.
+* **The line** (`forge_assistant_store.js`). Three pictures at a time for the whole page, the last
+  asked for first, so what is in view leads. One the reader waits for (`soon`) goes at once and
+  nothing else starts until it is here; `hurryPicture` moves one up; `later` goes behind.
+* **Full screen.** `around`, `lookAhead` and `keepNear`: five each way, one by one, stopped while
+  the one on screen is coming, and what is outside them let go.
+* **One video.** `Store.video` stops the one coming and lets go of the one before; `playsInPlace`
+  puts its first frame back (`filmNow`).
+* **The ring.** `paintRing`: `NS.picturesComing()` for the conversation, `pictureShare` for the
+  picture full screen is on, read off the body as it comes. After a quarter of a second only.
+* **Not compressed again.** Forge puts Starlette's `GZipMiddleware` on every answer, at level 9 on
+  the server's one loop, and it takes the length off a streamed one, so no percentage could be
+  said. `AS_IT_IS` names the encoding `identity`, which that middleware lets through.
+
+Checks: `tests/test_plus_pictures_near_page.py` (Chromium, the page's own store against a server
+that answers when told) and `tests/test_screen_copy.py`. Not run on the user's machine or line.

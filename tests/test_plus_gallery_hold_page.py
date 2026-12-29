@@ -136,7 +136,7 @@ def start(page, index):
     page.wait_for_function("(index) => $$('.job-out.video .job-tap').length > index", arg=index)
     page.evaluate("(index) => $$('.job-out.video .job-tap')[index].focus()", index)
     page.keyboard.press("Enter")
-    page.wait_for_function(f"(index) => {VIDEOS_SHOWN}.length > index", arg=index)
+    page.wait_for_function(f"(index) => {VIDEOS_SHOWN}.length === 1 && !!$$('.job-out.video .job-tap')[index]", arg=index)
 
 
 def test_a_video_that_starts_stops_the_one_that_was_playing(page):
@@ -148,13 +148,12 @@ def test_a_video_that_starts_stops_the_one_that_was_playing(page):
     page.wait_for_function(f"!{VIDEOS_SHOWN}[0].paused && {VIDEOS_SHOWN}[0].currentTime > 0.3")
 
     start(page, 1)
-    page.wait_for_function(f"!{VIDEOS_SHOWN}[1].paused")
+    page.wait_for_function(f"{VIDEOS_SHOWN}.length === 1 && !{VIDEOS_SHOWN}[0].paused")
     settle(page, 150)
 
-    first, second = page.evaluate(f"({PLAYING})({VIDEOS_SHOWN})")
-    # Stopped, not paused: back at its start.
-    assert first == [True, 0]
-    assert second[0] is False
+    # Stopped, not paused: its first frame again, as before it was played (2026-12-29: "all
+    # other videos are treated as thumbnails").
+    assert [one[0] for one in page.evaluate(f"({PLAYING})({VIDEOS_SHOWN})")] == [False]
 
 
 def test_the_gallerys_and_the_full_views_videos_stop_it_too(page):
@@ -172,7 +171,7 @@ def test_the_gallerys_and_the_full_views_videos_stop_it_too(page):
     page.wait_for_function("(() => { const one = document.querySelector('.mc-plus-gallery-video');"
                            " return !!one && !one.paused && one.currentTime > 0.3; })()")
     settle(page, 150)
-    assert page.evaluate(f"({PLAYING})({VIDEOS_SHOWN})") == [[True, 0]]
+    assert page.evaluate(f"({PLAYING})({VIDEOS_SHOWN})") == []
 
     # The full view's: opened on the picture after it, then back to the video.
     full_view(page, 2)

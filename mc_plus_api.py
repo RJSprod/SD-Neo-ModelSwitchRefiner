@@ -1731,17 +1731,16 @@ def install(_demo=None, app=None) -> bool:
                                request.query_params.get("small") == "1")
         if found is None or FileResponse is None:
             return answered(_error("That is no longer here.", 404, "not_found"))
+        import mc_screen_copy
+
         path, media = found
         # ``?view=1``: the picture as full screen first shows it (mc_screen_copy).
         if request.query_params.get("view") == "1" and Response is not None:
-            import mc_screen_copy
-
             copy = await _offload(mc_screen_copy.copy_of, path)
             if copy:
-                return Response(content=copy, media_type="image/jpeg",
-                                headers={"Cache-Control": "private, max-age=3600"})
-        return FileResponse(str(path), media_type=media,
-                            headers={"Cache-Control": "private, max-age=3600"})
+                return Response(content=copy, media_type=mc_screen_copy.media_of(copy),
+                                headers=mc_screen_copy.AS_IT_IS)
+        return FileResponse(str(path), media_type=media, headers=mc_screen_copy.AS_IT_IS)
 
     async def save_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)

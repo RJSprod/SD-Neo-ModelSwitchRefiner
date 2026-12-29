@@ -1019,6 +1019,9 @@ Forge also saves every picture a Forge macro makes, as Generate does.
 ### Full screen
 
 - It opens on a lighter copy of the picture, the same to the eye, up to 2560 pixels a side, so it opens fast from another device. Zoom in and the original replaces it. Downloads and saves are always the original.
+- The picture opened loads first. Then, one by one, the next, the one before, and so on to 5 each way; only those are kept in memory. A turning ring at the top left says how much of the picture is here, and then, fainter, of the ones around it.
+- One video loads at a time. Any other is its first frame until it is played or moved to.
+- In the conversation, pictures load as small copies, the ones on screen first, no further than two screens above and below. The same ring and percentage show at its top left meanwhile.
 - Double tap a picture or a video to see it full screen: two taps within 300 milliseconds and 32 pixels. A double tap anywhere in full screen, or Escape, leaves.
 - Over a picture are the Gallery Quadrant's five tap zones, as over Txt2Img's gallery: the top half in thirds -- **⬇ Download** (or **⬇ Folder**, as its setting says), **✕ Back** to the conversation, **💾 Save** (Forge's Save) -- and the bottom in halves, **◀ Previous** and **Next ▶**. Their words show for half a second when the first picture shows. A tap acts once 300 milliseconds have passed with no second tap, and draws nothing over the picture, and neither does the mouse. Two quick taps leave instead, on any zone. At either end a tap does nothing. Forge's Save of a picture of yours says why not; **⬇** downloads it instead. ‹ › and ✕ are not shown over a picture.
 - The zones always cover the whole view, however wide the window. There is nothing to drag.

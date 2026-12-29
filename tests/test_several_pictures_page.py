@@ -323,7 +323,8 @@ def test_a_message_of_several_pictures_shows_them_in_a_row_in_the_panel(panel):
     found = panel.evaluate(ROW.replace("__SEVERAL__", "bubbles()[2]").replace("__ONE__", "bubbles()[4]")
                            .replace("__ROW__", ".forge-assistant-attachments")
                            .replace("__FIGURE__", "forge-assistant-attachment").replace("__TALLEST__", "160"))
-    assert found == {"srcs": ["/pic/1", "/pic/2-tall", "/pic/3"], "kinds": ["forge-assistant-attachment"] * 3,
+    assert found == {"srcs": [f"/pic/{one}?small=1" for one in ("1", "2-tall", "3")],
+                     "kinds": ["forge-assistant-attachment"] * 3,
                      "abreast": True, "halves": True, "low": True, "inside": True, "oneAlone": True}
 
 
@@ -441,7 +442,7 @@ def test_the_studio_shows_a_message_of_several_pictures_in_a_row_and_each_opens_
         "__SEVERAL__", "[...root().querySelectorAll('.bubble.mine')][0]").replace(
         "__ONE__", "[...root().querySelectorAll('.bubble.mine')][1]").replace("__ROW__", ".figures").replace(
         "__FIGURE__", "picture").replace("__TALLEST__", str(tallest)))
-    assert found == {"srcs": ["/pic/1", "/pic/2-tall", "/pic/3"], "kinds": ["picture"] * 3, "abreast": True,
+    assert found == {"srcs": [f"/pic/{one}?small=1" for one in ("1", "2-tall", "3")], "kinds": ["picture"] * 3, "abreast": True,
                      "halves": True, "low": True, "inside": True, "oneAlone": True}
     spot = studio.evaluate("""() => { const r = root().querySelectorAll('.bubble.mine .figures .picture')[2]
         .getBoundingClientRect(); const f = document.getElementById('wangp').getBoundingClientRect();
@@ -449,7 +450,7 @@ def test_the_studio_shows_a_message_of_several_pictures_in_a_row_and_each_opens_
     studio.mouse.click(spot["x"], spot["y"])
     studio.mouse.click(spot["x"], spot["y"])
     studio.wait_for_function("calls.some((c) => c[0] === 'full screen')")
-    assert studio.evaluate("calls.filter((c) => c[0] === 'full screen').map((c) => c[1].split('#')[1])") == ["/pic/3"]
+    assert studio.evaluate("calls.filter((c) => c[0] === 'full screen').map((c) => c[1].split('#')[1])") == ["/pic/3?small=1"]
 
 
 # -- Conversation+'s room -------------------------------------------------------------- #

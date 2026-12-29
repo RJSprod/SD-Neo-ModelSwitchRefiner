@@ -8896,6 +8896,7 @@
                 } catch (error) { /* not in the frame */ }
                 image = null;
             }
+            figure.classList.remove("forge-assistant-attachment-coming");
             figure.classList.add("forge-assistant-attachment-missing");
             figure.appendChild(element("span", "forge-assistant-attachment-note",
                                        "\u{1F5BC} Picture unavailable"));
@@ -8910,9 +8911,15 @@
         image.alt = "Attached picture";
         image.addEventListener("error", missing);
         figure.appendChild(image);
-        store.picture(attachment.url).then((made) => {
+        const shown = (made) => {
             if (image) image.src = made;
-        }, missing);
+        };
+        const plus = window.forgeAssistant && window.forgeAssistant.plus;
+        if (plus && typeof plus.ownPicture === "function") {
+            figure.classList.add("forge-assistant-attachment-coming");
+            image.addEventListener("load", () => figure.classList.remove("forge-assistant-attachment-coming"));
+            plus.ownPicture(figure, image, store, attachment.url, shown, missing);
+        } else store.picture(attachment.url).then(shown, missing);
         return figure;
     };
 

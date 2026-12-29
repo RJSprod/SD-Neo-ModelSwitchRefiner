@@ -11182,6 +11182,15 @@
     border-radius: var(--radius-sm, 6px);
 }
 
+/* One on its way, asked for as it comes near the view: about the room it will take. */
+.forge-assistant-attachment-coming {
+    min-height: 160px;
+}
+
+.forge-assistant-attachment-coming img {
+    visibility: hidden;
+}
+
 .forge-assistant-attachment-missing {
     display: flex;
     align-items: center;
