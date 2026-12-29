@@ -741,7 +741,7 @@ def _shown_in(key) -> set:
 
 
 SAMPLES = 2
-"""How many pictures a thread's row in Threads… shows of it."""
+"""How many pictures a thread's row in the thread list shows of it."""
 
 
 def samples(replies, most: int = SAMPLES, made_here=None) -> list:

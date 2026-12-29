@@ -80,9 +80,9 @@ def test_learn_is_beside_new_thread_and_opens_the_guide(page):
     settle(page)
     # Behind ⋯ with what else opens something; the bar keeps what is used most (docs/28 §117).
     assert page.evaluate("[...$('.head').querySelectorAll(':scope > button')].map((b) => b.textContent)") == [
-        "☰", "New thread", "⚙", "⋯"]
+        "☰", "Cats", "New thread", "⚙", "⋯"]
     assert page.evaluate("[...$('.more-menu').querySelectorAll('button:not(.branches)')].map((b) => b.textContent)") == [
-        "Threads…", "Gallery", "Macros…", "Learn", ""]
+        "Gallery", "Macros…", "Learn", ""]
     assert page.evaluate("requests('GET', '/plus/guide').length") == 0, "nothing is read until it is asked for"
     page.evaluate("$('.more-menu .learn').click()")
     settle(page, 150)

@@ -61,8 +61,8 @@ LABELS = (
     ("room", "Retry"), ("room", "Send again"), ("room", "Branches"), ("room", "Aa"),
     # The Gallery.
     ("room", "Gallery"), ("room", "Per row"), ("room", "Open thread"), ("room", "Clip"),
-    # Threads…: the room's threads, found, opened, starred, renamed and deleted.
-    ("room", "Threads…"), ("room", "Open now"), ("room", "Rename"),
+    # The thread switcher: the room's threads, found, opened, starred, renamed and deleted.
+    ("room", "Open now"), ("room", "Rename"),
     # Enhanced deep vision: its switch and one-click Set up, and a note's Spatial view.
     ("room", "Enhanced deep vision"), ("room", "Set up"), ("room", "Depth map detail"),
     # Note what macros make: its switch in Settings (docs/28 §83).
@@ -274,7 +274,7 @@ class TestWhatTheGuideSays:
         # And for one gallery a reply, full screen's zones and a thread that waits for
         # yours (2026-12-21). And for a waiting frame's own progress (the same day).
         # And for MOSS Ref macros, and @lora.compare (2026-12-22). And for the pictures in
-        # Threads… and a video of someone in a picture (2026-12-23). And for a card that
+        # The thread list and a video of someone in a picture (2026-12-23). And for a card that
         # says the conversation filled the model's context (2026-12-24). And for @bbox, and
         # what works while a reply is written (2026-12-28). And for every picture in the
         # strip, and Go to message from the Gallery (2026-12-29). And for @inspect, and an

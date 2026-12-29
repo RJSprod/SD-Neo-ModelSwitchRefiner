@@ -404,8 +404,8 @@ def test_a_key_held_down_shows_the_bar_after_half_a_second(page):
 PLACED = """() => { const at = (one) => $(one).getBoundingClientRect();
     const seen = (one) => { const box = at(one); return box.width > 0 && box.height > 0; };
     const bar = at('.topbar');
-    const parts = ['.llm-menu', '.threads', '.head .fresh', '.batch', '.bar-loras', '.head .plus-settings', '.more'];
-    return {tall: bar.height, seen: parts.every(seen), list: at('.threads').width,
+    const parts = ['.llm-menu', '.manage-threads', '.head .fresh', '.batch', '.bar-loras', '.head .plus-settings', '.more'];
+    return {tall: bar.height, seen: parts.every(seen), list: at('.manage-threads').width,
             inside: parts.every((one) => at(one).left >= bar.left - 0.5 && at(one).right <= bar.right + 0.5),
             lines: new Set(parts.map((one) => Math.round((at(one).top + at(one).bottom) / 6))).size,
             word: getComputedStyle($('.fresh-word')).display !== 'none', label: $('.head .fresh').getAttribute('aria-label')}; }"""
@@ -448,7 +448,7 @@ def test_more_holds_the_rest_and_a_press_outside_or_escape_puts_it_away(page):
     page.locator(".more").click()
     assert page.evaluate(shown) and page.evaluate("$('.more').getAttribute('aria-expanded')") == "true"
     assert page.evaluate("[...$('.more-menu').querySelectorAll('button')].filter((n) => !n.hidden)"
-                         ".map((n) => n.textContent)") == ["Threads…", "Gallery", "Macros…", "Learn", "● Loaded"]
+                         ".map((n) => n.textContent)") == ["Gallery", "Macros…", "Learn", "● Loaded"]
     # A switch in it leaves it open; a press on the conversation does not.
     page.evaluate("$('.more-set .switch-input').click()")
     settle(page, 150)

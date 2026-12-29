@@ -1017,6 +1017,16 @@ def install(_demo=None, app=None) -> bool:
             if first is not None:
                 return Response(content=first, media_type="image/jpeg",
                                 headers={"Cache-Control": "private, max-age=3600"})
+        # ``?view=1``: the picture as full screen first shows it (mc_screen_copy).
+        if request.query_params.get("view") == "1":
+            import asyncio
+
+            import mc_screen_copy
+
+            copy = await asyncio.get_running_loop().run_in_executor(None, mc_screen_copy.copy_of, found)
+            if copy:
+                return Response(content=copy, media_type="image/jpeg",
+                                headers={"Cache-Control": "private, max-age=3600"})
         try:
             return Response(content=found.read_bytes(),
                             media_type=_media_type(found.suffix),

@@ -545,6 +545,70 @@
         return String(url) + (String(url).indexOf("?") === -1 ? "?" : "&") + "small=1";
     }
 
+    // Full screen's own copies (mc_screen_copy, ``?view=1``): the whole picture at its size,
+    // in a fraction of its bytes, so that full screen opens on it rather than on a PNG of
+    // several megabytes still on its way (2026-12-29: "opening takes way too long"). Asked
+    // for as the first tap lands, for the pictures either side of the one shown, and, one at
+    // a time when nothing else is asked, for the newest on screen. The original is asked for
+    // when the reader zooms in, and for a download or a save.
+    const VIEWS_KEPT = 40;
+    const VIEWS_AHEAD = 12;
+    const VIEWS_AHEAD_MS = 1200;
+    const views = new Map();             // address -> its promise of a blob URL
+    let viewsNext = [];
+    let viewsTimer = 0;
+    let viewsBusy = false;
+
+    /** `url`'s copy for full screen, `soon` when the reader is waiting for it; the picture
+     *  itself where the page holds it already, or the store has no way to ask for a copy. */
+    function viewOf(store, url, soon) {
+        const address = String(url || "");
+        const whole = store.pictures && typeof store.pictures.has === "function" && store.pictures.has(address);
+        if (!address || whole || /^(data|blob):/.test(address) || typeof store.fetchPicture !== "function") {
+            return store.picture(address);
+        }
+        let found = views.get(address);
+        if (found) {
+            views.delete(address);
+            views.set(address, found);
+            return found;
+        }
+        found = store.fetchPicture(address + (address.indexOf("?") === -1 ? "?" : "&") + "view=1", soon);
+        views.set(address, found);
+        found.catch(() => {
+            if (views.get(address) === found) views.delete(address);
+        });
+        while (views.size > VIEWS_KEPT) {
+            const oldest = views.keys().next().value;
+            const gone = views.get(oldest);
+            views.delete(oldest);
+            gone.then((made) => {
+                if (typeof store.letPictureGo === "function") store.letPictureGo(made);
+            }, () => undefined);
+        }
+        return found;
+    }
+
+    /** A picture on screen: its copy asked for in a quiet moment, the newest first. */
+    function viewLater(store, url) {
+        if (!store || typeof store.fetchPicture !== "function" || !url || views.has(url)) return;
+        viewsNext = viewsNext.filter((one) => one.url !== url);
+        viewsNext.push({store, url});
+        while (viewsNext.length > VIEWS_AHEAD) viewsNext.shift();
+        window.clearTimeout(viewsTimer);
+        viewsTimer = window.setTimeout(viewsAhead, VIEWS_AHEAD_MS);
+    }
+
+    function viewsAhead() {
+        if (viewsBusy || !viewsNext.length || document.hidden) return;
+        const next = viewsNext.pop();
+        viewsBusy = true;
+        viewOf(next.store, next.url, false).catch(() => null).then(() => {
+            viewsBusy = false;
+            viewsAhead();
+        });
+    }
+
     // A tile asks for its picture once it is within a screen of being seen in the box
     // that scrolls it -- the conversation, or the row of runs -- so a batch of a hundred
     // asks for those near the view and no others. One watcher a scrolling box: a
@@ -760,13 +824,16 @@
      *  is the control's. The browser's own double click is never taken: it would
      *  be a video's full screen, or a selection of words. `key`, a string or a
      *  function, is what the node shows: a node drawn again in its place with the
-     *  same key takes over its press and its taps (`tapDown`, `tapLast`). */
+     *  same key takes over its press and its taps (`tapDown`, `tapLast`). `ready()` is
+     *  told as each press lands, before it is known what it will be. `quick`: a tap acts
+     *  at once, where a second one would do the same. */
     function onTaps(node, handlers) {
         const keyOf = () => String((typeof handlers.key === "function" ? handlers.key() : handlers.key) || "");
         watchTapEnds(node.ownerDocument && node.ownerDocument.defaultView);
         node.addEventListener("pointerdown", (event) => {
             tapDown = (event.button && event.button !== 0) || ownedPress(event) ? null
                 : {node, key: keyOf(), id: event.pointerId, x: event.clientX, y: event.clientY, at: Date.now()};
+            if (tapDown && typeof handlers.ready === "function") handlers.ready();
         });
         node.addEventListener("pointercancel", () => {
             if (tapDown && tapDown.node === node) tapDown = null;
@@ -805,6 +872,12 @@
             const tapped = {node, key, at: now, x: event.clientX, y: event.clientY, timer: 0, done: false};
             tapLast = tapped;
             if (typeof handlers.single !== "function") return;
+            if (handlers.quick) {
+                tapped.done = true;
+                tapLast = null;
+                handlers.single(event);
+                return;
+            }
             tapped.timer = window.setTimeout(() => {
                 if (tapped.done) return;
                 tapped.done = true;
@@ -1935,6 +2008,9 @@
             : (this.cards ? () => this.cards.mediaList() : null);
         this.load = from && typeof from.load === "function" ? from.load
             : (this.cards ? (url) => this.cards.store().picture(url) : null);
+        // A picture's lighter copy, which it opens with (`viewOf`).
+        this.look = from && typeof from.look === "function" ? from.look
+            : (this.cards ? (url) => viewOf(this.cards.store(), url, true) : null);
         // One picture with nothing of a conversation's to do to it (MOSS Ref Fast's Last
         // image): no zones over it, and the ✕ shows.
         this.alone = !!(from && from.alone);
@@ -1963,6 +2039,8 @@
         // The wheel's gesture going on (`wheelZoom`), when the wheel last turned, how many
         // times it has (a press counts them as it goes down), and a glide's frame (`flick`).
         this.wheeling = null;
+        this.openedAt = 0;
+        this.quick = !!(from && from.quick);
         this.wheeledAt = 0;
         this.wheels = 0;
         this.glide = 0;
@@ -1976,6 +2054,7 @@
     /** Shown, from the picture or video a card or a message shows: the same
      *  address, a video from where it was and playing. False when it has none yet. */
     Viewer.prototype.open = function () {
+        this.openedAt = Date.now();
         const doc = this.doc;
         const source = this.source;
         const src = source.currentSrc || source.getAttribute("src") || "";
@@ -2182,13 +2261,29 @@
         const first = fromSource ? this.source.currentSrc || this.source.getAttribute("src") : "";
         if (first) media.src = first;
         const load = this.load;
-        const whole = fromSource ? wholes.get(this.source) : (load ? () => load(item.url) : null);
+        const copied = !fromSource || wholes.has(this.source);
+        const whole = !video && this.look && copied ? () => this.look(item.url)
+            : (fromSource ? wholes.get(this.source) : (load ? () => load(item.url) : null));
+        // How the original is asked for, once it is zoomed into (`sharpen`).
+        this.original = !video && this.look && copied && load ? () => load(item.url) : null;
+        if (!first && !video && load && outputOf(item.url)) {
+            // One moved to: its tile's copy, which the page has or gets at once, meanwhile.
+            load(smallAddress(item.url)).then((found) => {
+                if (this.showing(media) && found && !media.getAttribute("src")) media.src = found;
+            }, () => undefined);
+        }
         if (whole) {
             Promise.resolve().then(whole).then((found) => {
-                if (this.showing(media) && found && media.getAttribute("src") !== found) media.src = found;
+                if (!this.showing(media)) return;
+                if (found && !media.hasAttribute("data-original") && media.getAttribute("src") !== found) {
+                    media.src = found;
+                }
+                this.lookAhead();
             }, () => {
                 if (this.showing(media) && !first) this.missing();
             });
+        } else {
+            this.lookAhead();
         }
         if (video && fromSource) this.start();
         if (!video) {
@@ -2201,6 +2296,28 @@
         }
         this.paint();
         this.keepFocus();
+    };
+
+    /** The pictures either side of the one shown, had before they are asked for. */
+    Viewer.prototype.lookAhead = function () {
+        if (this.closed || !this.look) return;
+        [1, -1].forEach((step) => {
+            const item = this.items[this.at + step];
+            if (item && item.kind !== "video" && item.url) this.look(item.url).catch(() => null);
+        });
+    };
+
+    /** Zoomed into: the original in place of its lighter copy, once it is here. */
+    Viewer.prototype.sharpen = function () {
+        const original = this.original;
+        const media = this.nodes.media;
+        if (!original || !media) return;
+        this.original = null;
+        Promise.resolve().then(original).then((found) => {
+            if (!found || !this.showing(media)) return;
+            media.setAttribute("data-original", "");
+            if (media.getAttribute("src") !== found) media.src = found;
+        }, () => undefined);
     };
 
     /** What it shows could not be had: said where it would be. */
@@ -2299,6 +2416,9 @@
         // One that came with the wheel -- a remote's fingers landing or lifting as they
         // scroll -- is none: it would move to another, or leave, under the zoom.
         if (this.justWheeled(DOUBLE_TAP_MS)) return;
+        // The second tap of the pair whose first opened it (`quick`): said DOUBLE_TAP_MS
+        // after it landed.
+        if (this.quick && Date.now() - this.openedAt < 2 * DOUBLE_TAP_MS) return;
         if (!this.video) {
             this.zoneTap(event);
             return;
@@ -2582,6 +2702,7 @@
             media.style.transformOrigin = "";
             return;
         }
+        this.sharpen();
         const box = nodes.stage.getBoundingClientRect();
         const width = box.width;
         const height = box.height;
@@ -5610,7 +5731,8 @@
             frame.appendChild(catcher);
             onTaps(catcher, {single: play, double: full, hold, key: output.url});
         } else {
-            onTaps(frame, {single: chosen, double: full, hold, key: output.url});
+            onTaps(frame, {single: chosen, double: full, hold, key: output.url,
+                           ready: () => viewOf(store, output.url, true).catch(() => null)});
         }
         if (job && index) frame.appendChild(this.saves(output, doc, job, index, video));
         const tag = make(doc, "span", "job-attached", "Attached");
@@ -5622,9 +5744,13 @@
         };
         if (small) {
             wholes.set(shown, () => store.picture(output.url));
-            whenNear(figure, () => store.picture(smallAddress(output.url)).then(shownAs, video ? unseen : missing));
+            whenNear(figure, () => {
+                if (!video) viewLater(store, output.url);
+                store.picture(smallAddress(output.url)).then(shownAs, video ? unseen : missing);
+            });
         } else {
-            store.picture(output.url).then(shownAs, missing);
+            wholes.set(shown, () => store.picture(output.url));
+            viewOf(store, output.url, false).then(shownAs, missing);
         }
         return figure;
     };
@@ -6347,7 +6473,7 @@
             if (learning) {
                 nodes.banner.hidden = true;
             }
-            nodes.threads.hidden = learning;
+            nodes.manage.hidden = learning;
             nodes.fresh.hidden = learning;
             nodes.clip.hidden = learning;
             const placeholder = learning ? "Ask " + (character || "them") + " about Conversation+…" : PLACEHOLDER;
@@ -6547,12 +6673,24 @@
             // macros").
             const gallery = button(doc, "new gallery", "Gallery", "Every picture and video of your "
                 + "Conversation+ threads, a thread at a time");
-            // Threads…: the room's threads on the pop-over -- find, open, star, rename and
-            // delete them (2026-12-11: "I also need the ability to manage conversation+
-            // threads in the conversation+ view").
-            const manage = button(doc, "new manage-threads", "Threads…", "Your Conversation+ threads: "
-                + "find, open, star, rename or delete them");
+            // The bar's thread switcher: the name of the thread the room is on, whose press
+            // opens the room's threads on the pop-over -- find, open, star, rename and delete
+            // them, each with its pictures (2026-12-11: "I also need the ability to manage
+            // conversation+ threads in the conversation+ view"). It stands where the head's
+            // own list was, which a browser draws as names alone (2026-12-29: "It's a list
+            // without any media and no options, just the ability to select"). That list stays
+            // out of sight: the head still keeps the thread in it (`renderHead`).
+            const manage = button(doc, "manage-threads", undefined, "");
+            manage.setAttribute("aria-haspopup", "dialog");
+            const threadName = make(doc, "span", "thread-name");
+            manage.appendChild(threadName);
+            const threadMark = make(doc, "span", "thread-more");
+            threadMark.setAttribute("aria-hidden", "true");
+            manage.appendChild(threadMark);
             nodes.manage = manage;
+            nodes.threadName = threadName;
+            nodes.threads.hidden = true;
+            head.insertBefore(manage, nodes.threads);
             this.on(manage, "click", () => openThreads(this));
             // Settings (the gear): how the character writes in every Conversation+ thread, apart
             // from LLM Studio's Conversation, and the size of the pictures (2026-12-12:
@@ -6706,7 +6844,7 @@
             choices.appendChild(bbox.node);
             choices.appendChild(pinLabel);
             menu.appendChild(choices);
-            [branches, manage, gallery, macros, learn, llmChip].forEach((one) => menu.appendChild(one));
+            [branches, gallery, macros, learn, llmChip].forEach((one) => menu.appendChild(one));
             const topbar = make(doc, "div", "topbar");
             topbar.setAttribute("data-mc-llm-bar", "");
             topbar.setAttribute("data-open", "1");
@@ -7218,7 +7356,16 @@
             base.renderHead.call(this, view);
             const character = String((view.selection && view.selection.character) || "");
             // Another thread is a look away while a reply is written, and that reply goes on.
-            this.nodes.threads.disabled = !this.threadList(view).length;
+            const select = this.nodes.threads;
+            select.disabled = !this.threadList(view).length;
+            const chosen = select.options[select.selectedIndex];
+            const name = String((chosen && chosen.textContent) || "") || this.noThreads();
+            if (this.nodes.threadName.textContent !== name) {
+                this.nodes.threadName.textContent = name;
+                const said = name + ". Your threads: open, star, rename or delete one";
+                this.nodes.manage.title = said;
+                this.nodes.manage.setAttribute("aria-label", said);
+            }
             this.nodes.fresh.disabled = !character || !view.ready;
             if (character && character !== this.plusLoaded) this.loadPlusThreads(false);
         };
@@ -9080,7 +9227,7 @@
     const LEARN_ID = ".learn";
     const START_OVER = "Start over";
     const MOST_PICTURES = 8;
-    const MORE_TITLE = "More: BBox, Pin, Branches, Threads…, Gallery, Macros…, Learn and the model";
+    const MORE_TITLE = "More: BBox, Pin, Branches, Gallery, Macros…, Learn and the model";
     const PLACEHOLDER = "Message…  @ for a macro";
     const LEARN_WORDS_ONLY = "Learn's conversation takes words only. Ask in words, or go back to your "
         + "thread to send a picture or a video.";
@@ -9176,7 +9323,13 @@
         // BBox on, or a macro pinned: a dot in the accent.
         ".head > .more.set::after { content: \"\"; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px;",
         "  border-radius: 999px; background: var(--color-accent, currentColor); }",
-        ".head .threads { flex: 1 1 140px; }",
+        ".manage-threads { display: flex; align-items: center; gap: 8px; flex: 1 1 140px; min-width: 0;",
+        "  height: 32px; padding: 0 10px; text-align: left; cursor: pointer; border-radius: 8px;",
+        "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
+        "  background: var(--input-background-fill, transparent); }",
+        ".thread-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+        ".thread-more { flex: 0 0 auto; width: 7px; height: 7px; margin: -4px 2px 0 0; transform: rotate(45deg);",
+        "  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; opacity: 0.7; }",
         "@container (max-width: 760px) {",
         "  .head { flex-wrap: wrap; }",
         "  .head > .plusbar { order: 1; flex: 1 1 100%; }",
@@ -9932,7 +10085,7 @@
         find.disabled = false;
     }
 
-    // -- Threads…: the room's threads on the pop-over (docs/28 §35) ------------------------ //
+    // -- the thread switcher's list: the room's threads on the pop-over (docs/28 §35) ------------------------ //
     //
     // 2026-12-11: "I also need the ability to manage conversation+ threads in the
     // conversation+ view." The character's Conversation+ threads -- the room's bank, and
@@ -10081,7 +10234,7 @@
             : {kind: "legacy", fingerprint: String(revision)};
     }
 
-    /** Threads…: the room's threads on the pop-over -- as the room last read them, at
+    /** The room's threads on the pop-over, from the bar's switcher -- as the room last read them, at
      *  once, and then read afresh; the one open already when it is. */
     function openThreads(room) {
         const sheets = sheetApi();
@@ -10968,9 +11121,14 @@
         const full = () => {
             film.rest();
             // Its video goes on full screen from where it is, and waits in its tile.
-            return openViewer(film.video() || still, {list, load: (url) => store.picture(url), url: item.url});
+            return openViewer(film.video() || still, {list, load: (url) => store.picture(url), url: item.url,
+                                                      look: (url) => viewOf(store, url, true),
+                                                      quick: !playable});
         };
-        onTaps(tile, {single: playable ? film.toggle : full, double: full});
+        onTaps(tile, {single: playable ? film.toggle : full, double: full, quick: !playable,
+                      ready: () => {
+                          if (item.kind !== "video") viewOf(store, item.url, true).catch(() => null);
+                      }});
         whenNear(tile, () => store.picture(item.tile || item.url).then((made) => {
             still.src = made;
         }, () => tile.classList.add("missing")));

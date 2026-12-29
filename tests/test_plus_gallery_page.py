@@ -100,7 +100,7 @@ def shown_url(page):
     return in_view(page, "root.querySelector('.media').getAttribute('src')")
 
 
-def test_gallery_is_beside_threads_macros_and_learn(page):
+def test_gallery_is_beside_macros_and_learn(page):
     serve_gallery(page)
     page.evaluate("openPlus()")
     settle(page)
@@ -108,7 +108,7 @@ def test_gallery_is_beside_threads_macros_and_learn(page):
             .map((node) => node.textContent),
         title: $('.more-menu .gallery').title})""")
     # Branches is there only while the thread has some (test_plus_branches_page.py).
-    assert found["head"] == ["Threads…", "Gallery", "Macros…", "Learn", ""]
+    assert found["head"] == ["Gallery", "Macros…", "Learn", ""]
     assert "a thread at a time" in found["title"]
 
 
