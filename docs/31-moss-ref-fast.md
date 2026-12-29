@@ -216,3 +216,24 @@ Run as in §9 at 768 x 1024, one seed, from a made-up snapshot of that kind at 4
   was not tried from a good one.
 - **Base and SFT.** Both held a red-haired woman, a Black woman and a Black man from clear
   pictures at 448 x 576. SFT's faces drifted more and it swapped one coat for its own.
+
+## 11. The reference sharpened first (2026-12-29)
+
+"Can we implement this so that input images get scaled up and then resized after?", of zyromay's
+WinkyUpscaler 2, and "I want it to always run a pass on the input image and size down if it has
+to". `mc_moss_ref_upscale.py` runs its Detailed model, 10 million parameters and 41 MB, on every
+reference: four times as large, then resized to the Reference size. One larger than that size is
+brought down to it first. It is on the processor, once a picture (the latent is kept), so the
+card is left to the image and language models. The code and weights are Apache-2.0, by Luca
+Castelli; the network is in `vendor/winky_upscaler`, the weights downloaded at one commit.
+
+The new picture takes the reference's softness as well as its person. §10's snapshot, at 0.4,
+one seed:
+
+| Reference | What came |
+| --- | --- |
+| Enlarged plainly | Her likeness, the whole picture as soft as the snapshot |
+| Sharpened, then resized | Her likeness, sharp, skin and hair in detail |
+
+At 0, enlarged plainly, her likeness held and it stayed a photo, soft too: §10's anime at 0.05
+was the small picture's doing. The output is its author's own, number for number, on one picture.

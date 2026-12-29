@@ -91,7 +91,7 @@ class TestThePicture:
         assert ref.reference_size(*size, most) == wanted
         assert ref.fitted(Image.new("RGB", size, "red"), most).size == wanted
 
-    def test_a_small_one_is_sharpened_before_it_is_resized(self, monkeypatch):
+    def test_every_one_is_sharpened_and_then_resized(self, monkeypatch):
         given = []
 
         def four_times(picture):
@@ -99,12 +99,12 @@ class TestThePicture:
             return picture.resize((picture.width * 4, picture.height * 4))
 
         monkeypatch.setattr(upscale, "sharpened", four_times)
-        assert ref.fitted(Image.new("RGB", (400, 300)), 1.0, True).size == ref.reference_size(400, 300, 1.0)
-        assert given == [(400, 300)]
-        # One as large as it is read at, or nearly, has nothing to gain; nor one unasked.
-        for size, sharpen in (((1024, 1024), True), ((2000, 1500), True), ((960, 960), True), ((400, 300), False)):
-            ref.fitted(Image.new("RGB", size), 1.0, sharpen)
-        assert given == [(400, 300)]
+        # A larger one is brought down to the size it is read at first: never 4 times 12 megapixels.
+        for size, handed_ in (((400, 300), (400, 300)), ((1024, 1024), (1024, 1024)), ((4000, 3000), (1174, 880))):
+            assert ref.fitted(Image.new("RGB", size), 1.0, True).size == ref.reference_size(*size, 1.0)
+            assert given.pop() == handed_
+        ref.fitted(Image.new("RGB", (400, 300)), 1.0, False)
+        assert given == []
 
     def test_without_its_file_or_when_it_fails_the_picture_is_as_it_came(self, folders, monkeypatch, caplog):
         picture = Image.new("RGB", (40, 30))
@@ -237,11 +237,11 @@ class TestAGeneration:
         self.begin(p)
         assert p.comments == ["MOSS Ref Fast reads one picture: the first of ImageStitch's 3 was used."]
 
-    def test_a_small_picture_with_nothing_to_sharpen_it_says_where_that_is(self, ready, monkeypatch):
+    def test_with_nothing_to_sharpen_it_the_page_says_where_that_is(self, ready, monkeypatch):
         monkeypatch.setattr(upscale, "ready", lambda: False)
         p = generation()
         self.begin(p)
-        assert p.comments == [ref.SMALL]
+        assert p.comments == [ref.UNSHARPENED]
         unasked = generation()
         ref.begin(unasked, True, "moss_ref_v2.safetensors", 1.0, 1.0, 1.0, False, False)
         assert unasked.comments == [] and unasked.extra_generation_params["MOSS Ref sharpen"] is False

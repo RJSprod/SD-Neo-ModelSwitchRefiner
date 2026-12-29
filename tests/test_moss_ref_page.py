@@ -124,7 +124,7 @@ def test_the_sharpener_alone_is_offered_beside_an_adapter(opened):
     page = opened([said(installed=True, newest=True, sharpener=False, total=40866972, adapters=["a.safetensors"]),
                    said(installed=True, newest=True, adapters=["a.safetensors"], total=0)])
     press = page.locator(".mc-moss-ref-download")
-    sync_api.expect(line(page)).to_contain_text("it sharpens a small reference picture")
+    sync_api.expect(line(page)).to_contain_text("it sharpens the reference picture")
     sync_api.expect(press).to_have_text("Download (41 MB)")
     press.click()
     sync_api.expect(line(page)).to_contain_text("Ready: turn on MOSS Ref Fast")

@@ -69,7 +69,7 @@ class ScriptModelChainMossRef(scripts.Script):
                 label="Negative prompt reads it too (CFG above 1)", value=False,
                 elem_id="mc-moss-ref-negative")
             sharpen = gr.Checkbox(
-                label="Sharpen a small reference picture before it is enlarged", value=True,
+                label="Sharpen the reference picture first", value=True,
                 elem_id="mc-moss-ref-sharpen")
 
         # Forge writes a control's first value into its UI config and puts that back at every

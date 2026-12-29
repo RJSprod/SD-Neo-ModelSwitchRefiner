@@ -1,17 +1,16 @@
-"""A small MOSS Ref Fast reference made sharp before it is read.
+"""A MOSS Ref Fast reference made sharp before it is read.
 
 Asked for on 2026-12-29, of zyromay's WinkyUpscaler 2: "Can we implement this so that input
-images get scaled up and then resized after?" A small reference is enlarged to the Reference
-size (:func:`mc_moss_ref.reference_size`), and enlarged plainly it is soft, which the new
-picture then is too (docs/31 §11). Its Detailed model makes it four times as large and sharp
-first; the plain resize goes on from there.
+images get scaled up and then resized after?", and "I want it to always run a pass on the
+input image and size down if it has to". A soft reference makes a soft picture (docs/31 §11).
+Its Detailed model makes the reference four times as large and sharp, and it is resized to the
+Reference size from there (:func:`mc_moss_ref.fitted`).
 
 It runs on the processor, once a picture: the reference's latent is kept, and the card is the
-image model's and the language model's to share. Only a picture smaller than the size it is
-read at is given to it.
+image model's and the language model's to share.
 
 The network is ``vendor/winky_upscaler`` (Apache-2.0); the weights are downloaded beside the
-adapter by :mod:`mc_moss_ref_setup`. Without them, or if it fails, the picture is enlarged
+adapter by :mod:`mc_moss_ref_setup`. Without them, or if it fails, the picture is resized
 plainly. Nothing here logs a path or a picture's name.
 """
 
@@ -34,9 +33,6 @@ NETWORK = {"dim": 192, "blocks": 20, "detail": 64, "fine": (32, 16)}
 """The Detailed model's shape, as its author's ``upscale.py`` builds it."""
 
 TIMES = 4
-WORTH = 1.15
-"""How much a picture must be enlarged, a side, before this is run: under it the plain resize
-loses nothing to see."""
 TILE, AROUND = 384, 32
 
 CODE = Path(__file__).resolve().parent / "vendor" / "winky_upscaler" / "winkynet.py"
@@ -101,8 +97,8 @@ def sharpened(picture):
         made = _run(_network(), picture)
     except Exception as error:
         logger.warning("Model Chain: MOSS Ref Fast could not sharpen the reference (%s); it is "
-                       "enlarged plainly", type(error).__name__)
+                       "resized plainly", type(error).__name__)
         return picture
-    logger.info("Model Chain: MOSS Ref Fast sharpened a small reference, %dx%d to %dx%d, in %.1f s "
+    logger.info("Model Chain: MOSS Ref Fast sharpened the reference, %dx%d to %dx%d, in %.1f s "
                 "on the processor", *picture.size, *made.size, time.perf_counter() - began)
     return made

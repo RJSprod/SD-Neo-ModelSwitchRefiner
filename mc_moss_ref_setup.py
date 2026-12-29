@@ -12,7 +12,7 @@ of it: neither the author's repository nor that page names a licence, so it is t
 to fetch. It goes into ``models/moss_ref``, where the accordion looks
 (:func:`mc_moss_ref.adapters`).
 
-A second file beside it, since 2026-12-29, sharpens a small reference
+A second file beside it, since 2026-12-29, sharpens the reference
 (:mod:`mc_moss_ref_upscale`). One press fetches whichever of the two are missing.
 
 Nothing here logs a path.
@@ -163,7 +163,7 @@ def _work(folder, wanted, stop) -> None:
         from prompt_master.provisioning.downloader import download
 
         for each in wanted:
-            what = "adapter" if each.destination == FILE else "sharpener for small references"
+            what = "adapter" if each.destination == FILE else "sharpener for references"
             logger.info("Model Chain: MOSS Ref Fast's %s is being downloaded (%d MB)", what,
                         each.size // 1_000_000)
             download(each, folder / each.destination, tick)

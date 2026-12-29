@@ -296,21 +296,16 @@ def reference_size(width: int, height: int, megapixels: float) -> tuple:
             max(TOKEN, int(height * scale + 1e-6) // TOKEN * TOKEN))
 
 
-SMALL = ("The reference picture is small, so it was enlarged. A file that sharpens it first can be "
-         "downloaded under Settings, Model Chain: MOSS Ref Fast.")
-
-
-def is_small(picture, megapixels: float) -> bool:
-    """Whether reading ``picture`` enlarges it enough for sharpening it first to show."""
-    width, height = picture.size
-    across, down = reference_size(width, height, megapixels)
-    return max(across / width, down / height) > mc_moss_ref_upscale.WORTH
+UNSHARPENED = ("The reference picture was not sharpened. The file that does it can be downloaded under "
+               "Settings, Model Chain: MOSS Ref Fast.")
 
 
 def fitted(picture, megapixels: float, sharpen: bool = False):
     """``picture`` at :func:`reference_size`: scaled to cover it and cut at the middle,
-    anything see-through on white. With ``sharpen`` a small one is first made four times as
-    large and sharp (:mod:`mc_moss_ref_upscale`)."""
+    anything see-through on white. With ``sharpen`` every picture, whatever its size, is made
+    four times as large and sharp on the way (:mod:`mc_moss_ref_upscale`): "I want it to always
+    run a pass on the input image and size down if it has to". One larger than it is read at is
+    brought down to that first, or a photo of 12 megapixels would be made one of 192."""
     from PIL import Image
 
     if picture.mode in ("RGBA", "LA", "PA") or "transparency" in picture.info:
@@ -320,11 +315,13 @@ def fitted(picture, megapixels: float, sharpen: bool = False):
     picture = picture.convert("RGB")
     width, height = picture.size
     across, down = reference_size(width, height, megapixels)
-    if sharpen and is_small(picture, megapixels):
-        picture = mc_moss_ref_upscale.sharpened(picture)
     scale = max(across / width, down / height)
     wide, tall = max(across, math.ceil(width * scale)), max(down, math.ceil(height * scale))
-    if (wide, tall) != (width, height):
+    if sharpen:
+        if scale < 1.0:
+            picture = picture.resize((wide, tall), Image.LANCZOS)
+        picture = mc_moss_ref_upscale.sharpened(picture)
+    if picture.size != (wide, tall):
         picture = picture.resize((wide, tall), Image.LANCZOS)
     left, top = (wide - across) // 2, (tall - down) // 2
     return picture.crop((left, top, left + across, top + down))
@@ -720,8 +717,8 @@ def begin(p, enabled, adapter, strength, size, end_at, negative, sharpen=True) -
         if picture is None:
             raise Refused(NO_PICTURE)
         session = Session(held, _latent(p.sd_model, picture, size, sharpen), strength, end_at, negative)
-        if sharpen and is_small(picture, size) and not mc_moss_ref_upscale.ready():
-            _comment(p, SMALL)
+        if sharpen and not mc_moss_ref_upscale.ready():
+            _comment(p, UNSHARPENED)
         if count > 1:
             logger.info("Model Chain: MOSS Ref Fast reads one picture; the first of ImageStitch's "
                         "%d was used", count)
