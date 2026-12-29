@@ -16,6 +16,7 @@ perform the upscale."
   one line every upscale waits in (:mod:`mc_winky_queue`), so no picture or reply waits for it.
   A picture over :data:`MOST` pixels is brought down to that first, so none comes back larger
   than 16 megapixels; a smaller one is not enlarged before, which would only soften it.
+  One too soft for its size is brought down further (:mod:`mc_winky_blur`), and its card says so.
 
 Nothing here logs a picture's name or a word of yours.
 """
@@ -131,13 +132,24 @@ def capped(picture):
     return picture.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.LANCZOS)
 
 
-def upscaled(picture, tick=None, on=None):
+BLURRED = ("It was blurry for its size, so it was made {0}x{1} first: the upscaler only sharpens a "
+           "blur a pixel or two wide.")
+
+
+def upscaled(picture, tick=None, on=None, blurred=None):
     """``picture`` four times as large each way, from :func:`capped`: ``tick`` and ``on`` as
-    :func:`mc_moss_ref_upscale.enlarged` calls them. The infotext it was made with goes on
-    with it, with the two entries Forge's Extras adds."""
+    :func:`mc_moss_ref_upscale.enlarged` calls them. ``blurred(words)`` is told when it was too
+    soft for its size and brought down for it. The infotext it was made with goes on with it,
+    with the two entries Forge's Extras adds."""
+    import mc_winky_blur
+
     said = str((getattr(picture, "info", None) or {}).get("parameters") or "").rstrip()
-    made = winky.enlarged(capped(picture), tick, on=on)
+    whole = capped(picture)
+    given = mc_winky_blur.mendable(whole)
+    if given is not whole and blurred is not None:
+        blurred(BLURRED.format(*given.size))
+    made = winky.enlarged(given, tick, on=on)
     if said:
-        made.info["parameters"] = (f"{said}, Postprocess upscale by: {winky.TIMES}, "
+        made.info["parameters"] = (f"{said}, Postprocess upscale by: {made.width / picture.width:.4g}, "
                                    "Postprocess upscaler: WinkyUpscaler 2 Detailed")
     return made

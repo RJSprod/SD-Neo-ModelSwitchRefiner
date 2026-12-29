@@ -308,7 +308,8 @@ def fitted(picture, megapixels: float, sharpen: bool = False, tick=None) -> tupl
     anything see-through on white. With ``sharpen`` every picture, whatever its size, is made
     four times as large and sharp on the way (:mod:`mc_moss_ref_upscale`): "I want it to always
     run a pass on the input image and size down if it has to". One larger than it is read at is
-    brought down to that first, or a photo of 12 megapixels would be made one of 192."""
+    brought down to that first, or a photo of 12 megapixels would be made one of 192, and one too
+    soft for its size further (:mod:`mc_winky_blur`)."""
     from PIL import Image
 
     picture = mc_moss_ref_upscale.on_white(picture)
@@ -372,7 +373,7 @@ def prepared(picture, source: str, megapixels: float, sharpen: bool) -> tuple:
     wanted = reference_size(*picture.size, megapixels)
 
     def named(sharp: bool) -> str:
-        return mc_moss_ref_pictures.name_of(source, picture.size, wanted, mc_moss_ref_upscale.SHA256 if sharp else "")
+        return mc_moss_ref_pictures.name_of(source, picture.size, wanted, mc_moss_ref_upscale.MADE_BY if sharp else "")
 
     name = named(sharpen)
     made = mc_moss_ref_pictures.read(name, wanted)

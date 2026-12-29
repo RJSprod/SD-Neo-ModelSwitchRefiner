@@ -105,18 +105,37 @@ def bilinear(times: int = TIMES):
     return made
 
 
+def inside(height: int, width: int, side: int = SIDE):
+    """Where a tile carried out to ``side`` is the picture's. The author's network carries an odd
+    side out by one itself, so that much counts as inside."""
+    import numpy
+
+    made = numpy.zeros((1, 1, side, side), numpy.float32)
+    made[..., :height + height % 2, :width + width % 2] = 1.0
+    return made
+
+
 def graph(held: dict, side: int = SIDE):
-    """The Detailed network (``vendor/winky_upscaler/winkynet.py``, fused) as an OpenVINO model."""
+    """The Detailed network (``vendor/winky_upscaler/winkynet.py``, fused) as an OpenVINO model.
+
+    ``inside`` is 1 where the tile is the picture's and 0 where it was carried out to ``side``.
+    The author's network pads with zeros at a tile's own edge, so what lies outside is made zero
+    before every step that looks round itself, and the answer is his to that edge."""
     import numpy
     import openvino
     import openvino.opset13 as ops
 
-    def conv(x, name, stride=1, pad=0, weights=None):
+    whole = ops.parameter([1, 1, side, side], numpy.float32, name="inside")
+
+    def conv(x, name, stride=1, pad=0, weights=None, inside=whole):
+        if pad:
+            x = ops.multiply(x, inside)
         kernel = held[name + ".weight"] if weights is None else weights
         x = ops.convolution(x, kernel, [stride, stride], [pad, pad], [pad, pad], [1, 1])
         return x if weights is not None else ops.add(x, held[name + ".bias"].reshape(1, -1, 1, 1))
 
-    def each(x, name, pad):  # one kernel a channel
+    def each(x, name, pad, inside):  # one kernel a channel
+        x = ops.multiply(x, inside)
         kernel = held[name + ".weight"]
         x = ops.group_convolution(x, kernel.reshape(kernel.shape[0], 1, *kernel.shape[1:]), [1, 1],
                                   [pad, pad], [pad, pad], [1, 1])
@@ -129,21 +148,24 @@ def graph(held: dict, side: int = SIDE):
         return ops.add(x, conv(ops.relu(conv(x, name + ".a.fused", pad=1)), name + ".b.fused", pad=1))
 
     given = ops.parameter([1, 3, side, side], numpy.float32, name="x")
+    half = ops.strided_slice(whole, [0, 0, 0, 0], [1, 1, side, side], [1, 1, 2, 2], [0] * 4, [0] * 4)
+    twice = spread(ops.concat([whole] * 4, 1), 2)
     f = detail(conv(ops.subtract(given, numpy.float32(0.45)), "head", pad=1), "pre.0")
     start = t = conv(f, "to_half", stride=2)
     for index in range(BLOCKS):
         name = f"trunk.{index}"
-        d = each(t, name + ".dw", 3)
+        d = each(t, name + ".dw", 3, half)
         t = ops.add(t, conv(ops.multiply(conv(d, name + ".value"), ops.sigmoid(conv(d, name + ".gate"))),
                             name + ".down"))
-        t = ops.add(t, conv(ops.relu(conv(t, name + ".local.fused", pad=1)), name + ".mix"))
+        t = ops.add(t, conv(ops.relu(conv(t, name + ".local.fused", pad=1, inside=half)), name + ".mix"))
     f = ops.add(f, spread(conv(ops.add(t, start), "to_full.0"), 2))
+    fourfold = spread(ops.concat([twice] * 4, 1), 2)
     f = detail(detail(f, "post.0"), "post.1")
     f = ops.relu(spread(conv(f, "up.0", pad=1), 2))
-    f = conv(ops.relu(spread(conv(f, "up.3", pad=1), 2)), "tail", pad=1)
+    f = conv(ops.relu(spread(conv(f, "up.3", pad=1, inside=twice), 2)), "tail", pad=1, inside=fourfold)
     edge = ops.pad(given, [0, 0, 1, 1], [0, 0, 1, 1], "edge")
     made = ops.clamp(ops.add(f, spread(conv(edge, "", weights=bilinear()), TIMES)), 0.0, 1.0)
-    return openvino.Model([made], [given], "winky")
+    return openvino.Model([made], [given, whole], "winky")
 
 
 class Arc:
@@ -168,7 +190,8 @@ class Arc:
         numpy = self.numpy
         height, width = rgb.shape[:2]
         whole = numpy.pad(rgb, ((0, SIDE - height), (0, SIDE - width), (0, 0)), mode="edge")
-        made = self.model({0: whole.transpose(2, 0, 1)[None].astype(numpy.float32) / 255.0})[0][0]
+        made = self.model({0: whole.transpose(2, 0, 1)[None].astype(numpy.float32) / 255.0,
+                           1: inside(height, width)})[0][0]
         made = made[:, :height * TIMES, :width * TIMES]
         if not numpy.isfinite(made).all():
             raise ArithmeticError("the Arc's answer is not a picture")

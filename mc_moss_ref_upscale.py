@@ -9,6 +9,8 @@ Reference size from there (:func:`mc_moss_ref.fitted`).
 Where it runs, and in what order with everything else it is asked for, is
 :mod:`mc_winky_queue`'s: a graphics card with nothing to do, else the processor.
 
+A picture too soft for the model to mend as it is, is brought down first (:mod:`mc_winky_blur`).
+
 Conversation+'s ``@upscale`` runs it too (:mod:`mc_plus_upscale`).
 
 The network is ``vendor/winky_upscaler`` (Apache-2.0); the weights are downloaded beside the
@@ -31,6 +33,9 @@ REVISION = "8bde208a7184d18a4b571cb0e17b61f518d57535"
 FILE = "WinkyUpscaler2-Detailed_x4.safetensors"
 SIZE = 40_866_972
 SHA256 = "fca51d75519d6b6650bdc26cc549805d29e6c6a1a63ad9909a53a052c814b231"
+MADE_BY = SHA256 + " after mc_winky_blur"
+"""What a sharpened reference is kept under (:mod:`mc_moss_ref_pictures`): one kept before soft ones
+were brought down is made again."""
 NETWORK = {"dim": 192, "blocks": 20, "detail": 64, "fine": (32, 16)}
 """The Detailed model's shape, as its author's ``upscale.py`` builds it."""
 
@@ -143,7 +148,9 @@ def sharpened(picture, tick=None):
     if not ready():
         return picture
     try:
-        return enlarged(picture, tick, first=True)
+        import mc_winky_blur
+
+        return enlarged(mc_winky_blur.mendable(picture), tick, first=True)
     except Stopped:
         logger.info("Model Chain: MOSS Ref Fast's sharpening was stopped; the reference is resized "
                     "plainly")

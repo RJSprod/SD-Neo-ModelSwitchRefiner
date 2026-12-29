@@ -551,7 +551,7 @@ Without the turbo LoRA it needs more steps, and CFG 4 kept the person in our own
 | **Adapter** | The file. ↻ lists them again. |
 | **Adapter influence** | How hard the adapter steers the new picture (the author's *strength*), not how much of the reference is read: that is always all of it. 1 is the author's. If the face is not kept, try 0.4; near 0 can lose the person. |
 | **Reference size (megapixels)** | The size the picture is read at, its shape kept, a larger one reduced and a smaller one enlarged: 1, as in the author's newest samples. Smaller takes less VRAM: about 2 GB at 1, 1 GB at 0.5. |
-| **Sharpen the reference picture first** | On. Every reference is made four times as large and sharp by [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2) (Detailed; Apache-2.0, by Luca Castelli), then resized to the Reference size; one larger than that is brought down to it first. It runs once a picture, on a card with nothing to do or else the processor ([where WinkyUpscaler 2 runs](#where-winkyupscaler-2-runs)), and Forge's progress bar says how far it is; Interrupt or Skip ends it. Without its file the picture is resized plainly and the result says where to get it. |
+| **Sharpen the reference picture first** | On. Every reference is made four times as large and sharp by [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2) (Detailed; Apache-2.0, by Luca Castelli), then resized to the Reference size; one larger than that is brought down to it first, and one that is [blurry for its size](#a-blurry-picture-is-made-smaller-first) further. It runs once a picture, on a card with nothing to do or else the processor ([where WinkyUpscaler 2 runs](#where-winkyupscaler-2-runs)), and Forge's progress bar says how far it is; Interrupt or Skip ends it. Without its file the picture is resized plainly and the result says where to get it. |
 | **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
 | **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
 | **Last image** | The reference as the model last read it: sharpened, then resized. Press it to see it full screen: the wheel zooms, a drag moves it, and ✕, Escape or a double click leaves. |
@@ -585,6 +585,16 @@ picture for its own edit mode; Forge's Reference Method setting is not used. Wit
 pictures in ImageStitch the first is read, and the result says so. With no picture or no
 adapter the generation stops with a sentence. The controls are written into the picture and
 pasted back; the reference picture is not ([docs/31](docs/31-moss-ref-fast.md)).
+
+### A blurry picture is made smaller first
+
+WinkyUpscaler 2 sharpens a blur a pixel or two wide and leaves a wider one as it is. The same photo
+came out sharp from a 160-pixel file and hardly changed from a soft 640-pixel copy of it. So every
+picture's blur is measured before it is upscaled, by `@upscale` and by MOSS Ref Fast alike. One too
+soft is made smaller until its blur is one the upscaler can mend, and upscaled from there. It comes
+back sharp and between one and four times the size you gave, never smaller. `@upscale`'s card says
+the size it was made first. A picture that is sharp anywhere that counts, such as a face before a blurred
+background, is upscaled as it is. Very grainy pictures may read as sharp and are left alone too.
 
 ### Where WinkyUpscaler 2 runs
 
@@ -4119,7 +4129,7 @@ with [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2). `@upscale th
 cat` lets the model choose the picture; `@upscale.image2` (or `.image.2`, or `.2`) names it, and a
 message of such names alone needs no model. With nothing said and no call in the reply it is the
 newest one. A picture over 1 megapixel is brought down to that first, so none comes back over
-about 16; a smaller one is not enlarged before. The result is a new picture with a card, a number
+about 16; a smaller one is not enlarged before. One that is [blurry for its size](#a-blurry-picture-is-made-smaller-first) is made smaller first, and its card says so. The result is a new picture with a card, a number
 and the first one's prompt and settings. It waits for no picture and holds none up, its card
 saying where it runs and how far it is ([where WinkyUpscaler 2 runs](#where-winkyupscaler-2-runs)); Cancel and Stop all images stop it. It needs the file MOSS Ref Fast sharpens
 with (Settings → Model Chain: MOSS Ref Fast), and `upscale` is no macro's name.
