@@ -270,6 +270,12 @@ of my choosing ... Rather than mandating a processor, I would like there to be a
 try to avoid running on a device that has activity. So prefer 5090, second 3090, [then] Intel Arc,
 and then last CPU."
 
+**Down the list, never up.** The first build put the chosen device first and kept the others in
+order, so a busy 3090 went to the 5090. The user, the same day: "If I set 3090, and 3090 is busy, it
+should fall back to arc or CPU, not 5090! 5090 is higher up the chain!" A choice is where the list
+starts now, for a busy device and a failed one alike. A chosen card that is not there has no known
+place in the list, so no other card is used for it.
+
 `mc_winky_queue.py` is the line and the choice of device, `mc_winky_runtime.py` the worker's process
 and `winky_worker/worker.py` what runs in it. `mc_moss_ref_upscale.enlarged` is still the only way in.
 

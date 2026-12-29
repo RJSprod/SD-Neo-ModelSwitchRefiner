@@ -594,9 +594,11 @@ Upscale → Run WinkyUpscaler 2 on** chooses the device: *Automatic* (the defaul
 in this machine by name, *Intel Arc* or *Processor*. A change counts from the next picture, with no
 restart.
 
-The one chosen is only the first asked. When it is busy, or a card has less than 1.5 GB free, the
-next one is, in *Automatic*'s own order: the NVIDIA card with the most memory, the other NVIDIA
-cards, the Intel Arc, the processor. Busy means the language model writing there, Forge making a
+The devices are one list: the NVIDIA card with the most memory, the other NVIDIA cards, the Intel
+Arc, the processor. *Automatic* starts at the top, a device you choose starts there. When it is
+busy, or a card has less than 1.5 GB free, the next one **down** is used and never one above it: with
+an RTX 3090 chosen beside an RTX 5090, a busy 3090 means the Arc or the processor, not the 5090. A
+chosen card that is not there now means the Arc or the processor too. Busy means the language model writing there, Forge making a
 picture, WanGP working, the Voice Box speaking, deep vision on the Arc, or anything else that keeps
 a card at 40% or more. A model that is only loaded there does not count, and none is ever moved off
 a card for this. The processor always takes it, so *Processor* means the processor.
@@ -607,7 +609,7 @@ a card for this. The processor always takes it, so *Processor* means the process
 | **Intel Arc** | Enhanced deep vision set up once (Conversation+'s Settings), whose OpenVINO it uses. Its memory is system RAM. The first time, the Arc prepares the model, which takes longer. |
 | **Processor** | Nothing. A minute or more a picture; while one runs there, the next may go to a card that has come free. |
 
-If a device fails, the picture goes to the next one and that device is left alone for ten minutes.
+If a device fails, the picture goes to the next one down and that device is left alone for ten minutes.
 `model_chain.log` says where each picture ran, how long it took and which devices were passed over
 and why.
 
