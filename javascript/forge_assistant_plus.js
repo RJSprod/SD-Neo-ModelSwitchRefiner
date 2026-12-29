@@ -232,6 +232,9 @@
     // layer where the browser's own full screen is refused (above the dialogs'
     // 2000 and every sheet on them); a step of the arrow keys, in seconds.
     const VIEWER_BAR_KEY = "plus-viewer-bar";
+    // Whether full screen takes the browser's too, over its own bars: ⛶ in its corner.
+    const VIEWER_WHOLE_KEY = "plus-viewer-whole";
+    const WHOLE_PATHS = ["M4 9V4h5", "M20 9V4h-5", "M4 15v5h5", "M20 15v5h-5"];
     const VIEWER_LAYER = 2900;
     const SEEK_STEP_S = 5;
     // The full-screen view's five zones over a picture, as the Gallery Quadrant draws them
@@ -565,6 +568,7 @@
     const VIEWS_REFUSED = 3;             // this many in a row that could not be had: no more
     const RING_EACH_WAY = 5;             // full screen's ring is these: the rest come quietly
     const SLOW_OPEN_MS = 1000;           // an opening that took this long is said in the log
+    const FRAMES_WATCHED_MS = 20000;
     const views = new Map();             // address -> its promise of a blob URL
     const viewBytes = new Map();         // address -> how much it takes, once it is here
     let viewOrder = new Map();           // address -> how near the reader it is, 0 the nearest
@@ -2181,6 +2185,9 @@
         this.host = null;
         this.nodes = {};
         this.entered = false;
+        // What had the browser's full screen as it opened (`screenChanged`).
+        this.over = fullscreenOf(this.doc);
+        this.staying = false;
         this.closed = false;
         this.scrubbing = false;
         this.before = null;
@@ -2217,6 +2224,7 @@
         const pressed = window.event && Number(window.event.timeStamp);
         const clock = window.performance && window.performance.now();
         this.pressedAt = pressed > 0 && pressed <= clock ? pressed : clock;
+        this.heardAt = clock;
         const doc = this.doc;
         const source = this.source;
         const src = source.currentSrc || source.getAttribute("src") || "";
@@ -2268,6 +2276,9 @@
         corner.appendChild(count);
         // Go to message: from the strip over the composer, where it appeared (2026-12-17:
         // "make it possible to go straight from gallery to the message it appeared in").
+        const whole = button(doc, "whole", "", "");
+        whole.appendChild(strokeIcon(doc, WHOLE_PATHS));
+        corner.appendChild(whole);
         const goto = button(doc, "goto", "Go to message", "Leave full screen and go to the message it appeared in");
         goto.hidden = true;
         corner.appendChild(goto);
@@ -2279,7 +2290,7 @@
         viewer.appendChild(loading);
         root.appendChild(viewer);
         this.host = host;
-        this.nodes = {host, viewer, stage, tap, zones, cells, back, next, corner, count, close, goto, loading};
+        this.nodes = {host, viewer, stage, tap, zones, cells, back, next, corner, count, close, goto, loading, whole};
         this.before = doc.activeElement;
         // Where it was opened from is where the reader comes back to, whatever came
         // in, was drawn again or moved meanwhile and whichever one the view moved on
@@ -2299,12 +2310,79 @@
         (doc.body || doc.documentElement).appendChild(host);
         this.readList();
         this.wire();
-        this.enter();
         try {
             close.focus({preventScroll: true});
         } catch (error) { /* fine */ }
+        this.paintWhole();
         this.show(this.items[this.at], true);
+        this.madeAt = window.performance && window.performance.now();
+        this.watchFrames();
+        // The picture first, over the page, which is left alone; the browser's full screen
+        // only once it is drawn, and only for a reader who asked for it (`pressWhole`):
+        // asked for as it opened, it stood between the press and the picture for as long as
+        // the browser, the display and the connection took over it (2026-12-29, the user's
+        // log: 3.1 to 3.6 s, for a picture the page had already).
+        if (stored(VIEWER_WHOLE_KEY, "") === "on" && this.canWhole()) {
+            const frame = (next) => window.requestAnimationFrame(next);
+            frame(() => frame(() => {
+                if (!this.closed && !fullscreenOf(doc)) this.enter();
+            }));
+        }
         return true;
+    };
+
+    /** The longest the browser drew nothing, from the view being made until its picture is
+     *  drawn (`timeOpening`). */
+    Viewer.prototype.watchFrames = function () {
+        let last = this.madeAt;
+        this.pause = 0;
+        this.watched = false;
+        const beat = () => {
+            const now = window.performance.now();
+            this.pause = Math.max(this.pause, now - last);
+            last = now;
+            if (!this.watched && !this.closed && now - this.madeAt < FRAMES_WATCHED_MS) {
+                window.requestAnimationFrame(beat);
+            }
+        };
+        window.requestAnimationFrame(beat);
+    };
+
+    /** Whether the browser's full screen would add anything: not where it allows none, nor
+     *  while the page has it already (focus mode), which this covers. */
+    Viewer.prototype.canWhole = function () {
+        const host = this.host;
+        const held = fullscreenOf(this.doc);
+        return typeof (host.requestFullscreen || host.webkitRequestFullscreen) === "function"
+            && this.doc.fullscreenEnabled !== false && (!held || held === host);
+    };
+
+    Viewer.prototype.paintWhole = function () {
+        const node = this.nodes.whole;
+        const on = fullscreenOf(this.doc) === this.host;
+        const words = on ? "Show the browser's bars again" : "Whole screen: over the browser's bars too";
+        node.hidden = !this.canWhole();
+        node.title = words;
+        node.setAttribute("aria-label", words);
+        node.setAttribute("aria-pressed", String(on));
+    };
+
+    /** ⛶: the browser's full screen, or back to its window; this browser keeps the choice
+     *  for the next one opened. */
+    Viewer.prototype.pressWhole = function () {
+        const doc = this.doc;
+        const on = fullscreenOf(doc) !== this.host;
+        keep(VIEWER_WHOLE_KEY, on ? "on" : "off");
+        if (on) {
+            this.enter();
+            return;
+        }
+        this.staying = true;
+        const leave = doc.exitFullscreen || doc.webkitExitFullscreen;
+        try {
+            const left = leave.call(doc);
+            if (left && typeof left.catch === "function") left.catch(() => null);
+        } catch (error) { /* it stays as it is */ }
     };
 
     /** The keys stay the view's: what had them hidden -- the ✕ over a picture -- they go to
@@ -2501,6 +2579,7 @@
     Viewer.prototype.timeOpening = function (media, address) {
         const clock = () => window.performance.now();
         const drawn = () => window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+            this.watched = true;
             const total = clock() - this.pressedAt;
             if (!this.showing(media) || !(total >= SLOW_OPEN_MS)) return;
             const store = this.store;
@@ -2511,6 +2590,11 @@
             const entry = {kind: "slow", total: ms(total), line: since(found.asked, found.sent),
                            server: since(found.sent, found.answered), made: ms(found.made),
                            download: since(found.answered, found.here), kb: ms(found.bytes / 1024)};
+            // The page's own part, in its steps: before it heard the press, making the view,
+            // and the longest the browser drew nothing after that.
+            entry.heard = ms(this.heardAt - this.pressedAt);
+            entry.made_view = ms(this.madeAt - this.heardAt);
+            entry.pause = ms(this.pause);
             entry.page = Math.max(0, entry.total - entry.line - entry.server - entry.download);
             if (NS.shell && typeof NS.shell.journal === "function") NS.shell.journal(entry);
         }));
@@ -2618,6 +2702,7 @@
             this.placeZoom();
         });
         nodes.close.addEventListener("click", () => this.close());
+        nodes.whole.addEventListener("click", () => this.pressWhole());
         nodes.goto.addEventListener("click", () => {
             const go = this.item && typeof this.item.goTo === "function" ? this.item.goTo : null;
             this.close();
@@ -3134,11 +3219,23 @@
         const host = this.host;
         const ask = host.requestFullscreen || host.webkitRequestFullscreen;
         if (typeof ask !== "function" || this.doc.fullscreenEnabled === false) return;
+        this.wakeNow();
         this.wakePage = restPage(this.doc, host);
+        // Refused, the overlay stands in, and the page under it is as it was.
+        const refused = () => this.wakeNow();
         try {
             const asked = ask.call(host, {navigationUI: "hide"});
-            if (asked && typeof asked.catch === "function") asked.catch(() => null);
-        } catch (error) { /* the overlay stands in */ }
+            if (asked && typeof asked.catch === "function") asked.catch(refused);
+        } catch (error) {
+            refused();
+        }
+    };
+
+    /** The page under it as it was, if it was put to rest (`restPage`). */
+    Viewer.prototype.wakeNow = function () {
+        const wake = this.wakePage;
+        this.wakePage = null;
+        if (wake) wake();
     };
 
     /** The page under `host`, which covers it all, left as it is laid out until the
@@ -3185,12 +3282,24 @@
 
     Viewer.prototype.screenChanged = function () {
         if (this.closed) return;
-        if (fullscreenOf(this.doc) === this.host) {
+        const held = fullscreenOf(this.doc);
+        const over = this.over;
+        this.over = held;
+        this.paintWhole();
+        if (held === this.host) {
             this.entered = true;
             return;
         }
-        // Ended by the browser: Escape, a back gesture, another tab.
-        if (this.entered) this.close(true);
+        // Its own ⛶ (`pressWhole`): it stays, in the browser's window.
+        if (this.staying) {
+            this.staying = false;
+            this.entered = false;
+            this.wakeNow();
+            return;
+        }
+        // Ended by the browser: Escape, a back gesture, another tab -- its own, or the
+        // page's (focus mode's), which it was shown over.
+        if (this.entered || (over && !held)) this.close(true);
     };
 
     Viewer.prototype.key = function (event) {
@@ -3376,7 +3485,7 @@
                 } catch (error) { /* gone */ }
             }
             if (this.host && this.host.parentNode) this.host.parentNode.removeChild(this.host);
-            if (this.wakePage) this.wakePage();
+            this.wakeNow();
             const before = this.before;
             if (before && before.isConnected && typeof before.focus === "function") {
                 try {
@@ -10132,7 +10241,8 @@
         ".count { display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px;",
         "  font-size: 0.9em; font-variant-numeric: tabular-nums; white-space: nowrap;",
         "  background: rgba(0, 0, 0, 0.55); }",
-        ".move[hidden], .count[hidden], .goto[hidden] { display: none; }",
+        ".move[hidden], .count[hidden], .goto[hidden], .whole[hidden] { display: none; }",
+        ".whole { width: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }",
         ".missing { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);",
         "  text-align: center; color: rgba(255, 255, 255, 0.75); }",
         ".bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: center;",

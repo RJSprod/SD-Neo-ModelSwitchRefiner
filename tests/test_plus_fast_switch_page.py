@@ -89,6 +89,11 @@ WIDTH = "document.querySelector('#mc-plus-holder').offsetWidth"
 def opened(page):
     spot = centre_of(page, ".job-frame")
     double_tap(page, spot["x"], spot["y"])
+    # The browser's own full screen, by ⛶ (docs/28 §130): only then does the page rest.
+    page.wait_for_function(f"!!{VIEWER}")
+    box = page.evaluate(f"""() => {{ const r = {VIEWER}.shadowRoot.querySelector('.whole').getBoundingClientRect();
+        return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }}""")
+    page.mouse.click(box["x"], box["y"])
     page.wait_for_function(f"!!{VIEWER} && document.fullscreenElement === {VIEWER}")
 
 

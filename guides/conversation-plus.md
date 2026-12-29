@@ -360,6 +360,8 @@ With **Switch**:
   give it two seconds.
 - **Double tap** a picture or a video to see it full screen. **Double tap**
   again, or press **Escape**, to leave.
+- It fills the browser's window. Press **⛶** in the corner to cover the
+  browser's own bars too. It stays that way until you press it again.
 - A picture has the gallery's five tap zones, as on Txt2Img. Along the top:
   **⬇ Download** (or **⬇ Folder**), **✕ Back** and **💾 Save**. Along the
   bottom: **◀ Previous** and **Next ▶**. Their words show for a
