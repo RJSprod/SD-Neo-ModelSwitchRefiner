@@ -9,10 +9,11 @@ activity. So prefer 5090, second 3090, [then] Intel Arc, and then last CPU."
 * **The line** (:func:`run`). ``@upscale`` and MOSS Ref Fast's sharpening come here and nowhere
   else. One runs at a time, in the order asked, a reference a generation is waiting for first. One
   on the processor takes a minute, so while it runs the next may go to a card that has come free.
-* **The device** (:func:`choose`), decided as each one's turn comes: the one chosen in Settings,
-  then the NVIDIA cards, the one with the most memory first, the Intel Arc, the processor. One that
-  is working (:func:`busy_on`) or has less than :data:`ROOM` free is passed over. Nothing is ever
-  moved off a card for it.
+* **The device** (:func:`choose`), decided as each one's turn comes, down one list: the NVIDIA
+  cards, the one with the most memory first, the Intel Arc, the processor. It starts at the one
+  chosen in Settings and never goes to one above it ("If I set 3090, and 3090 is busy, it should
+  fall back to arc or CPU, not 5090!"). One that is working (:func:`busy_on`) or has less than
+  :data:`ROOM` free is passed over. Nothing is ever moved off a card for it.
 * **One that fails** hands its picture to the next device, and is left alone for
   :data:`REST_SECONDS`; one whose answer is not the picture it was given, for the session.
 
@@ -80,8 +81,8 @@ def settings(shared) -> dict:
     return {OPT_DEVICE: shared.OptionInfo(
         AUTOMATIC, "Run WinkyUpscaler 2 on", gr.Dropdown, lambda: {"choices": names()}).info(
         "For @upscale and MOSS Ref Fast's sharpening, one picture at a time. When this one is working or short of "
-        "memory the next is used: the NVIDIA card with the most memory, the other NVIDIA cards, the Intel Arc, the "
-        "processor. Automatic starts at the first of those. The Arc needs Enhanced deep vision set up. Set it before "
+        "memory the next one down is used, never one above it: the NVIDIA card with the most memory, the other NVIDIA "
+        "cards, the Intel Arc, the processor. Automatic starts at the top. The Arc needs Enhanced deep vision set up. Set it before "
         "the next picture; nothing needs a restart")}
 
 
@@ -219,8 +220,13 @@ def choose(first: bool = False, tried=()) -> tuple:
     before it was passed over."""
     wanted = chosen()
     order = [*cards(), THE_ARC, THE_PROCESSOR]
-    order.sort(key=lambda place: place.name != wanted)  # stable: the chosen one, then the rest as they were
     passed = []
+    if wanted != AUTOMATIC:
+        at = next((at for at, place in enumerate(order) if place.name == wanted), None)
+        if at is None:  # a card that is not there now: which of the others stand above it is not known
+            passed.append(f"{wanted}: it was not found")
+            at = order.index(THE_ARC)
+        order = order[at:]
     for place in order:
         if place.kind == "cpu":
             break

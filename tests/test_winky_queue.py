@@ -93,26 +93,30 @@ def went(first=False):
     return queue.choose(first)[0].name
 
 
-def without(name):
-    return next(each for each in ALL if each != name)
-
-
 class TestWhichDevice:
     def test_nothing_working_it_is_the_card_with_the_most_memory(self, machine):
         assert went() == BIG and queue.choose() == (machine.cards[0], [])
 
     @pytest.mark.parametrize("wanted", ALL)
-    def test_the_chosen_one_is_first_and_the_rest_keep_their_order(self, machine, wanted):
+    def test_it_starts_at_the_chosen_one_and_only_goes_down(self, machine, wanted):
         machine.wanted = wanted
-        assert went() == wanted
-        if wanted != "Processor":
-            machine.percent[wanted] = 90
-            machine.arc = wanted != "Intel Arc"
-            assert went() == without(wanted)
+        for at in range(ALL.index(wanted), len(ALL)):
+            assert went() == ALL[at]
+            machine.percent[ALL[at]] = 90
+            machine.arc = machine.arc and ALL[at] != "Intel Arc"
+        assert went() == "Processor"
 
-    def test_a_card_that_was_taken_out_is_automatic(self, machine):
+    def test_one_that_fails_hands_it_down_and_never_up(self, machine):
+        machine.wanted = SMALL
+        machine.broken["cuda:GPU-1a"] = runtime.Failed("it did not start")
+        queue.run(Image.new("RGB", (64, 64), "gray"))
+        assert machine.ran == ["arc"]
+
+    def test_a_card_that_is_not_there_puts_it_on_no_other_card(self, machine):
         machine.wanted = "NVIDIA GeForce RTX 4090"
-        assert went() == BIG
+        assert queue.choose() == (queue.THE_ARC, ["NVIDIA GeForce RTX 4090: it was not found"])
+        machine.arc = False
+        assert went() == "Processor"
 
     def test_each_that_works_is_passed_over_and_the_processor_is_last(self, machine, monkeypatch):
         writing(monkeypatch, mc_broker.cuda_execution(0, uuid="GPU-0a", name=BIG))
@@ -131,7 +135,7 @@ class TestWhichDevice:
         machine.wanted = SMALL
         machine.percent[SMALL] = 100
         monkeypatch.setattr(mc_broker, "host_busy", lambda: True)
-        assert went(first=True) == SMALL and went() == BIG
+        assert went(first=True) == SMALL and went() == "Intel Arc"
         machine.percent[BIG] = 100  # and that is said of Forge's card alone
         machine.wanted = BIG
         assert went(first=True) == SMALL
@@ -167,7 +171,7 @@ class TestWhichDevice:
         assert went() == BIG
         machine.wanted = "Intel Arc"
         monkeypatch.setattr(mc_broker, "host_ram_fits", lambda size: size < 2 * queue.GB)
-        assert went() == BIG
+        assert went() == "Processor"
 
     def test_a_waiting_generation_gives_back_what_forge_only_keeps(self, machine, monkeypatch):
         machine.wanted = SMALL
@@ -178,7 +182,7 @@ class TestWhichDevice:
             return 4 * queue.GB
 
         monkeypatch.setattr(mc_broker, "release_cached_vram", release)
-        assert went() == BIG and machine.cards[1].free == queue.GB
+        assert went() == "Intel Arc" and machine.cards[1].free == queue.GB
         assert went(first=True) == SMALL
 
     def test_the_arc_wants_deep_visions_openvino_and_deep_vision_idle(self, machine, monkeypatch):
