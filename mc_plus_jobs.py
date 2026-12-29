@@ -704,6 +704,16 @@ def for_thread(key) -> list:
         return [describe(job) for job in sorted(found, key=lambda job: (job["created"], job["step"]))]
 
 
+def making(character, threads) -> int:
+    """How many jobs of ``threads`` are on their way to a picture or a video: not one that
+    waits for Run, nor one held until its thread is opened again."""
+    _load()
+    wanted = {(str(character), str(thread)) for thread in threads}
+    with _lock:
+        return sum(1 for job in _jobs.values() if job.get("state") in (QUEUED, WRITING, RUNNING)
+                   and _thread_of(job) in wanted and _thread_of(job) not in _held)
+
+
 def _conversation_of(key):
     """``key``'s conversation as it is on disk, or None. Never raises."""
     try:
@@ -1232,13 +1242,14 @@ WAITING_FOR_WORDS = "Its prompt is being written…"
 
 
 def start_early(key, call: dict, job_id: str, step: int, ids: list, awaiting: bool = False,
-                reply: str = "", **context) -> bool:
+                reply: str = "", at: int | None = None, **context) -> bool:
     """Start one call of a reply that is still being written (2026-12-20: images start as
     each call is written, so the picture card is drawing while the model writes the next
     call): the job :func:`create` would make for it, made now, when it runs as written --
     queued, its prompt final, no pass of the model before it. ``ids``: the ids of the
     reply's calls started so far, this one last; ``reply``, the id of the operation writing
-    the reply (:data:`FOR_REPLY`). Whether it was started; one that would not run as
+    the reply (:data:`FOR_REPLY`), and ``at`` the reply's place in the thread, where its
+    picture is found should the reply never be saved. Whether it was started; one that would not run as
     written is left for :func:`create`. Never raises."""
     import mc_plus
 
@@ -1265,6 +1276,8 @@ def start_early(key, call: dict, job_id: str, step: int, ids: list, awaiting: bo
             return False
         job[EARLY] = True
         job[FOR_REPLY] = str(reply or "")
+        if isinstance(at, int):
+            job["at"] = at
         with _lock:
             _jobs[job_id] = job
             _save_locked()

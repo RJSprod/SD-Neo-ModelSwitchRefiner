@@ -1895,8 +1895,8 @@ Checks: `tests/test_conversation_ops.py`'s `TestEditingYourMessageBranches` and
 - **Where.** **Gallery** in the room's head, before Macros… and Learn.
 - **What.** Every picture and video of the character's Conversation+ threads, a group a
   thread, newest thread first and each thread's oldest first; a thread with none is left
-  out (`mc_llm_media.gallery`, from `listing`, at most `GALLERY_MOST` of a thread, its
-  newest). Served by `GET {PREFIX}/gallery?character` (`mc_plus_api.gallery`), read at
+  out (`mc_llm_media.gallery`, from `listing`, every one of them since
+  2026-12-29: §124). Served by `GET {PREFIX}/gallery?character` (`mc_plus_api.gallery`), read at
   each open, one request, nothing held open. A group's head says its title (*Untitled
   thread* without one), how many pictures and videos, and **Open thread**, which puts the
   Gallery away and opens the thread in the room.
@@ -4849,7 +4849,7 @@ thumb, so i can flick scroll"; "The gallery in the strip should include it all".
 - `GET …/plus/strip?character&thread` (`mc_plus_api.strip`, `mc_llm_media.strip`): the family's
   pictures and videos, a group a message of yours (shared messages one group), every version of
   every reply, each file once, `{thread, number, kind, url, tile, playable, label, index,
-  version}`, at most `STRIP_MOST`.
+  version}`, every one of them, in the order of §124.
 - The room: **▦** in the composer's row (`stripToggle`, kept as `plus-strip`), the strip before
   the Last line and after the stage (`drawStrip`), a numbered mark for each message with its
   words as its title, Gallery tiles (`galleryItem`), a hold through `galleryAttacher`, and the
@@ -7508,3 +7508,42 @@ too. A done card has no Again: the same picture would come out.
 
 Checks: `tests/test_plus_upscale.py`, `tests/test_plus_upscale_page.py` (Chromium). The real network
 was run on one 1600 x 1200 picture. Not run in a running Forge or with a real chat model.
+
+## 124. Every picture in the strip and the Gallery, and this branch's in full screen (2026-12-29)
+
+> "The gallery strip and gallery in conversation+ need to contain every image created in that
+> thread, regardless if it was internally branched through retry / send again"; "the ability to
+> jump to message should jump me straight to the thread it was created in even if sub branched";
+> "in a long conversation, the last image in a reply is not in the gallery strip as the last
+> image"; "When i open an image in a thread, going left and right should be a different list than
+> gallery ... only what is visible in the thread current sub branch".
+
+**What was missing.** The strip stopped at the first 600, so a long conversation's newest were the
+ones left out; the Gallery at a branch's newest 400. What other branches made came after the
+conversation on screen, so its last picture was not the strip's last. What a stopped reply had
+already made was in no reply, so in no strip. A new reply did not make the strip ask again: it read
+the thread's revision where it is not. And a picture that ended in another branch changed
+nothing the strip asks after.
+
+**The strip** (`mc_llm_media.strip`). No most. Groups by message, another branch's at a message
+before this one's, one longer than the conversation on screen before its last; in a group what the
+version on screen shows comes last. So the last picture of the last reply on screen is always the
+last. One no reply keeps goes with the message its reply was to be (`at`, kept by `start_early`),
+else with the job before it (`_places`). While the family makes anything (`pending`), the page asks
+again every four seconds; drawn again only when it changed, left where it was scrolled unless at
+its end.
+
+**Go to message** goes to the conversation on screen where that has it, else to the oldest branch
+that does, which is where it was made; the Gallery has it too. It waits up to eight seconds for a
+thread slow to come, where it gave up after 120 ms.
+
+**Full screen from the conversation** steps through `Cards.mediaList`, which was this branch's
+already. It found its place by a picture's address, and one attached again has the same address in
+both places: from the second, › went on from the first, round and round. Each has a place now
+(`ownKey`).
+
+A branch made before 2026-12-17 does not know where it came from, and is a thread of its own here
+as in Threads….
+
+Checks: `tests/test_plus_every_picture.py`, and in Chromium `test_plus_family_page.py`,
+`test_plus_gallery_page.py`, `test_plus_viewer_moves_page.py`. Not run on the user's machine.

@@ -819,7 +819,7 @@ def let_go(found: Found | None) -> None:
 # ------------------------------------------------------------- the list --
 
 
-def listing(key, most: int = MOST_LISTED, identities: bool = False) -> list:
+def listing(key, most: int | None = MOST_LISTED, identities: bool = False) -> list:
     """The thread's pictures and videos as the page lists them, newest first:
     ``{name, kind, number, label, thumb, seconds, span, tokens, described, cut, url,
     tile, playable}``, at most ``most``.
@@ -888,8 +888,12 @@ def listing(key, most: int = MOST_LISTED, identities: bool = False) -> list:
                 put(IMAGE, number, index, label="Your picture", thumb=small, url=served,
                     tile=small)
     replies = _replies_of(conversation)
-    for job in mc_plus_jobs.for_thread(key):
+    jobs = mc_plus_jobs.for_thread(key)
+    # Where Go to message takes you, for the Gallery (:func:`_places`).
+    places = _places(conversation, jobs) if identities else {}
+    for job in jobs:
         order = replies.get(str(job.get("id") or ""), len(messages))
+        place = places.get(str(job.get("id") or ""))
         for output in job.get("outputs") or []:
             number = int(output.get("number") or 0)
             if not number:
@@ -904,6 +908,8 @@ def listing(key, most: int = MOST_LISTED, identities: bool = False) -> list:
             # frames a message of yours carried it to the model as.
             made = items[f"{kind}.{number}"]
             made["label"] = "Made by " + ("@" + str(job["macro"]) if job.get("macro") else "a macro")
+            if place is not None:
+                made["index"], made["version"] = place
             if url:
                 made.update(url=url, tile=small, playable=kind == VIDEO)
     shown = sorted(items.values(), key=lambda item: (-item["order"], -item["number"]))
@@ -920,6 +926,8 @@ def listing(key, most: int = MOST_LISTED, identities: bool = False) -> list:
             records = sorted(recorded[item["kind"]].get(item["number"]) or [])
             made = [record for record in records if record.startswith(prefix)]
             item["same"] = (made or records or [f"{key.thread_id}/{item['name']}"])[0]
+            item.setdefault("index", item["order"])
+            item.setdefault("version", 0)
     for item in shown:
         item.pop("order", None)
         if not item["label"]:
@@ -927,17 +935,15 @@ def listing(key, most: int = MOST_LISTED, identities: bool = False) -> list:
     return shown[:most]
 
 
-GALLERY_MOST = 400
-"""The most of one thread's pictures and videos a gallery shows: its newest."""
-
-
 def gallery(character) -> list:
     """Every picture and video of ``character``'s Conversation+ threads, a group a
     thread (2026-12-11: "a media gallery view for all the media grouped by its
     thread"): ``[{thread_id, title, updated, items}]``, the threads newest first as
     the room lists them, and each one's media in the order they came, oldest first --
-    :func:`listing`'s items, each with the ``thread`` it came in: a thread's branches are
-    one group. A thread with none is left out, and so is one that
+    :func:`listing`'s items, each with the ``thread`` it came in and the ``index`` and
+    ``version`` of its message there (Go to message): a thread's branches are one group,
+    and every one of them is listed (2026-12-29: "need to contain every image created in
+    that thread, regardless if it was internally branched"). A thread with none is left out, and so is one that
     cannot be read."""
     import mc_llm_conversation_service as service
     import mc_llm_conversation_store as store_module
@@ -952,7 +958,7 @@ def gallery(character) -> list:
             continue
         try:
             items = listing(store_module.Key(character=character, thread_id=thread_id),
-                            most=GALLERY_MOST, identities=True)
+                            most=None, identities=True)
         except Exception:
             logger.debug("Model Chain: a thread's pictures could not be listed for the gallery",
                          exc_info=True)
@@ -991,8 +997,38 @@ def gallery(character) -> list:
     return groups
 
 
-STRIP_MOST = 600
-"""The most pictures and videos the strip over the composer lists for a family."""
+def _places(conversation, jobs) -> dict:
+    """``{job id: (index, version)}``: the message of ``conversation`` each of ``jobs``
+    came in, and which version of that reply made it. One no reply of it keeps -- of a
+    reply that was stopped, or deleted since -- is with the message its reply was to be
+    (``at``), or else with the job before it (2026-12-29)."""
+    import mc_plus
+
+    found: dict = {}
+    messages = list(getattr(conversation, "messages", None) or ())
+    kept = mc_plus.reply_jobs(conversation)
+    for index, message in enumerate(messages):
+        if getattr(message, "role", "") != "assistant":
+            continue
+        for version, text in enumerate(getattr(message, "versions", None) or ()):
+            for job_id in kept.get(mc_plus.digest(text)) or ():
+                found.setdefault(job_id, (index, version))
+    last, before = max(len(messages) - 1, 0), None
+    for job in sorted(jobs, key=lambda job: (float(job.get("created") or 0.0), int(job.get("step") or 0))):
+        job_id = str(job.get("id") or "")
+        if job_id in found:
+            before = found[job_id][0]
+            continue
+        at = job.get("at")
+        if not isinstance(at, int) or isinstance(at, bool):
+            at = before if before is not None else last
+        at = min(max(at, 0), last)
+        if at and job.get("at") == at and getattr(messages[at], "role", "") == "user":
+            # Its reply was never written, and what is there now is your next message: the
+            # one it answered is before it.
+            at -= 1
+        found[job_id] = (at, 0)
+    return found
 
 
 def strip(key) -> list:
@@ -1002,12 +1038,19 @@ def strip(key) -> list:
     screen like the current gallery, and make it possible to go straight from gallery to
     the message it appeared in"; "The gallery in the strip should include it all").
 
-    ``[{index, text, items}]``, your messages in the order they came, each with what
-    came of it -- the pictures it carried, and what every version of every reply to it
-    made, in each thread of the family. An item is ``{thread, number, kind, url, tile,
-    playable, label, index, version}``: the thread and message it appeared in, and the
-    reply's version that made it, which is where Go to message takes you. A message the
-    family shares is one group, and each file is listed once. Never raises."""
+    ``[{index, text, items}]``, each message of yours with what came of it -- the pictures
+    it carried, and what every version of every reply to it made, in each thread of the
+    family. An item is ``{thread, number, kind, url, tile, playable, label, index,
+    version}``: the thread and message it appeared in, and the reply's version that made
+    it, which is where Go to message takes you: here, where this thread has it, else the
+    thread it was made in (2026-12-29: "jump me straight to the thread it was created in
+    even if sub branched"). A message the family shares is one group, and each file is
+    listed once, however many there are: also what a stopped reply had made.
+
+    In the order of the conversation on screen, what other branches made at a message
+    before what is shown here at it, so that the last picture of the last reply on screen
+    is the last of all (2026-12-29: "the last image in a reply is not in the gallery strip
+    as the last image"). Never raises."""
     import mc_llm_conversation_service as service
     import mc_llm_conversation_store as store_module
     import mc_plus
@@ -1018,86 +1061,87 @@ def strip(key) -> list:
     except Exception:
         threads = [key.thread_id]
     groups: dict = {}
-    order: list = []
-    seen: set = set()
-    count = 0
+    yours: set = set()
+    made: dict = {}
     for thread_id in threads:
         thread = store_module.Key(character=key.character, thread_id=thread_id)
         try:
             conversation, _ = store_module.read(service.chats(), thread)
             messages = list(conversation.messages)
             state = mc_plus.state(thread)
-            kept = mc_plus.reply_jobs(conversation)
-            jobs = {str(job.get("id") or ""): job for job in mc_plus_jobs.for_thread(thread)}
+            jobs = mc_plus_jobs.for_thread(thread)
+            places = _places(conversation, jobs)
         except Exception:
             logger.debug("Model Chain: a thread's pictures could not be read for the strip",
                          exc_info=True)
             continue
         pictures, videos = state.get("pictures") or {}, state.get("videos") or {}
-        asked = -1
+        here = thread_id == key.thread_id
+        asked_at: list = []
+        group = None
         for index, message in enumerate(messages):
-            role = getattr(message, "role", "")
-            if role == "user":
-                asked = index
-                said = mc_plus.digest(getattr(message, "text", ""))
-                group_key = (index, said)
-                if group_key not in groups:
-                    groups[group_key] = {"index": index, "text": str(getattr(message, "text", ""))[:120],
-                                         "thread": thread_id, "items": []}
-                    order.append(group_key)
-            if asked < 0:
-                continue
-            group = groups[(asked, mc_plus.digest(getattr(messages[asked], "text", "")))]
-            if role == "user":
-                for record in _records(message):
-                    if record in seen:
-                        continue
-                    seen.add(record)
-                    served = mc_llm_attachments_url(record)
-                    if _meta(record) is not None:
-                        number = videos.get(record)
-                        if not number:
-                            continue
-                        first = served + "?first=1" if served else ""
-                        group["items"].append({"thread": thread_id, "number": int(number),
-                                               "kind": VIDEO, "url": first, "tile": first,
-                                               "playable": False, "label": "Your video",
-                                               "index": index, "version": 0})
-                    else:
-                        number = pictures.get(record)
-                        if not number:
-                            continue
-                        group["items"].append({"thread": thread_id, "number": int(number),
-                                               "kind": IMAGE, "url": served,
-                                               "tile": mc_llm_attachments_url(record, whole=False),
-                                               "playable": False, "label": "Your picture",
-                                               "index": index, "version": 0})
-                continue
-            if role != "assistant":
-                continue
-            for version, text in enumerate(getattr(message, "versions", None) or ()):
-                for job_id in kept.get(mc_plus.digest(text)) or ():
-                    job = jobs.get(job_id)
-                    if not job:
-                        continue
-                    for output in job.get("outputs") or []:
-                        number = int(output.get("number") or 0)
-                        url = str(output.get("url") or "")
-                        same = f"{job_id}:{output.get('index', number)}:{url}"
-                        if not number or not url or same in seen:
-                            continue
-                        seen.add(same)
-                        kind = IMAGE if output.get("kind") == "image" else VIDEO
-                        small = url + ("&" if "?" in url else "?") + "small=1"
-                        group["items"].append({
-                            "thread": thread_id, "number": number, "kind": kind, "url": url,
-                            "tile": small if kind == VIDEO else url, "playable": kind == VIDEO,
-                            "label": "Made by " + ("@" + str(job["macro"]) if job.get("macro") else "a macro"),
-                            "index": index, "version": version})
-                        count += 1
-                        if count >= STRIP_MOST:
-                            break
-    return [groups[group_key] for group_key in order if groups[group_key]["items"]]
+            if getattr(message, "role", "") == "user" or group is None:
+                said = str(getattr(message, "text", "")) if getattr(message, "role", "") == "user" else ""
+                group = groups.setdefault((index, mc_plus.digest(said)), {
+                    "index": index, "text": said[:120], "thread": thread_id, "items": []})
+            asked_at.append(group)
+            for record in _records(message) if getattr(message, "role", "") == "user" else ():
+                clip = _meta(record) is not None
+                number = (videos if clip else pictures).get(record)
+                if record in yours or not number:
+                    continue
+                yours.add(record)
+                served = mc_llm_attachments_url(record)
+                url = (served + "?first=1" if served else "") if clip else served
+                group["items"].append({
+                    "thread": thread_id, "number": int(number), "kind": VIDEO if clip else IMAGE,
+                    "url": url, "tile": url if clip else mc_llm_attachments_url(record, whole=False),
+                    "playable": False, "label": "Your video" if clip else "Your picture",
+                    "index": index, "version": 0})
+        if not asked_at:
+            continue
+        for job in jobs:
+            job_id = str(job.get("id") or "")
+            index, version = places[job_id]
+            shown = here and version == int(getattr(messages[index], "active", 0) or 0)
+            for place, output in enumerate(job.get("outputs") or [], start=1):
+                number = int(output.get("number") or 0)
+                url = str(output.get("url") or "")
+                same = (job_id, place)
+                # This thread's first, then the family's from the oldest: one a branch
+                # copied is where it was made.
+                if not number or not url or same in made:
+                    continue
+                kind = IMAGE if output.get("kind") == "image" else VIDEO
+                small = url + ("&" if "?" in url else "?") + "small=1"
+                order = (shown, float(job.get("created") or 0.0), int(job.get("run") or 0),
+                         int(job.get("step") or 0), place)
+                made[same] = (order, asked_at[index], {
+                    "thread": thread_id, "number": number, "kind": kind, "url": url,
+                    "tile": small if kind == VIDEO else url, "playable": kind == VIDEO,
+                    "label": "Made by " + ("@" + str(job["macro"]) if job.get("macro") else "a macro"),
+                    "index": index, "version": version})
+    for _, group, item in sorted(made.values(), key=lambda entry: entry[0]):
+        group["items"].append(item)
+    listed = [group for group in groups.values() if group["items"]]
+    last = max((group["index"] for group in listed if group["thread"] == key.thread_id), default=0)
+    listed.sort(key=lambda group: (min(group["index"], last), group["thread"] == key.thread_id,
+                                   group["index"]))
+    return listed
+
+
+def pending(key) -> int:
+    """How many pictures and videos ``key``'s family of threads is still making: the strip
+    is asked again while there are any, since one that ends in another branch is no news
+    to the thread on screen. Never raises."""
+    import mc_plus
+    import mc_plus_jobs
+
+    try:
+        return mc_plus_jobs.making(key.character, mc_plus.family(key))
+    except Exception:
+        logger.debug("Model Chain: could not read what a thread is making", exc_info=True)
+        return 0
 
 
 def mc_llm_attachments_url(record: str, whole: bool = True) -> str:

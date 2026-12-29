@@ -213,3 +213,83 @@ class TestTheStrip:
         settle(page, 300)
         assert page.evaluate(VIEWER) is None
         assert selected(page)[-1] == ["Ada", "t8"]
+
+    def test_it_looks_again_while_a_branch_is_making_something_and_stays_where_it_is(self, page):
+        page.evaluate(self.GROUPS)
+        page.evaluate("answers.strip.pending = 1; openPlus()")
+        settle(page, 120)
+        page.evaluate("$('.strip-toggle').click()")
+        settle(page, 250)
+        asked = "calls.filter((c) => String(c[2] || '').indexOf('/plus/strip') === 0).length"
+        before = page.evaluate(asked)
+        page.evaluate("""() => { const items = answers.strip.groups[0].items;
+            window.firstTile = $('.strip .strip-tile');
+            answers.strip = {ok: true, pending: 1, groups: [Object.assign({}, answers.strip.groups[0],
+                {items: items.concat([Object.assign({}, items[1], {number: 4, url: "/out/c", tile: "/out/c"})])})]}; }""")
+        page.wait_for_function("$$('.strip .strip-tile').length === 3", timeout=9000)
+        assert page.evaluate(asked) > before
+        # Nothing new: not drawn again.
+        page.evaluate("window.firstTile = $('.strip .strip-tile'); answers.strip.pending = 0;")
+        count = page.evaluate(asked)
+        page.wait_for_function(f"{asked} > {count}", timeout=9000)
+        settle(page, 100)
+        assert page.evaluate("$('.strip .strip-tile') === window.firstTile") is True
+        # Nothing is on its way: not asked again.
+        count = page.evaluate(asked)
+        page.wait_for_timeout(4600)
+        assert page.evaluate(asked) == count
+
+    def test_a_strip_scrolled_back_stays_there_and_one_at_its_end_follows(self, page):
+        page.evaluate("""() => { const item = (n) => ({thread: "t1", number: n, kind: "image", url: "/out/" + n,
+                tile: "/out/" + n, playable: false, label: "", index: 1, version: 0});
+            window.many = (n) => [{index: 0, text: "Go", thread: "t1", items: Array.from({length: n}, (_, i) => item(i + 1))}];
+            answers.strip = {ok: true, groups: many(60)};
+            const serve = window.serve;
+            window.serve = (m, path, b) => path.indexOf("/plus/strip") === 0 ? answers.strip : serve(m, path, b); }""")
+        page.evaluate("openPlus()")
+        settle(page, 120)
+        page.evaluate("$('.strip-toggle').click()")
+        settle(page, 250)
+        gap = "(() => { const s = $('.strip'); return s.scrollWidth - s.clientWidth - s.scrollLeft; })()"
+        again = """(n) => { answers.strip = {ok: true, groups: many(n)};
+            fake.view.conversation.conversation.revision = "r" + n; fake.announce(); }"""
+        assert page.evaluate("$('.strip').scrollWidth > 2 * $('.strip').clientWidth") and page.evaluate(gap) <= 1
+        page.evaluate(again, 61)
+        page.wait_for_function("$$('.strip .strip-tile').length === 61")
+        assert page.evaluate(gap) <= 1
+        page.evaluate("$('.strip').scrollLeft = 100")
+        page.evaluate(again, 62)
+        page.wait_for_function("$$('.strip .strip-tile').length === 62")
+        assert page.evaluate("$('.strip').scrollLeft") == 100
+
+    def test_go_to_message_waits_for_a_thread_slow_to_come(self, page):
+        page.evaluate(self.GROUPS)
+        page.evaluate("openPlus()")
+        settle(page, 120)
+        page.evaluate("$('.strip-toggle').click()")
+        settle(page, 250)
+        # The other thread's messages come two seconds after it is chosen.
+        page.evaluate("""() => {
+            window.shownRows = [];
+            const scroll = Element.prototype.scrollIntoView;
+            Element.prototype.scrollIntoView = function (o) {
+                if (this.dataset && this.dataset.row !== undefined && this.closest('.transcript')) {
+                    shownRows.push([fake.view.selection.thread, this.dataset.row]); }
+                return scroll.call(this, o); };
+            const select = fake.select;
+            fake.select = function (c, t) {
+                const whole = fake.view.conversation.messages;
+                fake.view.conversation.messages = [];
+                setTimeout(() => { fake.view.conversation.messages = whole;
+                    fake.view.conversation.conversation.revision = "late"; fake.announce(); }, 2000);
+                return select.call(this, c, t); }; }""")
+        box = page.evaluate("""() => { const box = $$('.strip .strip-tile')[1].getBoundingClientRect();
+            return {x: box.left + box.width / 2, y: box.top + box.height / 2}; }""")
+        page.mouse.click(box["x"], box["y"])
+        page.wait_for_function(f"!!{VIEWER}")
+        settle(page, 450)
+        page.evaluate(f"{VIEWER}.shadowRoot.querySelector('.goto').click()")
+        settle(page, 600)
+        assert page.evaluate("shownRows") == []
+        page.wait_for_function("shownRows.length > 0", timeout=6000)
+        assert page.evaluate("shownRows[0]") == ["t8", "1"]

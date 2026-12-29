@@ -786,8 +786,8 @@ Ask again, or name the macro.
 ### The strip
 
 - The round button with four squares, in the row of the box you write in, beside **Aa**, shows or hides the strip, over the box and under **Jump to latest**. This browser keeps whether it shows.
-- It holds every picture and video of the conversation and its branches, each once. A small number marks each of your messages before what came of it; pointing at the number shows the message's first words.
-- A tap shows one full screen, moving through all of them. **Go to message** leaves full screen and goes to the reply that made it, in the thread it appeared in, that version shown.
+- It holds every picture and video of the conversation and its branches, each once, however many there are, with what a stopped reply had already made. They follow the conversation on screen: what other branches made at a message comes before what is shown here at it, so the last picture of the last reply on screen is the last in the strip. While any branch is still making something, the strip looks again every few seconds. A small number marks each of your messages before what came of it; pointing at the number shows the message's first words.
+- A tap shows one full screen, moving through all of them. **Go to message** leaves full screen and goes to the reply that made it, that version shown: in the conversation on screen when it is there, else in the branch it was made in.
 - A hold, or a right click, attaches it to your message, as on a card.
 
 ## The cards
@@ -1021,7 +1021,7 @@ Forge also saves every picture a Forge macro makes, as Generate does.
 - Double tap a picture or a video to see it full screen: two taps within 300 milliseconds and 32 pixels. A double tap anywhere in full screen, or Escape, leaves.
 - Over a picture are the Gallery Quadrant's five tap zones, as over Txt2Img's gallery: the top half in thirds -- **⬇ Download** (or **⬇ Folder**, as its setting says), **✕ Back** to the conversation, **💾 Save** (Forge's Save) -- and the bottom in halves, **◀ Previous** and **Next ▶**. Their words show for half a second when the first picture shows. A tap acts once 300 milliseconds have passed with no second tap, and draws nothing over the picture, and neither does the mouse. Two quick taps leave instead, on any zone. At either end a tap does nothing. Forge's Save of a picture of yours says why not; **⬇** downloads it instead. ‹ › and ✕ are not shown over a picture.
 - The zones always cover the whole view, however wide the window. There is nothing to drag.
-- The ← and → keys (a remote's Left and Right), or a swipe of 48 pixels, move through every picture and video of the conversation, in order, the reply being written included. A swipe never presses a zone. The corner says where you are, such as "3 of 17".
+- The ← and → keys (a remote's Left and Right), or a swipe of 48 pixels, move through every picture and video of the conversation on screen, in order, the reply being written included: this branch alone, with a picture you shared more than once in each of its places. Opened from the strip or the Gallery, full screen moves through all of theirs, other branches' too. A swipe never presses a zone. The corner says where you are, such as "3 of 17".
 - A video has no zones: a tap plays or pauses it, a double tap or **✕** leaves, and **‹** and **›** on the screen move.
 - The mouse wheel, a pinch or a remote desktop's two fingers zoom a picture or a video, up to eight times, around where they begin, and it holds where they stop. Zoomed in, drag or flick it around; a drag then never moves to another. The next one shows whole. The wheel over a video's bar zooms nothing.
 - A tap, then straight away a drag down zooms in and a drag up zooms out, by the drag's length, around where it was pressed; it holds where it is let go. The tap before it presses no zone and pauses no video, and it is no double tap.
@@ -1844,7 +1844,7 @@ The room says where it went:
 - **Per row** sets how many show in a row, from 1 to 10, 4 to start. It is kept by this browser.
 - A tile is a small copy. A video a macro made shows its first frame and ▶: tap it to play it in its tile, and tap again to pause. A video you attached shows **Clip** and its first frame. It is kept as frames for the model and does not play.
 - Tap a picture, or double tap anything, for full screen. It moves through the whole Gallery. Escape leaves full screen, and the Gallery stays.
-- A thread shows up to 400 pictures and videos, its newest.
+- A thread shows every picture and video it has, its branches' too. In full screen, **Go to message** puts the Gallery away and goes to the reply that made it, in the branch it was made in.
 - Each picture and video is shown once, in the oldest thread it is in. A branch copies the messages and replies before it, and their pictures are the same files; the Gallery lists them under the thread they first came in.
 - In full screen, a hold attaches what it shows to your next message. One of another thread is attached by reference to that thread: the file kept on this machine goes, nothing is uploaded again, and in this thread it gets a number of its own. A second hold takes it off.
 - **Done** closes it. With nothing to show:

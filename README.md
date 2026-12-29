@@ -6707,7 +6707,12 @@ i can flick scroll ... make it compact, make it hidden when not needed"). A roun
 squares in the composer's row, drawn as the paperclip and **Aa** are, shows or hides one sideways row of every picture and video of the conversation and its
 branches, each once, a small number marking each of your messages before what came of it
 (`GET …/plus/strip`, `mc_llm_media.strip`). A tap shows one full screen, moving through all of
-them, with **Go to message**: the reply that made it, in its thread, that version shown. A hold
+them, with **Go to message**: the reply that made it, that version shown, in the conversation on
+screen when it is there, else in the branch it was made in. Since 2026-12-29 ("need to contain every
+image created in that thread, regardless if it was internally branched") there is no most (it had
+been the first 600), what a stopped reply had made is there too, the strip looks again while any
+branch is still making something, and the last picture of the last reply on screen is the last of
+all. The Gallery lists all of a thread's (it had been 400 a branch) and has **Go to message** too. A hold
 attaches it ([docs/28 §75](docs/28-conversation-plus.md)).
 
 **LoRA schedules in a WanGP macro** (2026-12-10). A WanGP macro keeps each LoRA's
@@ -6837,7 +6842,8 @@ is ever written over another file.
 **Full screen.** Double tap a picture or a video -- a card's, a picture of yours, or
 a message's picture in the WanGP studio -- to see it alone, on the browser's full
 screen where it allows one, and double tap again, press ✕ or Escape to leave. It
-moves through every picture and video in the conversation, in its order
+moves through every picture and video in the conversation on screen, in its order -- this branch
+alone, one you shared twice in both its places; the strip and the Gallery step through everything
 (2026-12-11): swipe, press ← or → (a remote's D-pad too), or press ‹ › on the
 screen, and *3 of 17* in the corner says where you are. A video there plays and
 pauses by a tap, with Play/Pause, a scrubber, the time and the sound in a bar, and

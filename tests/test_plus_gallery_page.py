@@ -506,3 +506,20 @@ def test_a_video_the_browser_will_not_play_with_sound_plays_muted(page):
     page.wait_for_function(f"window.plays.length > 1 && !{TILES}[1].querySelector('video').paused")
     assert page.evaluate("window.plays") == [False, True]
     assert page.evaluate(f"{TILES}[1].querySelector('video').muted") is True
+
+
+def test_go_to_message_puts_the_gallery_away_and_goes_to_the_branch_that_made_it(page):
+    groups = [dict(GROUPS[0], items=[
+        dict(picture("image.1", "j1"), thread="t1", index=1, version=0),
+        dict(picture("image.2", "j3"), thread="t8", index=1, version=0)])]
+    serve_gallery(page, groups)
+    gallery(page)
+    at = tile(page, 1)
+    page.mouse.click(at["x"], at["y"])
+    page.wait_for_function(f"!!{VIEWER}")
+    settle(page, 450)
+    assert in_view(page, "root.querySelector('.goto').hidden") is False
+    page.evaluate(f"{VIEWER}.shadowRoot.querySelector('.goto').click()")
+    settle(page, 300)
+    assert page.evaluate(VIEWER) is None and page.evaluate(LAYER) is None
+    assert page.evaluate("calls.filter((c) => c[0] === 'select').pop()") == ["select", "Ada", "t8"]

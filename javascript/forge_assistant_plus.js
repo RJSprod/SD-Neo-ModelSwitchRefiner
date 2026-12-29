@@ -307,6 +307,11 @@
     const ROOM_THREAD_KEY = "plus-room-thread:";
     // Whether this browser shows the strip over the room's composer.
     const STRIP_KEY = "plus-strip";
+    // How often the strip is asked again while a branch of its conversation is still
+    // making a picture or a video, or after it could not be read.
+    const STRIP_AGAIN_MS = 4000;
+    // How long Go to message waits for the thread it goes to to be drawn.
+    const GO_WAIT_MS = 8000;
     // What the room says once a command has taken it to a branch of its own.
     /** A bank's threads as families -- a thread and its branches -- in the bank's order:
      *  `[{thread, members}]`, `thread` the one ``open`` where it is of that family, else
@@ -1925,7 +1930,8 @@
         // One picture with nothing of a conversation's to do to it (MOSS Ref Fast's Last
         // image): no zones over it, and the ✕ shows.
         this.alone = !!(from && from.alone);
-        this.first = {kind: this.video ? "video" : "image", url: (from && from.url) || "", opened: true};
+        this.first = {kind: this.video ? "video" : "image", url: (from && from.url) || "",
+                      key: (from && from.key) || "", opened: true};
         this.items = [this.first];
         this.at = 0;
         this.item = null;
@@ -2064,12 +2070,17 @@
 
     /** The conversation's pictures and videos as its cards have them now, and where
      *  among them the view is: the one it shows, else the one it was opened on, found
-     *  by its address. One that is not among them is shown alone. */
+     *  by its place in the conversation (`key`), else by its address. One that is not among them is shown alone. A picture you
+     *  attached again is there each time it was shared, at one address: found by that
+     *  alone, the view went back to the first of them and round again (2026-12-29: "i
+     *  honestly cannot step through a thread and see all its media, i get weird
+     *  loops"). */
     Viewer.prototype.readList = function () {
         const shown = this.item || this.first;
         const items = (this.list ? this.list() : []).map((item) => (item.url === this.first.url
             ? Object.assign({}, item, {opened: true}) : item));
-        const at = items.findIndex((item) => item.url === shown.url);
+        let at = shown.key ? items.findIndex((item) => item.key === shown.key && item.url === shown.url) : -1;
+        if (at === -1) at = items.findIndex((item) => item.url === shown.url);
         this.items = at === -1 ? [shown] : items;
         this.at = Math.max(at, 0);
     };
@@ -3879,12 +3890,28 @@
         });
     };
 
+    /** The place of a message's picture among the conversation's (`mediaList`). */
+    function ownKey(index, place) {
+        return "m" + String(index) + ":" + String(place);
+    }
+
+    /** `figure`'s, one of a message's pictures as a bubble draws them; "" for any other. */
+    function ownKeyOf(figure) {
+        const bubble = figure && figure.closest ? figure.closest("[data-row]") : null;
+        if (!bubble) return "";
+        const place = Array.prototype.indexOf.call(bubble.querySelectorAll("figure.picture"), figure);
+        return place < 0 ? "" : ownKey(bubble.getAttribute("data-row"), place);
+    }
+
     /** Every picture and video of the conversation this place draws, in its order:
      *  what the full-screen view moves through (2026-12-11). Each message's own
      *  pictures, its first and then the rest (`attachment.more`), and each reply's
      *  cards: every run of each call -- Again's too, not only the one its card shows
-     *  -- and every picture of a run's batch. `{kind, url, own}` for a message's,
-     *  `{kind, url, ref, made}` for what a card made. */
+     *  -- and every picture of a run's batch. `{kind, url, own, key}` for a message's,
+     *  `{kind, url, ref, made}` for what a card made. The branch on screen alone, as it
+     *  is drawn (2026-12-29: "only what is visible in the thread current sub branch"):
+     *  the strip and the Gallery have the rest. `key` is a message's picture's place
+     *  (`ownKey`), since one picture can be shared more than once. */
     Cards.prototype.mediaList = function () {
         const view = this.view;
         const rows = (view && view.conversation && view.conversation.messages) || [];
@@ -3894,8 +3921,10 @@
         rows.forEach((row) => {
             const attachment = row.attachment;
             if (attachment) {
-                [attachment].concat(attachment.more || []).forEach((one) => {
-                    if (one.url && one.available) items.push({kind: "image", url: one.url, own: true});
+                [attachment].concat(attachment.more || []).forEach((one, place) => {
+                    if (one.url && one.available) {
+                        items.push({kind: "image", url: one.url, own: true, key: ownKey(row.index, place)});
+                    }
                 });
             }
             this.groupsOf(row.plus_jobs || []).forEach((group) => group.ids.forEach(add));
@@ -8166,7 +8195,9 @@
         };
 
         /** The strip as the family is now: asked again when the thread, its revision or
-         *  its jobs' outputs change, never while it is hidden. A flick scrolls it
+         *  its jobs' outputs change, and every few seconds while any branch of it is
+         *  still making something (2026-12-29: a picture that ends in another branch
+         *  changes nothing in the thread on screen), never while it is hidden. A flick scrolls it
          *  sideways; it holds the browser's Back away from its ends. */
         Plus.prototype.renderStrip = function (view, now) {
             const nodes = this.nodes || {};
@@ -8184,8 +8215,10 @@
             }
             const jobs = Object.values(plus.jobs || {}).map((job) => job.id + ":" + ((job.outputs || []).length))
                 .join(",");
-            const key = [selection.character, selection.thread,
-                         (view.conversation && view.conversation.revision) || "", jobs].join("|");
+            // The revision is the thread's own, beside its id: read one level up, it was never
+            // there, and a new reply left the strip as it was (2026-12-29).
+            const about = (view.conversation && view.conversation.conversation) || {};
+            const key = [selection.character, selection.thread, JSON.stringify(about.revision || ""), jobs].join("|");
             if (!now && key === this.stripKey) {
                 if (strip.hidden) this.keepAcross(() => { strip.hidden = false; });
                 return Promise.resolve(false);
@@ -8197,21 +8230,45 @@
             return api("/strip?character=" + encodeURIComponent(character) + "&thread="
                        + encodeURIComponent(thread)).then((found) => {
                 if (this.stripKey !== key) return false;
-                this.drawStrip(found.groups || []);
+                this.drawStrip(found.groups || [], character + "|" + thread);
+                if (Number(found.pending) > 0) this.stripAgain(key);
                 return true;
-            }).catch(() => false);
+            }).catch(() => {
+                if (this.stripKey === key) this.stripAgain(key);
+                return false;
+            });
+        };
+
+        /** The strip asked once more in a while, unless something else asked meanwhile. */
+        Plus.prototype.stripAgain = function (key) {
+            clearTimeout(this.stripTimer);
+            this.stripTimer = setTimeout(() => {
+                if (this.stripKey === key && this.nodes && this.nodes.strip) this.renderStrip(this.view, true);
+            }, STRIP_AGAIN_MS);
         };
 
         /** The strip's groups: a mark for each message of yours (its words when the mouse
          *  rests on it), then what came of it, oldest first. A tap shows one full screen,
-         *  moving through all of them, with Go to message; a hold attaches it. */
-        Plus.prototype.drawStrip = function (groups) {
+         *  moving through all of them, with Go to message; a hold attaches it. Drawn
+         *  again only when it changed, and left where it was scrolled unless that was
+         *  its end, or it is `whose` another conversation's. */
+        Plus.prototype.drawStrip = function (groups, whose) {
             const nodes = this.nodes || {};
             const strip = nodes.strip;
             const store = this.store();
             if (!strip || !store) return;
             const items = [];
             groups.forEach((group) => (group.items || []).forEach((item) => items.push({item, group})));
+            const drawn = JSON.stringify([whose, groups]);
+            if (drawn === this.stripDrawn && strip.firstChild) {
+                if (strip.hidden) this.keepAcross(() => { strip.hidden = false; });
+                return;
+            }
+            this.stripDrawn = drawn;
+            const left = strip.scrollLeft;
+            const ended = strip.hidden || whose !== this.stripWhose
+                || left + strip.clientWidth >= strip.scrollWidth - 8;
+            this.stripWhose = whose;
             this.keepAcross(() => {
                 while (strip.firstChild) strip.removeChild(strip.firstChild);
                 strip.hidden = false;
@@ -8243,11 +8300,11 @@
                         strip.appendChild(tile);
                     });
                 });
-                strip.scrollLeft = strip.scrollWidth;
+                strip.scrollLeft = ended ? strip.scrollWidth : left;
             });
         };
 
-        /** Go to message: the thread it appeared in, that reply's version shown, and the
+        /** Go to message, from the strip and the Gallery: the thread it appeared in, that reply's version shown, and the
          *  message in view. */
         Plus.prototype.goToMessage = function (item) {
             const store = this.store();
@@ -8256,8 +8313,18 @@
             const thread = String(item.thread || "");
             const index = Number(item.index);
             const version = item.version === undefined ? null : Number(item.version) || 0;
+            const from = String(selection.thread || "");
+            const until = Date.now() + GO_WAIT_MS;
             const show = () => {
                 const transcript = this.nodes && this.nodes.transcript;
+                const on = String((this.view && this.view.selection && this.view.selection.thread) || "");
+                if (thread && (on !== thread || !transcript
+                               || !transcript.querySelector('[data-row="' + index + '"]'))) {
+                    // Not drawn yet: a long thread, or a remote connection. Given up when
+                    // the reader went elsewhere meanwhile, or it never comes.
+                    if ((on === thread || on === from) && Date.now() < until) setTimeout(show, 100);
+                    return;
+                }
                 const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
                 const row = messages.find((one) => Number(one.index) === index);
                 if (row && row.role === "assistant" && version !== null && (Number(row.active) || 0) !== version) {
@@ -10822,8 +10889,15 @@
             return;
         }
         // What the full view moves through: every one, a thread after another.
+        // Go to message puts the Gallery away and shows it where it was made, whichever
+        // branch of its thread that is.
+        const goTo = (item) => (item.thread && item.index !== undefined && typeof room.goToMessage === "function"
+            ? () => {
+                sheet.close("open");
+                room.goToMessage(item);
+            } : null);
         const list = () => items.map((item) => ({kind: item.playable ? "video" : "image", url: item.url,
-                                                 attacher: attaching.get(item)}));
+                                                 attacher: attaching.get(item), goTo: goTo(item)}));
         groups.forEach((group) => {
             const shown = group.items || [];
             if (!shown.length) return;
@@ -12995,6 +13069,8 @@
         // A double tap shows a picture or a video full screen (`openViewer`); the
         // studio's own pictures are given the same.
         fullScreen: openViewer,
+        // Which of the conversation's pictures a message's is (`mediaList`).
+        ownKeyOf,
         whenDoubleTapped: (node, open, key) => onTaps(node, {double: open, key}),
         viewing: () => viewing,
     };

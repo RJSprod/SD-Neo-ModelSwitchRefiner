@@ -1089,7 +1089,9 @@
         const plus = NS.plus;
         if (plus && typeof plus.whenDoubleTapped === "function" && typeof plus.fullScreen === "function") {
             plus.whenDoubleTapped(figure, () => plus.fullScreen(image, {cards: this.plusCards(),
-                                                                       url: attachment.url}),
+                                                                       url: attachment.url,
+                                                                       key: typeof plus.ownKeyOf === "function"
+                                                                           ? plus.ownKeyOf(figure) : ""}),
                                   attachment.url);
         }
         store.picture(attachment.url).then((made) => {

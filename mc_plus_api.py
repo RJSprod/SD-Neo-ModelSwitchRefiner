@@ -1175,14 +1175,17 @@ def gallery(query: dict) -> tuple:
 
 def strip(query: dict) -> tuple:
     """Every picture and video of a thread's family, a group a message of yours
-    (:func:`mc_llm_media.strip`): the strip over the room's composer."""
+    (:func:`mc_llm_media.strip`), and how many it is still making: the strip over the
+    room's composer."""
     import mc_llm_media
 
     try:
         key = _key(query.get("character"), query.get("thread"))
     except Refused as said:
         return _error(str(said))
-    return 200, {"ok": True, "groups": mc_llm_media.strip(key)}
+    # Counted first: one that ends between the two is then asked for once more.
+    pending = mc_llm_media.pending(key)
+    return 200, {"ok": True, "groups": mc_llm_media.strip(key), "pending": pending}
 
 
 def tree(query: dict) -> tuple:

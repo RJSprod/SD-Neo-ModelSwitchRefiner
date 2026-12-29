@@ -145,8 +145,9 @@ def test_it_stays_within_its_words():
     phase and step, and saving over a macro, the same day; 27,900 until Switch or Side by
         side on one card, the same day; 28,250 until Branches, 2026-12-25; 28,800 until ``@.``
     and a model named before a LoRA, 2026-12-27; 29,000 until ``@bbox``, and what works while
-    a reply is written, 2026-12-28; 30,200 until ``@upscale``, 2026-12-29.)"""
-    assert len(text().split()) <= 30_500
+    a reply is written, 2026-12-28; 30,200 until ``@upscale``, 2026-12-29; 30,500 until every picture
+    in the strip, the same day.)"""
+    assert len(text().split()) <= 30_700
 
 
 def test_it_names_nothing_of_the_code():
@@ -281,7 +282,6 @@ def prose():
         (f"Up to {mc_llm_video.MAX_SOURCES} videos wait to be cut at once", True),
         (f"and {mc_llm_video.FRAMES_MOST} spread evenly over a longer one", True),
         (f"A description is kept up to {_n(mc_llm_video_descriptions.MAX_CHARS)} characters", True),
-        (f"A thread shows up to {mc_llm_media.GALLERY_MOST} pictures and videos", True),
         (f"The room's list shows up to {_script_constant('AT_MOST')} rows at a time", True),
         # Round 108 (docs/28 §44-§47).
         (f"Where nothing names a length, a reply is up to {_n(generation.REPLY_DEFAULT)} tokens",
