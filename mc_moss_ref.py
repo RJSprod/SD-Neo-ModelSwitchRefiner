@@ -52,6 +52,8 @@ import struct
 import threading
 from collections import OrderedDict
 
+import mc_moss_ref_upscale
+
 logger = logging.getLogger("model_chain")
 
 FORMAT = "moss-asym-dual/1"
@@ -74,7 +76,8 @@ SWITCH_ID = ACCORDION_ID + "-checkbox"
 ADAPTER_ID = "mc-moss-ref-adapter"
 
 INFOTEXT = {"adapter": "MOSS Ref adapter", "strength": "MOSS Ref strength",
-            "size": "MOSS Ref size", "end": "MOSS Ref end", "negative": "MOSS Ref negative"}
+            "size": "MOSS Ref size", "end": "MOSS Ref end", "negative": "MOSS Ref negative",
+            "sharpen": "MOSS Ref sharpen"}
 
 STRENGTH, SIZE, END = 1.0, 1.0, 1.0
 """What the author made their newest adapter's samples with, every one; the node itself still
@@ -293,9 +296,16 @@ def reference_size(width: int, height: int, megapixels: float) -> tuple:
             max(TOKEN, int(height * scale + 1e-6) // TOKEN * TOKEN))
 
 
-def fitted(picture, megapixels: float):
+UNSHARPENED = ("The reference picture was not sharpened. The file that does it can be downloaded under "
+               "Settings, Model Chain: MOSS Ref Fast.")
+
+
+def fitted(picture, megapixels: float, sharpen: bool = False):
     """``picture`` at :func:`reference_size`: scaled to cover it and cut at the middle,
-    anything see-through on white."""
+    anything see-through on white. With ``sharpen`` every picture, whatever its size, is made
+    four times as large and sharp on the way (:mod:`mc_moss_ref_upscale`): "I want it to always
+    run a pass on the input image and size down if it has to". One larger than it is read at is
+    brought down to that first, or a photo of 12 megapixels would be made one of 192."""
     from PIL import Image
 
     if picture.mode in ("RGBA", "LA", "PA") or "transparency" in picture.info:
@@ -307,7 +317,11 @@ def fitted(picture, megapixels: float):
     across, down = reference_size(width, height, megapixels)
     scale = max(across / width, down / height)
     wide, tall = max(across, math.ceil(width * scale)), max(down, math.ceil(height * scale))
-    if (wide, tall) != (width, height):
+    if sharpen:
+        if scale < 1.0:
+            picture = picture.resize((wide, tall), Image.LANCZOS)
+        picture = mc_moss_ref_upscale.sharpened(picture)
+    if picture.size != (wide, tall):
         picture = picture.resize((wide, tall), Image.LANCZOS)
     left, top = (wide - across) // 2, (tall - down) // 2
     return picture.crop((left, top, left + across, top + down))
@@ -345,19 +359,21 @@ def take_picture(p):
     return pictures[0], len(pictures)
 
 
-def _latent(engine, picture, megapixels: float):
+def _latent(engine, picture, megapixels: float, sharpen: bool = False):
     """``picture`` as MOSS-Image's own latent, in system RAM; the last few are kept, so a
-    second generation from one picture needs no VAE."""
+    second generation from one picture needs no VAE and no sharpening."""
     import numpy as np
     import torch
 
-    ready = fitted(picture, megapixels)
-    pixels = np.asarray(ready, dtype=np.uint8)
-    key = (hashlib.sha256(pixels.tobytes()).hexdigest(), ready.size, _vae_key())
+    given = np.asarray(picture.convert("RGBA"), dtype=np.uint8)
+    sharpen = bool(sharpen and mc_moss_ref_upscale.ready())
+    key = (hashlib.sha256(given.tobytes()).hexdigest(), picture.size,
+           reference_size(*picture.size, megapixels), sharpen, _vae_key())
     with _lock:
         if key in _latents:
             _latents.move_to_end(key)
             return _latents[key]
+    pixels = np.asarray(fitted(picture, megapixels, sharpen), dtype=np.uint8)
     tensor = torch.from_numpy(pixels.astype(np.float32) / 255.0).unsqueeze(0)
     vae = engine.forge_objects.vae
     with torch.inference_mode():
@@ -679,7 +695,7 @@ class Session:
 # ------------------------------------------------------------- one generation --
 
 
-def begin(p, enabled, adapter, strength, size, end_at, negative) -> Session | None:
+def begin(p, enabled, adapter, strength, size, end_at, negative, sharpen=True) -> Session | None:
     """The script's ``process``: this generation's session, or None when it is off or the
     loaded model is not MOSS-Image. What stops it is kept as the session's refusal, which
     the first model call raises, so the page and a macro's card say it."""
@@ -700,7 +716,9 @@ def begin(p, enabled, adapter, strength, size, end_at, negative) -> Session | No
         picture, count = take_picture(p)
         if picture is None:
             raise Refused(NO_PICTURE)
-        session = Session(held, _latent(p.sd_model, picture, size), strength, end_at, negative)
+        session = Session(held, _latent(p.sd_model, picture, size, sharpen), strength, end_at, negative)
+        if sharpen and not mc_moss_ref_upscale.ready():
+            _comment(p, UNSHARPENED)
         if count > 1:
             logger.info("Model Chain: MOSS Ref Fast reads one picture; the first of ImageStitch's "
                         "%d was used", count)
@@ -708,7 +726,7 @@ def begin(p, enabled, adapter, strength, size, end_at, negative) -> Session | No
         p.extra_generation_params.update({
             INFOTEXT["adapter"]: os.path.basename(_adapter_path(adapter)), INFOTEXT["strength"]: float(strength),
             INFOTEXT["size"]: float(size), INFOTEXT["end"]: float(end_at),
-            INFOTEXT["negative"]: bool(negative)})
+            INFOTEXT["negative"]: bool(negative), INFOTEXT["sharpen"]: bool(sharpen)})
     except Refused as said:
         logger.warning("Model Chain: MOSS Ref Fast stopped this generation: %s", said)
         session = Session(refusal=str(said))

@@ -220,7 +220,7 @@ A Reference to video macro makes a new video of who or what one reference pictur
 
 A MOSS Ref macro makes a new picture of the character in one reference picture. It is made on Txt2Img with a MOSS-Image checkpoint and the **MOSS Ref Fast** accordion turned on. ImageStitch need not be on when the snapshot is taken: the picture comes from the conversation.
 
-- Its file is downloaded once: Settings → **Model Chain: MOSS Ref Fast** → **Download (430 MB)**.
+- Its two files are downloaded once: Settings → **Model Chain: MOSS Ref Fast** → **Download**. One is the adapter, the other sharpens the reference picture.
 - It reads one picture: the one the call names, or the first your message carries, or your newest earlier one. With several attached, the first goes and the card says which were left out.
 - With no picture anywhere it does not run:
 
@@ -233,7 +233,7 @@ A MOSS Ref macro makes a new picture of the character in one reference picture. 
 - A macro made before 2026-12-22 keeps its older prompt text. **Use system default** in its editor brings this one.
 - MOSS-Image's Reference Method on the Settings page has no part in it.
 - The macro keeps the accordion's settings: the adapter, its influence, the size and the rest.
-- A small picture is enlarged to the size chosen in the accordion before it is read. A clear, bright picture facing the camera keeps the face best. If the face is not kept, take the snapshot again with **Adapter influence** at 0.4.
+- The picture is sharpened, then resized up or down to the size chosen in the accordion, before it is read. A clear, bright picture facing the camera keeps the face best. If the face is not kept, take the snapshot again with **Adapter influence** at 0.4.
 - **Retake snapshot** needs the accordion on again:
 
 > @<NAME> makes <KIND>, and with MOSS Ref Fast <STATE> the tab makes something else. Turn it <STATE>, or save the snapshot as a new macro.
