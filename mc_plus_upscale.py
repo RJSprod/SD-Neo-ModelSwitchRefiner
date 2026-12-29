@@ -1,0 +1,143 @@
+"""``@upscale`` in Conversation+: a picture of the conversation, larger and sharper.
+
+Asked for on 2026-12-29: "I should be able to tell the LLM to upscale an image winky with
+@upscale. I can just pass that call to have the LLM upscale an image based on context of
+conversation, or I can do something like @upscale.image2 and get a upscaled image returned ...
+I would best prefer the upscale to be capped in size, so first scale the image to 1mp and then
+perform the upscale."
+
+* **Written** ``@upscale``, the model choosing the picture from what you say, or with one:
+  ``@upscale.image2``, ``@upscale.image.2``, ``@upscale.2``, or a picture named or attached
+  beside it. A message of nothing but names that says which picture needs no model.
+* **It is called** as a macro is (``<macro name="upscale" picture="@image.2"/>``), so its
+  picture has a card, a number, a place in the Gallery and full screen like any other. It is
+  none of your macros: nothing lists it, and :func:`record` is what stands for it.
+* **It runs** WinkyUpscaler 2 (:mod:`mc_moss_ref_upscale`) on the processor, on a queue of its
+  own, so no picture or reply waits for it. A picture over :data:`MOST` pixels is brought down to
+  that first, so none comes back larger than 16 megapixels; a smaller one is not enlarged
+  before, which would only soften it.
+
+Nothing here logs a picture's name or a word of yours.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+import math
+import re
+
+import mc_moss_ref_upscale as winky
+
+logger = logging.getLogger("model_chain")
+
+WORD = "upscale"
+TARGET = "upscale"
+MOST = 1024 * 1024
+
+AT = re.compile(r"(?<![\w@./-])@upscale(?:\.(?:@?image\.?)?(?P<number>\d{1,4}))?(?![\w-])", re.IGNORECASE)
+
+NOT_READY = ("The upscaler is not downloaded yet. Download it once under Settings, Model Chain: "
+             "MOSS Ref Fast.")
+NO_PICTURE = "There is no picture in this conversation to upscale yet."
+NOT_HERE = "There is no @image.{number} in this conversation."
+
+_RECORD = {
+    "id": WORD, "name": WORD, "label": "", "kind": "edit", "family": WORD, "target": TARGET,
+    "stitch": False, "guide": "", "prompt": {"mode": "fixed", "text": ""}, "size": None, "loras": [],
+    "settings": {}, "sheet": [], "editable": [], "literals": None, "sizes_off": [],
+    "resolutions": None, "saved": {}, "created": 0.0, "updated": 0.0}
+
+
+def record() -> dict:
+    """What stands for it wherever a call's macro is looked up (``mc_plus_macros.get``)."""
+    return copy.deepcopy(_RECORD)
+
+
+def is_one(found) -> bool:
+    """Whether a macro's record, or a job, is this."""
+    return isinstance(found, dict) and found.get("target") == TARGET
+
+
+def names_in(text) -> bool:
+    return AT.search(str(text or "")) is not None
+
+
+def pictures_in(text) -> list:
+    """``@image.N`` for each picture ``text`` names with it, in order, each once."""
+    found = []
+    for match in AT.finditer(str(text or "")):
+        if match.group("number"):
+            ref = f"@image.{int(match.group('number'))}"
+            if ref not in found:
+                found.append(ref)
+    return found
+
+
+def bare(text) -> bool:
+    """Whether a message is nothing but names."""
+    import mc_plus_boxes
+
+    return mc_plus_boxes.bare(text)
+
+
+def refusal(key, text) -> str:
+    """Why a message that names it cannot go, or ``""``."""
+    if not names_in(text):
+        return ""
+    if not winky.ready():
+        return NOT_READY
+    import mc_plus
+
+    for ref in pictures_in(text):
+        number = int(ref.rsplit(".", 1)[1])
+        if not mc_plus.picture_record(key, number):
+            return NOT_HERE.format(number=number)
+    return ""
+
+
+def guide(refs=()) -> str:
+    """What the model is told with a message that names it. ``refs``: the pictures the
+    message says."""
+    which = ("The user named " + " ".join(refs) + ": upscale that." if len(refs) == 1 else
+             "The user named " + " ".join(refs) + ": upscale each, one call a picture." if refs else
+             "Choose the picture the user means from the conversation; when nothing says which, the "
+             "newest one. One call a picture.")
+    return "\n".join([
+        "[@upscale]",
+        "It makes a picture of this conversation larger and sharper and changes nothing in it. It "
+        "takes no prompt and no settings. " + which,
+        'Call it in your reply as <macro name="upscale" picture="@image.N"/>. For a picture an '
+        'earlier call of this same reply makes, name that call by its place: picture="@step.1".'])
+
+
+def newest(key) -> str:
+    """The newest picture of ``key``'s thread as ``@image.N``, or ``""``."""
+    import mc_plus
+
+    numbers = [int(number) for number in mc_plus.state(key)["pictures"].values()]
+    return f"@image.{max(numbers)}" if numbers else ""
+
+
+def capped(picture):
+    """``picture`` on white, brought down to :data:`MOST` pixels when it has more."""
+    from PIL import Image
+
+    picture = winky.on_white(picture)
+    width, height = picture.size
+    if width * height <= MOST:
+        return picture
+    scale = math.sqrt(MOST / (width * height))
+    return picture.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.LANCZOS)
+
+
+def upscaled(picture, tick=None):
+    """``picture`` four times as large each way, from :func:`capped`: ``tick`` as
+    :func:`mc_moss_ref_upscale.enlarged` calls it. The infotext it was made with goes on
+    with it, with the two entries Forge's Extras adds."""
+    said = str((getattr(picture, "info", None) or {}).get("parameters") or "").rstrip()
+    made = winky.enlarged(capped(picture), tick)
+    if said:
+        made.info["parameters"] = (f"{said}, Postprocess upscale by: {winky.TIMES}, "
+                                   "Postprocess upscaler: WinkyUpscaler 2 Detailed")
+    return made

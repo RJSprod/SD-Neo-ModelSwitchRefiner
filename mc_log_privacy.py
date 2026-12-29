@@ -152,7 +152,7 @@ _SALT = os.urandom(16)
 which: the same name in another log is another tag, and a short name cannot be
 looked up from its tag."""
 
-NOT_MACROS = ("image", "video", "output", "step", "media", "wildcard", "object", "forge",
+NOT_MACROS = ("image", "video", "output", "step", "media", "wildcard", "object", "forge", "upscale",
               "macro-")
 """First parts of an ``@`` name that are no macro's: the conversation's pictures and
 videos, the wildcards, the objects, ``@forge.lora`` -- and a tag already given."""
@@ -165,12 +165,15 @@ _OBJECT_FILE = re.compile(r"\bobject\.info\.(?:attach\.)?[a-z0-9._-]*[a-z0-9_]",
 def macro_tag(name) -> str:
     """A macro as a log line names it (2026-12-14: "we need to remove the real name of
     the macros out, that's leaking PII"): ``macro-3f2a``, the same for the same name
-    until Forge starts again. ``object.info`` stays as it is."""
+    until Forge starts again. ``object.info`` and ``upscale`` stay as they are."""
     text = str(name or "").strip().lstrip("@").lower()
     if not text:
         return ""
     if text.startswith("object.info"):
         return "object.info"
+    if text == "upscale":
+        # Conversation+'s own tool (mc_plus_upscale), no macro of anybody's.
+        return text
     digest = hashlib.blake2b(text.encode("utf-8"), key=_SALT, digest_size=2).hexdigest()
     return "macro-" + digest
 

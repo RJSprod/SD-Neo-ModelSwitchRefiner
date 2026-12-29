@@ -145,8 +145,8 @@ def test_it_stays_within_its_words():
     phase and step, and saving over a macro, the same day; 27,900 until Switch or Side by
         side on one card, the same day; 28,250 until Branches, 2026-12-25; 28,800 until ``@.``
     and a model named before a LoRA, 2026-12-27; 29,000 until ``@bbox``, and what works while
-    a reply is written, 2026-12-28.)"""
-    assert len(text().split()) <= 30_200
+    a reply is written, 2026-12-28; 30,200 until ``@upscale``, 2026-12-29.)"""
+    assert len(text().split()) <= 30_500
 
 
 def test_it_names_nothing_of_the_code():
@@ -364,9 +364,9 @@ def test_its_macro_names_read_as_a_message_names_them():
     assert [match.group(1) for match in mc_plus.MENTION.finditer(
         "@krea.portrait a fox asleep in the snow")] == ["krea.portrait"]
     assert set(mc_plus_macros.RESERVED) == {"image", "video", "output", "step", "media",
-                                            "wildcard", "object", "deepvision", "token", "lora", "bbox"}
+                                            "wildcard", "object", "deepvision", "token", "lora", "bbox", "upscale"}
     assert ("`image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, "
-            "`deepvision`, `token`, `lora` or `bbox`") in text()
+            "`deepvision`, `token`, `lora`, `bbox` or `upscale`") in text()
 
 
 def test_its_wildcards_read_as_a_message_names_them():

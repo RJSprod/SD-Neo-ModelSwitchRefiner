@@ -58,7 +58,7 @@ sentence by the digest of its text, as its jobs are, which the page shows where 
 cards would be (:func:`keep_note`)."""
 
 RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object", "deepvision",
-            "token")
+            "token", "upscale")
 """First parts that name no macro, being the conversation's own words: as
 :data:`mc_plus_macros.RESERVED`, which refuses them as names -- here so that a
 macro saved before one was reserved is never what ``@media`` names."""
@@ -830,6 +830,9 @@ def resolve(name, catalog=None) -> dict | None:
         # is in ``catalog`` only where its thread handed it in.
         return next((record for record in every if record.get("temporary")
                      and wanted in (record["name"], record["id"])), None)
+    if wanted == "upscale":
+        # Conversation+'s own tool (mc_plus_upscale), where the caller handed it in.
+        return next((record for record in every if record["name"] == wanted), None)
     if not wanted or wanted.split(".", 1)[0] in RESERVED:
         return None
     for record in every:
@@ -1446,8 +1449,8 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         text = text[:start] + piece + text[end:]
     if not frames:
         text = _roles_kept(text, every, notes)
-    if each:
-        text = _one_each(text, each, every, notes)
+    if each or "upscale" in text:
+        text = _one_each(text, each or ((), ()), every, notes)
     refused = {}
     read = calls(text)
     cut_at = len(read) - 1 if cut and read and read[-1]["form"] == "open" else None
@@ -1515,6 +1518,8 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         # the words of the message instead).
         own = drafted if drafted and not fixed else ""
         apart = _apart(each, refs) if mc_plus_macros.takes_pictures(record) else []
+        if record["name"] == "upscale":
+            apart = refs
         for piece in ([{**inputs, "picture": ref} for ref in apart] or [inputs]):
             text = text.rstrip() + "\n\n" + written(record["name"], "" if fixed else (own or words),
                                                     piece, fixed)
@@ -1665,6 +1670,8 @@ def _one_each(text: str, each, every, notes: list) -> str:
         elif (not inputs.get("picture") and not inputs.get("first") and not inputs.get("last")
               and len(unnamed) >= 2):
             parts = unnamed
+        elif record["name"] == "upscale" and len(named) >= 2:
+            parts = named
         else:
             continue
         start, end = call["span"]
@@ -2437,7 +2444,10 @@ def guide_block(record: dict, settings: bool = True, key=None, asked=frozenset()
     (:func:`mc_plus_layout.reminder`)."""
     import mc_plus_layout
     import mc_plus_macros
+    import mc_plus_upscale
 
+    if mc_plus_upscale.is_one(record):
+        return mc_plus_upscale.guide()
     kind = mc_plus_macros.KIND_LABELS[record["kind"]].lower()
     family = mc_plus_macros.FAMILIES[record["family"]]
     fixed = record["prompt"]["mode"] == mc_plus_macros.FIXED
@@ -2854,6 +2864,7 @@ def decide(key, history, target_kind: str) -> dict:
     model is asked whether the message wanted something made (:func:`check_question`).
     """
     import mc_plus_macros
+    import mc_plus_upscale
 
     found = {"plus": False, "named": [], "guided": [], "guides": "", "canned": None, "refine": False,
              "propose": False, "mentioned": [], "pinned": "", "words": "", "picture": "",
@@ -2935,6 +2946,16 @@ def decide(key, history, target_kind: str) -> dict:
         # @forge.lora.moss with no macro named asks for the MOSS-Image macro its LoRA went
         # to, as if it had named it: the thread's own model is what it overrides.
         objects_named = _macros_of_loras(key, last)
+    # @upscale (mc_plus_upscale): the pictures it is written with are its own, and the whole
+    # message's when it names nothing else.
+    upscales = mc_plus_upscale.names_in(last.text)
+    if upscales:
+        said = mc_plus_upscale.pictures_in(last.text)
+        if said and not named and not objects_named:
+            picture = " ".join(picture_refs(picture) + [ref for ref in said
+                                                        if ref not in picture_refs(picture)])
+            found["picture"] = picture
+        objects_named = list(objects_named) + [mc_plus_upscale.record()]
     if (not named and not objects_named and settings["pin"]
             and mc_plus_macros.get(settings["pin"]) is not None):
         named = [settings["pin"]]
@@ -2976,9 +2997,15 @@ def decide(key, history, target_kind: str) -> dict:
     refs = picture_refs(picture)
     roles = [record for record in records if record["kind"] == mc_plus_macros.REF_VIDEO
              and (refs and (len(refs) > 1 or found["frames"]) or no_picture_asked(last.text))]
+    if upscales and not (refs and mc_plus_upscale.bare(last.text)):
+        # Words with it, or no picture said: the model answers them, or chooses the picture.
+        roles += [record for record in records if mc_plus_upscale.is_one(record)]
     if not roles and all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
         lines = []
         for record in records:
+            if mc_plus_upscale.is_one(record):
+                lines += [f'<macro name="{record["name"]}" picture="{ref}"/>' for ref in refs]
+                continue
             given = ""
             if refs and mc_plus_macros.needs_picture(record):
                 given = f' first="{refs[0]}"'
@@ -2992,7 +3019,9 @@ def decide(key, history, target_kind: str) -> dict:
               or record in roles]
     guided += using
     found["guided"] = [record["name"] for record in guided]
-    blocks = rules + [guide_block(record, key=key, asked=asked, history=history, bbox=bbox)
+    blocks = rules + [mc_plus_upscale.guide(mc_plus_upscale.pictures_in(last.text) or refs)
+                      if mc_plus_upscale.is_one(record) else
+                      guide_block(record, key=key, asked=asked, history=history, bbox=bbox)
                       for record in guided]
     if "seed" in asked:
         blocks.append(seeds_line(key, skip={record["name"] for record in guided}, media=media))

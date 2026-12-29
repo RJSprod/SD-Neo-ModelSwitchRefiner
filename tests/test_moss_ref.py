@@ -96,7 +96,7 @@ class TestThePicture:
     def test_every_one_is_sharpened_and_then_resized(self, monkeypatch):
         given = []
 
-        def four_times(picture):
+        def four_times(picture, tick=None):
             given.append(picture.size)
             return picture.resize((picture.width * 4, picture.height * 4))
 
@@ -125,6 +125,59 @@ class TestThePicture:
             assert upscale.sharpened(picture) is picture
         assert "OSError" in caplog.text and "/home" not in caplog.text
 
+    def test_it_is_on_forges_progress_bar_and_gives_it_back(self, monkeypatch):
+        """"make sure winky progress is captured in progress bar for image generation, its a step
+        that is not shown now" (2026-12-29)."""
+        from modules import shared
+
+        state = types.SimpleNamespace(job_count=-1, sampling_steps=20, sampling_step=0, textinfo=None,
+                                      time_start=0.0, interrupted=False, skipped=False)
+        before = dict(vars(state))
+        monkeypatch.setattr(shared, "state", state)
+        monkeypatch.setattr(kept, "read", lambda *_: None)
+        monkeypatch.setattr(kept, "keep", lambda *_, **__: None)
+        seen, stopped = [], []
+
+        def run(picture, tick=None):
+            for done in range(3):
+                stopped.append(tick(done, 2))
+                seen.append((state.textinfo, state.job_count, state.sampling_step / state.sampling_steps))
+            return picture.resize((picture.width * 4, picture.height * 4))
+
+        monkeypatch.setattr(upscale, "sharpened", run)
+        ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, True)
+        assert seen == [("Sharpening the reference picture", 1, share) for share in (0, 0.5, 1)]
+        assert state.time_start > 0  # the time left is the pictures' own from here
+        assert {**vars(state), "time_start": 0.0} == before and stopped == [False] * 3
+        for how in ("interrupted", "skipped"):
+            setattr(state, how, True)
+            stopped.clear()
+            ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, True)
+            assert stopped == [True] * 3
+            setattr(state, how, False)
+        # One read back from disk, or not sharpened, never touches the bar.
+        state.time_start = 0.0
+        ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, False)
+        assert vars(state) == before
+
+    def test_the_upscaler_ticks_a_tile_at_a_time_and_stops_when_told(self, monkeypatch):
+        torch = pytest.importorskip("torch")
+        picture = Image.effect_noise((900, 400), 50).convert("RGB")
+
+        def net(x):
+            return torch.nn.functional.interpolate(x, scale_factor=4, mode="nearest")
+
+        monkeypatch.setattr(upscale, "ready", lambda: True)
+        monkeypatch.setattr(upscale, "_network", lambda: net)
+        seen = []
+        made = upscale.enlarged(picture, lambda done, tiles: seen.append((done, tiles)))
+        assert seen == [(done, 6) for done in range(7)]
+        assert made.tobytes() == picture.resize((3600, 1600), Image.NEAREST).tobytes()
+        with pytest.raises(upscale.Stopped):
+            upscale.enlarged(picture, lambda done, tiles: done == 2)
+        # A reference stopped so is resized plainly.
+        assert upscale.sharpened(picture, lambda done, tiles: True) is picture
+
     def test_the_network_is_its_authors_with_its_licence(self):
         beside = upscale.CODE.parent
         assert "Apache License" in (beside / "LICENSE").read_text(encoding="utf-8")
@@ -145,7 +198,7 @@ class TestThePicturesKept:
         monkeypatch.setattr(kept, "FOLDER", tmp_path / "kept")
         self.made = []
 
-        def sharpened(picture):
+        def sharpened(picture, tick=None):
             self.made.append(picture.size)
             return picture.resize((picture.width * 4, picture.height * 4))
 
@@ -179,7 +232,7 @@ class TestThePicturesKept:
         assert kept.last() == {"name": first, "width": 720, "height": 720, "sharpened": True}
 
     def test_one_that_could_not_be_sharpened_is_not_kept_as_if_it_were(self, monkeypatch):
-        monkeypatch.setattr(upscale, "sharpened", lambda picture: picture)
+        monkeypatch.setattr(upscale, "sharpened", lambda picture, tick=None: picture)
         name = ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, True)[1]
         assert name == ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, False)[1]
         assert kept.last()["sharpened"] is False

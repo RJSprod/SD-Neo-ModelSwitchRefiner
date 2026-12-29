@@ -216,10 +216,13 @@ def test_the_last_image_is_asked_for_once_seen_and_follows_the_page(last):
     sync_api.expect(words).to_have_text("Sharpened, then resized to 320 x 400. Press it for full screen.")
     sync_api.expect(press).to_be_visible()
     assert last.asked == ["/last", "/last", "/picture/" + READ["name"]]
-    # The same one again is not fetched, or drawn, again.
+    # The same one again is not fetched, or drawn, again: a page changed at every look would
+    # be looked at for ever (Forge's after-update).
+    last.evaluate("new MutationObserver((all) => { window.changed = all.length; }).observe("
+                  "document.querySelector('.mc-moss-ref-last'), {childList: true, subtree: true, attributes: true})")
     last.evaluate("updates.forEach((each) => each())")
     last.wait_for_timeout(2300)
-    assert last.asked[3:] == ["/last"]
+    assert last.asked[3:] == ["/last"] and last.evaluate("window.changed") is None
     last.last = dict(READ, name="b" * 32 + "-plain", sharpened=False)
     last.evaluate("updates.forEach((each) => each())")
     sync_api.expect(words).to_contain_text("Resized to 320 x 400")

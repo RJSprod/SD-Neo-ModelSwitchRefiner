@@ -551,7 +551,7 @@ Without the turbo LoRA it needs more steps, and CFG 4 kept the person in our own
 | **Adapter** | The file. ↻ lists them again. |
 | **Adapter influence** | How hard the adapter steers the new picture (the author's *strength*), not how much of the reference is read: that is always all of it. 1 is the author's. If the face is not kept, try 0.4; near 0 can lose the person. |
 | **Reference size (megapixels)** | The size the picture is read at, its shape kept, a larger one reduced and a smaller one enlarged: 1, as in the author's newest samples. Smaller takes less VRAM: about 2 GB at 1, 1 GB at 0.5. |
-| **Sharpen the reference picture first** | On. Every reference is made four times as large and sharp by [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2) (Detailed; Apache-2.0, by Luca Castelli), then resized to the Reference size; one larger than that is brought down to it first. It runs on the processor, so it takes no VRAM, once a picture. Without its file the picture is resized plainly and the result says where to get it. |
+| **Sharpen the reference picture first** | On. Every reference is made four times as large and sharp by [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2) (Detailed; Apache-2.0, by Luca Castelli), then resized to the Reference size; one larger than that is brought down to it first. It runs on the processor, so it takes no VRAM, once a picture, and Forge's progress bar says how far it is; Interrupt or Skip ends it. Without its file the picture is resized plainly and the result says where to get it. |
 | **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
 | **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
 | **Last image** | The reference as the model last read it: sharpened, then resized. Press it to see it full screen: the wheel zooms, a drag moves it, and ✕, Escape or a double click leaves. |
@@ -4085,6 +4085,17 @@ a word count or a prompt's length gets the same counts without the word. They ar
 the conversation's model while it runs and estimated when it does not, and the line says which;
 the picture or video model's own text encoder may count a little differently. `token` is no
 macro's name, and the room's @ list offers it.
+
+**@upscale** (2026-12-29: "I should be able to tell the LLM to upscale an image winky with
+@upscale"). In a Conversation+ thread it makes a picture four times as wide and tall, and sharper,
+with [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2). `@upscale the one with the
+cat` lets the model choose the picture; `@upscale.image2` (or `.image.2`, or `.2`) names it, and a
+message of such names alone needs no model. With nothing said and no call in the reply it is the
+newest one. A picture over 1 megapixel is brought down to that first, so none comes back over
+about 16; a smaller one is not enlarged before. The result is a new picture with a card, a number
+and the first one's prompt and settings. It runs on the processor, on a queue of its own, its card
+saying how far it is; Cancel and Stop all images stop it. It needs the file MOSS Ref Fast sharpens
+with (Settings → Model Chain: MOSS Ref Fast), and `upscale` is no macro's name.
 
 **@deepvision** (2026-12-15: "what if there is image of a guy wearing a red hat. The first
 pass doesnt see it's design well, so i say "@deepvision tell me about that red hat"").

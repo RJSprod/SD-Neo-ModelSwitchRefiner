@@ -42,6 +42,7 @@ Nothing here logs a path or a picture's name.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import inspect
 import json
@@ -50,6 +51,7 @@ import math
 import os
 import struct
 import threading
+import time
 from collections import OrderedDict
 
 import mc_moss_ref_pictures
@@ -301,7 +303,7 @@ UNSHARPENED = ("The reference picture was not sharpened. The file that does it c
                "Settings, Model Chain: MOSS Ref Fast.")
 
 
-def fitted(picture, megapixels: float, sharpen: bool = False) -> tuple:
+def fitted(picture, megapixels: float, sharpen: bool = False, tick=None) -> tuple:
     """``picture`` at :func:`reference_size`, and whether it was sharpened: scaled to cover it and cut at the middle,
     anything see-through on white. With ``sharpen`` every picture, whatever its size, is made
     four times as large and sharp on the way (:mod:`mc_moss_ref_upscale`): "I want it to always
@@ -309,11 +311,7 @@ def fitted(picture, megapixels: float, sharpen: bool = False) -> tuple:
     brought down to that first, or a photo of 12 megapixels would be made one of 192."""
     from PIL import Image
 
-    if picture.mode in ("RGBA", "LA", "PA") or "transparency" in picture.info:
-        held = picture.convert("RGBA")
-        ground = Image.new("RGBA", held.size, (255, 255, 255, 255))
-        picture = Image.alpha_composite(ground, held)
-    picture = picture.convert("RGB")
+    picture = mc_moss_ref_upscale.on_white(picture)
     width, height = picture.size
     across, down = reference_size(width, height, megapixels)
     scale = max(across / width, down / height)
@@ -322,12 +320,50 @@ def fitted(picture, megapixels: float, sharpen: bool = False) -> tuple:
     if sharpen:
         if scale < 1.0:
             picture = picture.resize((wide, tall), Image.LANCZOS)
-        made = mc_moss_ref_upscale.sharpened(picture)
+        made = mc_moss_ref_upscale.sharpened(picture, tick)
         sharpened, picture = made is not picture, made
     if picture.size != (wide, tall):
         picture = picture.resize((wide, tall), Image.LANCZOS)
     left, top = (wide - across) // 2, (tall - down) // 2
     return picture.crop((left, top, left + across, top + down)), sharpened
+
+
+SHARPENING = "Sharpening the reference picture"
+
+
+@contextlib.contextmanager
+def _progress():
+    """The sharpening on Forge's own progress bar, which has nothing to show before the first
+    sampling step (2026-12-29: "make sure winky progress is captured in progress bar"): the
+    bar filled a tile at a time under :data:`SHARPENING`, then given back as Forge begins a
+    generation, its clock started again so the time left is the pictures' own. Interrupt and
+    Skip end the sharpening, and the picture is resized plainly."""
+    try:
+        from modules import shared
+
+        state = shared.state
+        held = {name: getattr(state, name) for name in ("job_count", "sampling_steps", "sampling_step",
+                                                        "textinfo")}
+    except Exception:
+        yield None
+        return
+    began = False
+
+    def tick(done: int, tiles: int) -> bool:
+        nonlocal began
+        began = True
+        state.job_count, state.sampling_steps, state.sampling_step = 1, tiles, done
+        state.textinfo = SHARPENING
+        return bool(getattr(state, "interrupted", False) or getattr(state, "skipped", False)
+                    or getattr(state, "stopping_generation", False))
+
+    try:
+        yield tick
+    finally:
+        if began:
+            for name, value in held.items():
+                setattr(state, name, value)
+            state.time_start = time.time()
 
 
 def prepared(picture, source: str, megapixels: float, sharpen: bool) -> tuple:
@@ -344,7 +380,8 @@ def prepared(picture, source: str, megapixels: float, sharpen: bool) -> tuple:
         logger.info("Model Chain: MOSS Ref Fast had this reference ready from before, at %dx%d", *wanted)
         mc_moss_ref_pictures.keep(name, made)
         return made, name
-    made, sharpened = fitted(picture, megapixels, sharpen)
+    with _progress() as tick:
+        made, sharpened = fitted(picture, megapixels, sharpen, tick)
     name = named(sharpened)
     mc_moss_ref_pictures.keep(name, made, again=True)
     return made, name
@@ -697,8 +734,7 @@ class Session:
     def _read(self, moss, model, device, dtype):
         """The reference through the model once, at time zero: ``(1, layers, 2, tokens,
         width)``, each block's keys and values."""
-        import time
-
+    
         import torch
 
         began = time.perf_counter()

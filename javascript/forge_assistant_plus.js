@@ -1110,6 +1110,26 @@
             : [];
     }
 
+    // @upscale (mc_plus_upscale.py): WinkyUpscaler 2 on a picture of the conversation, the
+    // model choosing it from what you say, or the one written after it.
+    const UPSCALE_WORD = "upscale";
+
+    /** The @ list's rows for @upscale: the word itself, and after its dot the
+     *  conversation's pictures, newest first -- "@upscale.2" and "@upscale.image2" find
+     *  @upscale.image.2. */
+    function upscaleMatches(query, references) {
+        const wanted = String(query || "").toLowerCase();
+        const prefix = UPSCALE_WORD + ".";
+        if (wanted.indexOf(prefix) !== 0) {
+            return wanted && UPSCALE_WORD.indexOf(wanted) === 0
+                ? [{name: UPSCALE_WORD, kind: "tool", detail: "Make a picture larger and sharper; add . to pick one"}]
+                : [];
+        }
+        const rest = wanted.slice(prefix.length).replace(/^image(?=\d)/, "image.").replace(/^(?=\d)/, "image.");
+        return (references || []).filter((one) => /^image\.\d/.test(one.name) && one.name.indexOf(rest) === 0)
+            .map((one) => ({name: prefix + one.name, kind: "tool", detail: "Make it larger \u00b7 " + one.detail}));
+    }
+
     /** The @ list's rows for your wildcards (2026-12-11: "@wildcard.kangles tells the LLM
      *  a wildcard is in play"): for "@", "@w" or "@wild", the word itself, to go on to a
      *  name; after "@wildcard." the names that start with what follows, then those that
@@ -5315,7 +5335,10 @@
             });
             acts.appendChild(lane);
         } else if (isOver(job) && job.state !== "gone" && !job.starting) {
-            act("again", "Again", "Run it once more with the prompt it ran and a new seed: the bar's "
+            // An upscale that is done would only come out the same again.
+            if (job.target === UPSCALE_WORD) {
+                if (job.state !== "done") act("again", "Again", "Upscale it once more");
+            } else act("again", "Again", "Run it once more with the prompt it ran and a new seed: the bar's "
                 + "Batch size of pictures");
             // A new prompt from the same place in the conversation, with a new seed
             // (2026-12-10: "I want for the exact same message to generate a brand new
@@ -5860,6 +5883,7 @@
     /** "Krea 2 · New picture", "MOSS-Image · Reference to image · ImageStitch": the
      *  macro's words where it is still kept, the kinds' otherwise. */
     function jobLabel(job) {
+        if (job.target === UPSCALE_WORD) return "WinkyUpscaler 2";
         const macro = macroNamed(job.macro);
         const family = catalog.families[job.family] || "";
         const kind = (macro && macro.kind_label) || catalog.kinds[job.kind] || "";
@@ -8478,6 +8502,7 @@
             }
             const loraWord = loraMatches(found.query, [], loraFiles.fallback).concat(
                 deepMatches(found.query), tokenMatches(found.query),
+                upscaleMatches(found.query, allReferences(this.view, this.cards ? this.cards.jobs : new Map())),
                 loraCompare() ? loraCompare().wordRow(found.query) : [],
                 boxEditor() ? boxEditor().wordRow(found.query) : []);
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;

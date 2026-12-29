@@ -9,6 +9,8 @@ Reference size from there (:func:`mc_moss_ref.fitted`).
 It runs on the processor, once a picture: the reference's latent is kept, and the card is the
 image model's and the language model's to share.
 
+Conversation+'s ``@upscale`` runs it too (:mod:`mc_plus_upscale`).
+
 The network is ``vendor/winky_upscaler`` (Apache-2.0); the weights are downloaded beside the
 adapter by :mod:`mc_moss_ref_setup`. Without them, or if it fails, the picture is resized
 plainly. Nothing here logs a path or a picture's name.
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import math
 import os
 import time
 from pathlib import Path
@@ -63,9 +66,24 @@ def _network():
     return net.eval()
 
 
-def _run(net, picture):
+class Stopped(Exception):
+    """``tick`` asked it to stop."""
+
+
+def on_white(picture):
+    """``picture`` as RGB, anything see-through on white."""
+    from PIL import Image
+
+    if picture.mode in ("RGBA", "LA", "PA") or "transparency" in picture.info:
+        held = picture.convert("RGBA")
+        picture = Image.alpha_composite(Image.new("RGBA", held.size, (255, 255, 255, 255)), held)
+    return picture.convert("RGB")
+
+
+def _run(net, picture, tick=None):
     """``picture`` (RGB) four times as large, a tile at a time, each with some of its
-    neighbours round it that are cut away again."""
+    neighbours round it that are cut away again. ``tick(done, tiles)`` is called before the
+    first and after each; True from it stops (:class:`Stopped`)."""
     import numpy as np
     import torch
     from PIL import Image
@@ -73,6 +91,13 @@ def _run(net, picture):
     held = np.asarray(picture, dtype=np.uint8)
     height, width = held.shape[:2]
     out = np.empty((height * TIMES, width * TIMES, 3), np.uint8)
+    tiles, done = math.ceil(height / TILE) * math.ceil(width / TILE), 0
+
+    def told():
+        if tick is not None and tick(done, tiles):
+            raise Stopped()
+
+    told()
     with torch.inference_mode():
         for top in range(0, height, TILE):
             for left in range(0, width, TILE):
@@ -85,20 +110,32 @@ def _run(net, picture):
                 made = made[:, y:y + (bottom - top) * TIMES, x:x + (right - left) * TIMES]
                 out[top * TIMES:bottom * TIMES, left * TIMES:right * TIMES] = (
                     (made * 255).round().byte().permute(1, 2, 0).numpy())
+                done += 1
+                told()
     return Image.fromarray(out)
 
 
-def sharpened(picture):
-    """``picture`` (RGB) four times as large and sharp, or as it came when it cannot be."""
+def enlarged(picture, tick=None):
+    """``picture`` (RGB) four times as large and sharp; raises when it cannot be, and
+    :class:`Stopped` when ``tick`` says to."""
+    began = time.perf_counter()
+    made = _run(_network(), picture, tick)
+    logger.info("Model Chain: WinkyUpscaler 2 made a picture of %dx%d into %dx%d in %.1f s on the "
+                "processor", *picture.size, *made.size, time.perf_counter() - began)
+    return made
+
+
+def sharpened(picture, tick=None):
+    """A reference (RGB) :func:`enlarged`, or as it came when it cannot be, or ``tick`` stopped it."""
     if not ready():
         return picture
-    began = time.perf_counter()
     try:
-        made = _run(_network(), picture)
+        return enlarged(picture, tick)
+    except Stopped:
+        logger.info("Model Chain: MOSS Ref Fast's sharpening was stopped; the reference is resized "
+                    "plainly")
+        return picture
     except Exception as error:
         logger.warning("Model Chain: MOSS Ref Fast could not sharpen the reference (%s); it is "
                        "resized plainly", type(error).__name__)
         return picture
-    logger.info("Model Chain: MOSS Ref Fast sharpened the reference, %dx%d to %dx%d, in %.1f s "
-                "on the processor", *picture.size, *made.size, time.perf_counter() - began)
-    return made

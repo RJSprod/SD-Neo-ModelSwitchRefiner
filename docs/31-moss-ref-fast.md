@@ -256,3 +256,9 @@ own and is there after a restart. The page asks while the accordion shows, once 
 every two seconds while the page changes. Its full screen is Conversation+'s viewer with `alone`: no
 zones, a ✕. The two routes ask for the WebUI's login themselves, because Forge's own login does
 not cover an extension's routes and this is the user's photo.
+
+**On the progress bar** (the same day: "make sure winky progress is captured in progress bar for
+image generation"). Forge's bar counts sampling steps, and the sharpening comes before the first
+one, so nothing moved for as long as a minute. `_progress` lends it the tiles as steps, under
+*Sharpening the reference picture*, then puts back what Forge had and starts its clock again, or
+the time left would count the sharpening. Interrupt and Skip stop it at the next tile.

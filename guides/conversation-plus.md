@@ -496,6 +496,15 @@ With **Switch**:
 - The count uses your conversation model's tokenizer. The picture's own model
   may count a little differently.
 
+## Making a picture larger: @upscale
+
+- Write `@upscale` and say which picture: `@upscale the one with the cat`. With
+  nothing said, the model picks the one you mean.
+- Or name it: `@upscale.image2`. That alone is done at once, without the model.
+- It comes back four times as wide and tall, sharp, as a new picture.
+- A picture over 1 megapixel is brought down to that first.
+- It needs one file: Settings → **Model Chain: MOSS Ref Fast**.
+
 ## Pasting into the box
 
 - **Paste** pictures or a video into the box, as if you had attached them.
