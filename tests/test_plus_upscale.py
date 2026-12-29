@@ -27,11 +27,13 @@ from test_plus_conversation import Model, chats, key_of, macro, plus, send, snap
 def quick(monkeypatch):
     given = []
 
-    def enlarged(picture, tick=None):
+    def enlarged(picture, tick=None, on=None):
         given.append(picture.size)
         for done in range(5):
             if tick is not None and tick(done, 4):
                 raise winky.Stopped()
+            if on is not None:
+                on("NVIDIA GeForce RTX 5090")  # its turn has come
         return picture.resize((picture.width * 4, picture.height * 4))
 
     monkeypatch.setattr(winky, "enlarged", enlarged)
@@ -211,7 +213,9 @@ class TestTheRun:
         monkeypatch.setattr(jobs, "_live", lambda one, **changes: (real(one, **changes), seen.append(changes)))
         jobs._work(job)
         shares = [each["progress"]["fraction"] for each in seen if each.get("progress")]
-        assert shares == [0, 0.25, 0.5, 0.75, 1] and seen[0]["progress"]["text"] == "Upscaling"
+        assert shares == [0, 0.25, 0.5, 0.75, 1] and [each["progress"]["text"] for each in seen
+                                                      if each.get("progress")][:2] == [
+            "Waiting to upscale", "Upscaling on the NVIDIA GeForce RTX 5090"]
         assert job["progress"] is None
 
     @pytest.mark.parametrize("how", [lambda job: jobs.cancel(job["id"]), lambda job: jobs.stop_lane(jobs.FORGE)])
@@ -222,7 +226,7 @@ class TestTheRun:
         assert (job["state"], job["outputs"]) == ("cancelled", [])
 
     def test_a_failure_is_a_sentence_on_its_card(self, plus, monkeypatch, caplog):
-        def broken(*_):
+        def broken(*_, **__):
             raise MemoryError("no")
 
         job = self.started(plus, monkeypatch)

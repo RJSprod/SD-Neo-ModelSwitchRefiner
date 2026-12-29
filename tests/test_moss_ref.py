@@ -120,7 +120,7 @@ class TestThePicture:
         def broken():
             raise OSError("/home/somebody/face.png")
 
-        monkeypatch.setattr(upscale, "_network", broken)
+        monkeypatch.setattr(upscale, "network", broken)
         with caplog.at_level(logging.INFO, logger="model_chain"):
             assert upscale.sharpened(picture) is picture
         assert "OSError" in caplog.text and "/home" not in caplog.text
@@ -168,7 +168,7 @@ class TestThePicture:
             return torch.nn.functional.interpolate(x, scale_factor=4, mode="nearest")
 
         monkeypatch.setattr(upscale, "ready", lambda: True)
-        monkeypatch.setattr(upscale, "_network", lambda: net)
+        monkeypatch.setattr(upscale, "network", lambda: net)
         seen = []
         made = upscale.enlarged(picture, lambda done, tiles: seen.append((done, tiles)))
         assert seen == [(done, 6) for done in range(7)]

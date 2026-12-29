@@ -4109,16 +4109,19 @@ def _run_upscale(job: dict, pictures: dict, stop) -> list:
             raise Refused(mc_plus_upscale.NO_PICTURE)
         picture = _picture(job, ref)
         _set(job, inputs={"picture": ref}, note=f"No picture was named, so the newest was used: {ref}.")
-    began = time.time()
     _set(job, RUNNING, status="Upscaling…")
+    where = {"words": "Waiting to upscale", "began": time.time()}
+
+    def on(name: str) -> None:
+        where.update(words=f"Upscaling on the {name}", began=time.time())
 
     def tick(done: int, tiles: int) -> bool:
-        _live(job, progress=progress_of({"fraction": done / tiles, "text": "Upscaling"},
-                                        time.time() - began))
+        _live(job, progress=progress_of({"fraction": done / tiles, "text": where["words"]},
+                                        time.time() - where["began"]))
         return stop is not None and stop.is_set()
 
     try:
-        made = mc_plus_upscale.upscaled(picture, tick)
+        made = mc_plus_upscale.upscaled(picture, tick, on)
     except winky.Stopped:
         raise _Cancelled()
     except Exception as error:

@@ -262,3 +262,38 @@ image generation"). Forge's bar counts sampling steps, and the sharpening comes 
 one, so nothing moved for as long as a minute. `_progress` lends it the tiles as steps, under
 *Sharpening the reference picture*, then puts back what Forge had and starts its clock again, or
 the time left would count the sharpening. Interrupt and Skip stop it at the next tile.
+
+## 13. One line for every upscale, and a card with nothing to do (2026-12-29)
+
+"I want model switch refiner to manage a queue of all winky upscale request, and send them to target
+of my choosing ... Rather than mandating a processor, I would like there to be a fallback logic to
+try to avoid running on a device that has activity. So prefer 5090, second 3090, [then] Intel Arc,
+and then last CPU."
+
+`mc_winky_queue.py` is the line and the choice of device, `mc_winky_runtime.py` the worker's process
+and `winky_worker/worker.py` what runs in it. `mc_moss_ref_upscale.enlarged` is still the only way in.
+
+**A process of its own, on every card**, Forge's included. Forge can only see the cards it was
+started with, a CUDA context made inside Forge stays until Forge ends, and an upscale fails there
+without touching Forge's own work. It costs PyTorch's import for the first picture. The process
+stays 30 s after the last one, and leaves at once when a generation is about to begin on that card.
+
+**Memory.** The live tensors of the largest tile (448 x 448) are 529 MB at full precision and 265 MB
+at half, which the cards use; the weights are 41 MB. With the driver's share that is about 1 GB, so a
+card with less than 1.5 GB free is passed over. In one piece a 1024 x 1024 picture takes 2.8 GB.
+
+**The Arc** runs the same network as an OpenVINO graph built here from the same weights
+(`worker.graph`), so there is no second file to download, on the OpenVINO Enhanced deep vision
+installs. It has one tile size, so it is compiled once.
+
+**Checked** on the real weights and a real photograph: half precision differs from full by at most 1
+level of 255; the OpenVINO graph at full precision by at most 1. A tile carried out to 448 differs
+at the picture's own right and bottom edge, where the author's network pads with zeros. OpenVINO's
+CPU chose a coarser precision by itself and was up to 6 levels off; the Arc's default is half.
+Not run on an NVIDIA card, on an Arc or on Windows.
+
+**WanGP's watch** reads its card's memory as WanGP's unless it is told otherwise (docs/07 §78), so
+what the process holds is `_off_card`'s too, and the card is not read while a tile is being made.
+
+Checks: `tests/test_winky_queue.py`. Its last test compares the two networks at random weights and
+needs OpenVINO and PyTorch.

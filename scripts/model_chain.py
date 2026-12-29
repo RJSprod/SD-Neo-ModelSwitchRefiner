@@ -101,6 +101,7 @@ import mc_voice_sopro
 import mc_voice_sopro_profile
 import mc_voice_cleanup_runtime
 import mc_spatial_runtime
+import mc_winky_queue
 import mc_voice_sopro_runtime
 import mc_voice_pocket
 import mc_voice_pocket_profile
@@ -1293,6 +1294,13 @@ try:
 except Exception:
     errors.report("Model Chain: could not register the MOSS Ref Fast settings section",
                   exc_info=True)
+
+# Upscale: where WinkyUpscaler 2 runs, for @upscale and MOSS Ref Fast (mc_winky_queue).
+try:
+    shared.options_templates.update(
+        shared.options_section(mc_winky_queue.SECTION, mc_winky_queue.settings(shared)))
+except Exception:
+    errors.report("Model Chain: could not register the Upscale settings section", exc_info=True)
 
 # Objects: the folder Conversation+'s @object reads, its kinds and their share of the
 # context window (mc_plus_objects).
@@ -4520,7 +4528,8 @@ def _on_script_unloaded():
             ("the Kokoro cloning tool", mc_voice_clone.shutdown),
             # Enhanced deep vision's worker (docs/30 §10): pose and depth on the Arc
             # or the CPU, a process of its own holding up to 2 GB of system RAM.
-            ("Enhanced deep vision's worker", mc_spatial_runtime.shutdown)):
+            ("Enhanced deep vision's worker", mc_spatial_runtime.shutdown),
+            ("the upscaler's process", mc_winky_queue.shutdown)):
         try:
             stop()
         except Exception:

@@ -551,7 +551,7 @@ Without the turbo LoRA it needs more steps, and CFG 4 kept the person in our own
 | **Adapter** | The file. ↻ lists them again. |
 | **Adapter influence** | How hard the adapter steers the new picture (the author's *strength*), not how much of the reference is read: that is always all of it. 1 is the author's. If the face is not kept, try 0.4; near 0 can lose the person. |
 | **Reference size (megapixels)** | The size the picture is read at, its shape kept, a larger one reduced and a smaller one enlarged: 1, as in the author's newest samples. Smaller takes less VRAM: about 2 GB at 1, 1 GB at 0.5. |
-| **Sharpen the reference picture first** | On. Every reference is made four times as large and sharp by [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2) (Detailed; Apache-2.0, by Luca Castelli), then resized to the Reference size; one larger than that is brought down to it first. It runs on the processor, so it takes no VRAM, once a picture, and Forge's progress bar says how far it is; Interrupt or Skip ends it. Without its file the picture is resized plainly and the result says where to get it. |
+| **Sharpen the reference picture first** | On. Every reference is made four times as large and sharp by [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2) (Detailed; Apache-2.0, by Luca Castelli), then resized to the Reference size; one larger than that is brought down to it first. It runs once a picture, on a card with nothing to do or else the processor ([where WinkyUpscaler 2 runs](#where-winkyupscaler-2-runs)), and Forge's progress bar says how far it is; Interrupt or Skip ends it. Without its file the picture is resized plainly and the result says where to get it. |
 | **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
 | **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
 | **Last image** | The reference as the model last read it: sharpened, then resized. Press it to see it full screen: the wheel zooms, a drag moves it, and ✕, Escape or a double click leaves. |
@@ -585,6 +585,31 @@ picture for its own edit mode; Forge's Reference Method setting is not used. Wit
 pictures in ImageStitch the first is read, and the result says so. With no picture or no
 adapter the generation stops with a sentence. The controls are written into the picture and
 pasted back; the reference picture is not ([docs/31](docs/31-moss-ref-fast.md)).
+
+### Where WinkyUpscaler 2 runs
+
+`@upscale` and MOSS Ref Fast's sharpening wait in one line and run one at a time, in the order they
+were asked for; a reference a generation is waiting for goes first. **Settings → Model Chain:
+Upscale → Run WinkyUpscaler 2 on** chooses the device: *Automatic* (the default), each NVIDIA card
+in this machine by name, *Intel Arc* or *Processor*. A change counts from the next picture, with no
+restart.
+
+The one chosen is only the first asked. When it is busy, or a card has less than 1.5 GB free, the
+next one is, in *Automatic*'s own order: the NVIDIA card with the most memory, the other NVIDIA
+cards, the Intel Arc, the processor. Busy means the language model writing there, Forge making a
+picture, WanGP working, the Voice Box speaking, deep vision on the Arc, or anything else that keeps
+a card at 40% or more. A model that is only loaded there does not count, and none is ever moved off
+a card for this. The processor always takes it, so *Processor* means the processor.
+
+| Device | What it needs |
+| --- | --- |
+| **NVIDIA card** | About 1 GB of its memory while it runs, whatever the picture's size, because the picture is made in tiles. It runs in a process of its own, which leaves the card half a minute after the last picture, or at once when a generation is about to begin on that card. |
+| **Intel Arc** | Enhanced deep vision set up once (Conversation+'s Settings), whose OpenVINO it uses. Its memory is system RAM. The first time, the Arc prepares the model, which takes longer. |
+| **Processor** | Nothing. A minute or more a picture; while one runs there, the next may go to a card that has come free. |
+
+If a device fails, the picture goes to the next one and that device is left alone for ten minutes.
+`model_chain.log` says where each picture ran, how long it took and which devices were passed over
+and why.
 
 ### Sampling
 
@@ -4093,8 +4118,8 @@ cat` lets the model choose the picture; `@upscale.image2` (or `.image.2`, or `.2
 message of such names alone needs no model. With nothing said and no call in the reply it is the
 newest one. A picture over 1 megapixel is brought down to that first, so none comes back over
 about 16; a smaller one is not enlarged before. The result is a new picture with a card, a number
-and the first one's prompt and settings. It runs on the processor, on a queue of its own, its card
-saying how far it is; Cancel and Stop all images stop it. It needs the file MOSS Ref Fast sharpens
+and the first one's prompt and settings. It waits for no picture and holds none up, its card
+saying where it runs and how far it is ([where WinkyUpscaler 2 runs](#where-winkyupscaler-2-runs)); Cancel and Stop all images stop it. It needs the file MOSS Ref Fast sharpens
 with (Settings → Model Chain: MOSS Ref Fast), and `upscale` is no macro's name.
 
 **@deepvision** (2026-12-15: "what if there is image of a guy wearing a red hat. The first
@@ -12238,6 +12263,8 @@ mc_wildcards_api.py   the wildcards' settings, the folder's operations and their
 mc_raw_prompt.py      the four boxes as typed, written into every picture's infotext and
                       put back on a paste
 mc_script_order.py    Style Variables' process before this extension draws a wildcard
+mc_winky_queue.py     every WinkyUpscaler 2 request in one line, and the device each runs on
+mc_winky_runtime.py   its process on a graphics card (winky_worker/worker.py): start, ask, end
 mc_plus_objects.py    @object: the objects folder, what a message names, reading once,
                       @object.info's macros
 mc_pipeline_panel.py  the Image Pipeline shell: four stage rows, the drawer

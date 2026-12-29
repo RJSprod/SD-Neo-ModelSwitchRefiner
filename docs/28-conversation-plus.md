@@ -7501,8 +7501,9 @@ the newest.
 picture is not enlarged first: that would soften it before it is sharpened. 1 megapixel comes back
 as 16.
 
-**A lane of its own.** It is the processor's work, so on Forge's lane it would hold up pictures
-for a minute, and wait for a language model it does not share a card with. *Stop all images* stops it
+**A lane of its own.** On Forge's lane it would hold up pictures, and wait for a language model it
+may not share a card with. Since later the same day the lane hands it to the one line every upscale
+waits in, which chooses the device (docs/31 §13). *Stop all images* stops it
 too. A done card has no Again: the same picture would come out.
 
 Checks: `tests/test_plus_upscale.py`, `tests/test_plus_upscale_page.py` (Chromium). The real network

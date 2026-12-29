@@ -1518,7 +1518,9 @@ WORD is the name as written, such as `@image.3`; KIND is image or video, and THI
 - It can follow a macro in one message: `@krea.cat a cat, then @upscale it`.
 - A picture over 1 megapixel is brought down to 1 megapixel first, so the result is never over about 16 megapixels. A smaller one is not enlarged before.
 - The result is a new picture with a card, a number and the prompt and settings of the first. The first is kept.
-- It runs on the processor, on a queue of its own: it waits for no picture and holds none up. Its card says how far it is. **Cancel** stops it, and so does **Stop all images**.
+- It waits for no picture and holds none up. Upscales run one at a time, in order, with the pictures MOSS Ref Fast sharpens. Its card says where it runs and how far it is, such as *Upscaling on the NVIDIA GeForce RTX 5090*, or *Waiting to upscale*.
+- Where it runs is chosen in Settings → **Model Chain: Upscale** → **Run WinkyUpscaler 2 on**: *Automatic*, an NVIDIA card by name, *Intel Arc* or *Processor*. If the one chosen is busy, or a card has less than 1.5 GB free, the next is used: the NVIDIA card with the most memory, the other NVIDIA cards, the Intel Arc, then the processor. On an NVIDIA card it takes about 1 GB of memory and is much faster than the processor, which can take a minute or more. The Intel Arc needs Enhanced deep vision set up.
+- **Cancel** stops it, and so does **Stop all images**.
 - Batch size, Reroll and LoRAs do nothing to it.
 - `upscale` is no macro's name.
 

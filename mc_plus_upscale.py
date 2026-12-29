@@ -12,10 +12,10 @@ perform the upscale."
 * **It is called** as a macro is (``<macro name="upscale" picture="@image.2"/>``), so its
   picture has a card, a number, a place in the Gallery and full screen like any other. It is
   none of your macros: nothing lists it, and :func:`record` is what stands for it.
-* **It runs** WinkyUpscaler 2 (:mod:`mc_moss_ref_upscale`) on the processor, on a queue of its
-  own, so no picture or reply waits for it. A picture over :data:`MOST` pixels is brought down to
-  that first, so none comes back larger than 16 megapixels; a smaller one is not enlarged
-  before, which would only soften it.
+* **It runs** WinkyUpscaler 2 (:mod:`mc_moss_ref_upscale`) on whatever device is free, in the
+  one line every upscale waits in (:mod:`mc_winky_queue`), so no picture or reply waits for it.
+  A picture over :data:`MOST` pixels is brought down to that first, so none comes back larger
+  than 16 megapixels; a smaller one is not enlarged before, which would only soften it.
 
 Nothing here logs a picture's name or a word of yours.
 """
@@ -131,12 +131,12 @@ def capped(picture):
     return picture.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.LANCZOS)
 
 
-def upscaled(picture, tick=None):
-    """``picture`` four times as large each way, from :func:`capped`: ``tick`` as
-    :func:`mc_moss_ref_upscale.enlarged` calls it. The infotext it was made with goes on
+def upscaled(picture, tick=None, on=None):
+    """``picture`` four times as large each way, from :func:`capped`: ``tick`` and ``on`` as
+    :func:`mc_moss_ref_upscale.enlarged` calls them. The infotext it was made with goes on
     with it, with the two entries Forge's Extras adds."""
     said = str((getattr(picture, "info", None) or {}).get("parameters") or "").rstrip()
-    made = winky.enlarged(capped(picture), tick)
+    made = winky.enlarged(capped(picture), tick, on=on)
     if said:
         made.info["parameters"] = (f"{said}, Postprocess upscale by: {winky.TIMES}, "
                                    "Postprocess upscaler: WinkyUpscaler 2 Detailed")
