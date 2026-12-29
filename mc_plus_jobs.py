@@ -1649,7 +1649,7 @@ def cancel(job_id: str) -> dict:
     return describe(job)
 
 
-LANE_WORDS = {FORGE: "image", WANGP: "video", UPSCALE: "upscale"}
+LANE_WORDS = {FORGE: "image", WANGP: "video"}
 
 
 def stop_lane(lane: str) -> dict:
@@ -1663,7 +1663,7 @@ def stop_lane(lane: str) -> dict:
     Cancel does -- Forge's run interrupted, WanGP's aborted (only ever ours). One
     waiting for Run under Ask first is no part of the queue and is left as it is.
     ``{ok, lane, stopped}``."""
-    if lane not in LANES:
+    if lane not in LANE_WORDS:
         raise Refused("A queue is images or videos.")
     # An upscale makes a picture: it stops with them.
     stopping = (lane, UPSCALE) if lane == FORGE else (lane,)
