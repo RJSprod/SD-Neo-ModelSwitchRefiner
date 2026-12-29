@@ -149,7 +149,7 @@ def test_it_stays_within_its_words():
     in the strip, the same day; 30,700 until ``@inspect``, and an upload's own notes, the
     same day.)"""
     # And what loads when, in full screen and the conversation (2026-12-29).
-    assert len(text().split()) <= 31_300
+    assert len(text().split()) <= 31_400
 
 
 def test_it_names_nothing_of_the_code():

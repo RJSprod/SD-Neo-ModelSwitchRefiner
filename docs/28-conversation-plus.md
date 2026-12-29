@@ -7694,3 +7694,49 @@ small copy not there either. After this: 0.1 to 0.25 s, with twenty or with sixt
 
 Checks: `tests/test_plus_pictures_near_page.py` (Chromium, the page's own store against a server
 that answers when told) and `tests/test_screen_copy.py`. Not run on the user's machine or line.
+
+## 129. Full screen's pictures had before they are opened (2026-12-29)
+
+> "I just tried to open the image, and about 4 or 5 times it all took about 5 seconds each to
+> open. Too slow." ... "Absolutely nothing was happening. All I did is restart Forge and go to a
+> previous conversation and try to open up an image."
+
+§128 was measured against a server that answered at once from memory. §127 and §128 had cut the bytes
+to a tenth and emptied the queue, and the wait had not moved: neither was most of it. What was left
+unmeasured was `mc_screen_copy.copy_of`, run as the reader waited, once a restart (its copies were in
+memory alone). For a 7 MB PNG through a real server: 0.35 s with nothing else running, 2.1 s with one
+Python thread busy, 3.8 s with two; the finished copy, 0.01 to 0.2 s in all three. Pillow reads a PNG
+in about a hundred pieces and waits for the interpreter's lock before each. "Nothing" is not quite
+nothing after a restart: opening a thread loads the model and reads the thread ahead (docs/07 §90).
+That this is what took the user's five seconds is an inference: the line below will say.
+
+> "I would be okay with ... 50 images ... being in RAM at any given time. It just should be the ones
+> near the ones I'm looking at." Then: "Instead of capping at 50, let's cap it at 500 megabytes."
+> "Whatever fits." "Something like a 5-second buffer so that ... if I scroll, then 5 seconds after,
+> then only then does the 500 MB get updated with whatever's closest to what's in view." ("Make that 2 seconds actually.") "If I exit a
+> thread, then it should warrant a reload."
+
+* **Ahead, in the page.** `Cards.near` finds the messages on screen and hands `loadViews` the thread's
+  pictures, the ones on screen first (the last leading) and then outward. One at a time, `later`, so
+  behind every small copy the page needs; until what is held is `VIEWS.bytes`. `keepViews` lets the
+  farthest go past that; the one that filled it stays, or it would come and go for ever. A quarter of
+  a second after a thread opens or gains a picture; `VIEWS_SCROLLED_MS` after the last scroll. A
+  thread drawn again with the same pictures asks nothing. Another thread's are let go
+  (`viewsThread`). Three refusals in a row end a round. A video's is its first frame.
+* **Full screen** uses the same loader from the picture it shows, the first ten ahead of anything the
+  page under it waits for; the ring is those ten.
+* **Small copies** are counted apart from whole pictures in the store: 800 against 48.
+* **Kept beside the picture** (`kept_beside`: `.view.webp`, `.bubble.webp`), in this extension's data
+  folder alone, never beside WanGP's or the user's files; an empty one says the picture itself is what
+  to send; gone with the picture (`drop`, from the job's delete). Made ahead, one at a time, as a
+  macro's picture is kept and as one is attached (`ahead`).
+* **OpenCV makes them** where Forge has it: 0.9 s against 3.9 s with two threads busy (0.75 against
+  0.25 with none, which is ahead of anybody). A picture with transparency, a colour profile or a
+  camera's rotation stays Pillow's. `getexif()` on a PNG reads the whole picture: the first build
+  asked it, and gained nothing.
+* **The log says where the time went.** An opening of a second or more posts a `slow` entry to the
+  journal, numbers alone, from the press's own timestamp until the picture is drawn: behind other
+  pictures, the server (and its copy, `X-Model-Chain-Made`), the download, the page.
+
+Checks: `tests/test_plus_pictures_near_page.py`, `tests/test_screen_copy.py`,
+`tests/test_assistant_journal.py`. Not run on the user's machine or line, or on Windows.

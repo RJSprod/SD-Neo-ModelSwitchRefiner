@@ -2471,6 +2471,30 @@
         return () => lineHeard.delete(hear);
     };
 
+    const SMALL_KEPT = 800;
+
+    function isSmall(address) {
+        return /[?&]small=1(&|$)/.test(address);
+    }
+
+    // When each picture was asked for, sent for, answered and here, by its address, for the
+    // log's line about one that took long; and what each blob URL weighs.
+    const TIMES_KEPT = 400;
+    const times = new Map();
+    const weights = new Map();
+
+    /** `{asked, sent, answered, here, made, bytes}` of the last time `address` was fetched,
+     *  in the page's own milliseconds (`made`, the server's own word for how long it took
+     *  to make); null for one that was not. */
+    Store.prototype.pictureTimes = function (address) {
+        return times.get(String(address || "")) || null;
+    };
+
+    /** How many bytes the picture at `made`, a blob URL of this page's, takes. */
+    Store.prototype.pictureBytes = function (made) {
+        return weights.get(made) || 0;
+    };
+
     Store.prototype.picture = function (address) {
         const key = String(address || "");
         if (!key) return Promise.reject(new Error("There is no picture to show."));
@@ -2490,8 +2514,12 @@
             if (this.pictures.get(key) === found) this.pictures.delete(key);
         });
         this.pictures.set(key, found);
-        while (this.pictures.size > PICTURES_KEPT) {
-            const oldest = this.pictures.keys().next().value;
+        // The small copies are counted apart: a thread's worth of them weighs what a few
+        // whole pictures do.
+        const small = isSmall(key);
+        const alike = Array.from(this.pictures.keys()).filter((one) => isSmall(one) === small);
+        while (alike.length > (small ? SMALL_KEPT : PICTURES_KEPT)) {
+            const oldest = alike.shift();
             const gone = this.pictures.get(oldest);
             this.pictures.delete(oldest);
             // Not revoked at once: a thread drawn with more pictures than are kept asks
@@ -2515,16 +2543,31 @@
         // takes no turn from the pictures, being long and only ever one; `signal`.
         const how = options || {};
         const headers = this.headers();
+        const clock = () => (typeof performance === "undefined" ? 0 : performance.now());
+        const took = {asked: clock(), sent: 0, answered: 0, here: 0, made: 0, bytes: 0};
+        times.delete(address);
+        times.set(address, took);
+        if (times.size > TIMES_KEPT) times.delete(times.keys().next().value);
         const get = () => {
             shares.set(address, 0);
+            took.sent = clock();
             return fetch(basePath() + address, Object.assign({credentials: "same-origin", headers,
                                                               priority: soon ? "high" : "low"},
                                                              how.signal ? {signal: how.signal} : {}))
                 .then((response) => {
                     if (!response.ok) throw new Error("The picture answered " + response.status);
+                    took.answered = clock();
+                    took.made = Number(response.headers && typeof response.headers.get === "function"
+                        && response.headers.get("x-model-chain-made")) || 0;
                     return bodyOf(response, address);
                 })
-                .then((blob) => URL.createObjectURL(blob))
+                .then((blob) => {
+                    took.here = clock();
+                    took.bytes = Number(blob && blob.size) || 0;
+                    const made = URL.createObjectURL(blob);
+                    weights.set(made, took.bytes);
+                    return made;
+                })
                 .finally(() => shares.delete(address));
         };
         if (how.video) return get();
@@ -2600,6 +2643,7 @@
         Array.from(this.lettingGo).forEach((made) => {
             if (shown.has(made)) return;
             this.lettingGo.delete(made);
+            weights.delete(made);
             try {
                 URL.revokeObjectURL(made);
             } catch (error) { /* already let go */ }

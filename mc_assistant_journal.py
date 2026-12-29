@@ -12,7 +12,7 @@ conversation route) takes the entry as the page sends it. Nothing of it is
 read into anything here, on purpose: the point is what the browser said, not
 what the server made of it.
 
-Two kinds are kept. ``churn``, from the quiet-page watch (``watchChurn`` in
+Three kinds are kept. ``churn``, from the quiet-page watch (``watchChurn`` in
 ``javascript/forge_assistant.js``) -- a page that kept updating while nobody
 was doing anything, with the nodes whose child lists changed most. And
 ``shown`` (2026-12-06), at the user's word: "i need all errors in logs. it
@@ -25,7 +25,8 @@ an editor's note, and an error a script of this extension's did not catch
 stack with every address cut to its file's name; it is written as the
 server's own red and amber lines are, through :func:`mc_log_shown.shown`:
 ``Model Chain: <where> showed: <text>`` at WARNING or ERROR, once a window,
-with what it quotes left out.
+with what it quotes left out. And ``slow`` (:func:`slow`), a picture that kept
+the reader waiting for full screen, in numbers alone.
 
 The journal was built for another, ``drag``: every drag of the flyout wrote
 an account of itself here (handoff 43, docs/22 §3.34), and that account is
@@ -54,9 +55,18 @@ MAX_ENTRY = 64 * 1024
 """One entry, serialised. The page's run to a kilobyte or two; a bigger one
 is not one of its entries."""
 
-KINDS = ("churn", "shown")
-"""What the journal keeps: ``churn``, the quiet-page watch's line, and
-``shown``, a red or amber line a page script drew."""
+KINDS = ("churn", "shown", "slow")
+"""What the journal keeps: ``churn``, the quiet-page watch's line, ``shown``, a
+red or amber line a page script drew, and ``slow``, a picture that took a second
+or more to open full screen, with where the time went (2026-12-29: "it all took
+about 5 seconds each to open")."""
+
+SLOW_KEYS = ("total", "page", "line", "server", "made", "download", "kb")
+"""What a ``slow`` entry says, each a whole number: milliseconds from the press
+until the picture was drawn, and of them the page's own work, the wait behind
+other pictures, the wait for the server's answer, the server making its copy and
+the download; and the copy's size in kilobytes."""
+MAX_SLOW = 3_600_000
 
 SHOWN_KEYS = frozenset({"kind", "where", "level", "text", "detail"})
 SHOWN_LEVELS = ("warn", "error")
@@ -66,7 +76,7 @@ MAX_DETAIL = 8000
 """A ``shown`` entry's limits, in characters. The page cuts its own to less;
 more than this is not one of its entries."""
 
-REFUSED_KIND = "The journal keeps two kinds of entry: churn and shown."
+REFUSED_KIND = "The journal keeps three kinds of entry: churn, shown and slow."
 
 RETIRED = ("drag",)
 """What it no longer keeps: ``drag``, the flyout's account of each drag,
@@ -120,6 +130,23 @@ def shown(entry: dict) -> tuple[str, str, str, str]:
     return where, level, text, detail
 
 
+def slow(entry: dict) -> str:
+    """The line of a ``slow`` entry. Raises ValueError for one that is not: numbers alone,
+    so nothing of the user's can be in it."""
+    if set(entry) != {"kind", *SLOW_KEYS}:
+        raise ValueError("A slow entry says " + ", ".join(SLOW_KEYS) + ", and no more.")
+    said = {}
+    for key in SLOW_KEYS:
+        value = entry[key]
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_SLOW:
+            raise ValueError("A slow entry's numbers are whole ones.")
+        said[key] = value if key == "kb" else f"{value / 1000:.1f} s"
+    return (f"Model Chain: a picture took {said['total']} to open full screen: {said['line']} "
+            f"behind other pictures, {said['server']} for the server to answer (its copy took "
+            f"{said['made']} to make), {said['download']} to download {said['kb']} KB, "
+            f"{said['page']} in the page itself")
+
+
 def line(entry: dict) -> str:
     """The log line for one entry. Raises ValueError for what is not one.
 
@@ -130,6 +157,8 @@ def line(entry: dict) -> str:
     kind = entry.get("kind")
     if kind not in KINDS:
         raise ValueError(REFUSED_KIND)
+    if kind == "slow":
+        return slow(entry)
     if kind == "shown":
         where, _level, text, _detail = shown(entry)
         return (f"Model Chain: {mc_log_shown.plain(where)[:mc_log_shown.MAX_WHERE]} "

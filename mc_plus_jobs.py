@@ -2081,6 +2081,9 @@ def forget(key, shown=None, made=()) -> None:
                     if output.get("file"):
                         (outputs_root() / output["file"]).unlink(missing_ok=True)
                         (outputs_root() / small_name(output["file"])).unlink(missing_ok=True)
+                        import mc_screen_copy
+
+                        mc_screen_copy.drop(outputs_root() / output["file"])
                     # A video's first frame, kept for the @video list.
                     (outputs_root() / first_name(job["id"], index)).unlink(missing_ok=True)
                 except OSError:
@@ -4241,6 +4244,8 @@ def _keep_outputs(job: dict, images: list, start: int = 1, seed=None) -> list:
     picture after the first, as Forge counts a batch's."""
     import mc_plus
 
+    import mc_screen_copy
+
     root = outputs_root()
     root.mkdir(parents=True, exist_ok=True)
     kept = []
@@ -4259,6 +4264,7 @@ def _keep_outputs(job: dict, images: list, start: int = 1, seed=None) -> list:
             info = None
         image.save(partial, "PNG", pnginfo=info) if info is not None else image.save(partial, "PNG")
         partial.replace(root / name)
+        mc_screen_copy.ahead(root / name)
         own = seed_in((getattr(image, "info", None) or {}).get("parameters"))
         if own is None and isinstance(seed, int):
             own = seed + index - start

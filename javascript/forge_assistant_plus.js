@@ -548,21 +548,28 @@
 
     // Full screen's own copies (mc_screen_copy, ``?view=1``): the whole picture at its size,
     // in a fraction of its bytes, so that full screen opens on it rather than on a PNG of
-    // several megabytes still on its way (2026-12-29: "opening takes way too long"). Asked
-    // for as the first tap lands, then, one by one, for the five after and the five before
-    // the one shown ("load the next, and the previous, and continue to do that up to ten.
-    // Only keep ten in memory"), and, one at a time when nothing else is asked, for the
-    // newest on screen. The original is asked for when the reader zooms in, and for a
-    // download or a save.
-    const VIEWS_EACH_WAY = 5;
-    const VIEWS_KEPT = 2 * VIEWS_EACH_WAY + 1;
-    const VIEWS_AHEAD = 2 * VIEWS_EACH_WAY;
-    const VIEWS_AHEAD_MS = 1200;
+    // several megabytes still on its way (2026-12-29: "opening takes way too long"). They
+    // are had before they are asked for: the ones on screen first, then outward from where
+    // the reader is in the thread, or from the one full screen shows, one at a time and
+    // behind everything the page needs, for as many as VIEWS.bytes holds (2026-12-29: "It
+    // just should be the ones near the ones I'm looking at"; "Instead of capping at 50,
+    // let's cap it at 500 megabytes"; "Whatever fits"). Another thread's are let go when
+    // one is opened ("I only need the stuff fast of the thread I'm currently in"). The
+    // original is asked for when the reader zooms in, and for a download or a save.
+    const VIEWS = {bytes: 500 * 1024 * 1024};
+    const VIEWS_SOON_MS = 250;
+    // After a scroll, once the reader has been still this long ("something like a 5-second
+    // buffer ... if I scroll, then 5 seconds after, then only then"; then "Make that 2
+    // seconds actually").
+    const VIEWS_SCROLLED_MS = 2000;
+    const VIEWS_REFUSED = 3;             // this many in a row that could not be had: no more
+    const RING_EACH_WAY = 5;             // full screen's ring is these: the rest come quietly
+    const SLOW_OPEN_MS = 1000;           // an opening that took this long is said in the log
     const views = new Map();             // address -> its promise of a blob URL
-    let viewsWanted = new Set();         // those around the one full screen shows
-    let viewsNext = [];
-    let viewsTimer = 0;
-    let viewsBusy = false;
+    const viewBytes = new Map();         // address -> how much it takes, once it is here
+    let viewOrder = new Map();           // address -> how near the reader it is, 0 the nearest
+    let viewsRun = 0;
+    let viewsThread = "";
 
     /** `url`'s copy for full screen, `soon` when the reader is waiting for it; the picture
      *  itself where the page holds it already, or the store has no way to ask for a copy. */
@@ -582,15 +589,32 @@
         found = soon ? store.fetchPicture(viewAddress(address), true)
             : store.fetchPicture(viewAddress(address), false, {later: true});
         views.set(address, found);
-        found.catch(() => {
+        found.then((made) => {
+            if (views.get(address) !== found) return;
+            viewBytes.set(address, typeof store.pictureBytes === "function" ? store.pictureBytes(made) : 0);
+            keepViews(store, address);
+        }, () => {
             if (views.get(address) === found) views.delete(address);
         });
-        Array.from(views.keys()).some((one) => {
-            if (views.size <= VIEWS_KEPT) return true;
-            if (one !== address && !viewsWanted.has(one)) letViewGo(store, one);
-            return false;
-        });
         return found;
+    }
+
+    /** What is held brought back under VIEWS.bytes, the farthest from the reader first;
+     *  never `latest`, which was asked for now. */
+    function keepViews(store, latest) {
+        let held = 0;
+        viewBytes.forEach((bytes) => { held += bytes; });
+        if (held <= VIEWS.bytes) return;
+        const far = (address) => (viewOrder.has(address) ? viewOrder.get(address) : Infinity);
+        Array.from(viewBytes.keys()).filter((address) => address !== latest)
+            .sort((one, other) => (far(other) > far(one) ? 1 : (far(other) < far(one) ? -1 : 0)))
+            .some((address) => {
+                // The one that filled it stays (`loadViews`), or it came and went for ever.
+                if (held - viewBytes.get(address) < VIEWS.bytes) return true;
+                held -= viewBytes.get(address);
+                letViewGo(store, address);
+                return false;
+            });
     }
 
     function viewAddress(url) {
@@ -600,6 +624,7 @@
     function letViewGo(store, address) {
         const gone = views.get(address);
         views.delete(address);
+        viewBytes.delete(address);
         if (gone) {
             gone.then((made) => {
                 if (typeof store.letPictureGo === "function") store.letPictureGo(made);
@@ -612,24 +637,63 @@
         return typeof store.video === "function" ? store.video(url) : store.picture(url);
     }
 
-    /** A picture on screen: its copy asked for in a quiet moment, the newest first. */
-    function viewLater(store, url) {
-        if (!store || typeof store.fetchPicture !== "function" || !url || views.has(url)) return;
-        viewsNext = viewsNext.filter((one) => one.url !== url);
-        viewsNext.push({store, url});
-        while (viewsNext.length > VIEWS_AHEAD) viewsNext.shift();
-        window.clearTimeout(viewsTimer);
-        viewsTimer = window.setTimeout(viewsAhead, VIEWS_AHEAD_MS);
+    /** `items` -- `{kind, url}`, the nearest to the reader first -- had one by one until
+     *  what is held is VIEWS.bytes: a picture's lighter copy, a video's first frame. Asked
+     *  again from where the reader is now, it starts again there. `thread`, whose they are:
+     *  another one's are let go. The first `soon` of them go before what the page under
+     *  full screen still waits for. `heard(count, address)` as each is asked for and at
+     *  the end, `address` "" then. */
+    function loadViews(store, items, thread, soon, heard) {
+        const mine = viewsRun += 1;
+        if (!store || typeof store.fetchPicture !== "function") return;
+        const order = [];
+        viewOrder = new Map();
+        items.forEach((item) => {
+            if (!item || !item.url || viewOrder.has(item.url)) return;
+            viewOrder.set(item.url, order.length);
+            order.push(item);
+        });
+        if (thread && thread !== viewsThread) {
+            viewsThread = thread;
+            Array.from(views.keys()).forEach((address) => {
+                if (!viewOrder.has(address)) letViewGo(store, address);
+            });
+        }
+        let at = 0;
+        let held = 0;
+        let refused = 0;
+        const next = () => {
+            if (mine !== viewsRun) return;
+            // Those here already take no turn.
+            while (at < order.length && viewBytes.has(order[at].url)) {
+                held += viewBytes.get(order[at].url);
+                at += 1;
+            }
+            const item = held < VIEWS.bytes && refused < VIEWS_REFUSED && !document.hidden ? order[at] : null;
+            if (heard) heard(at, item ? (item.kind === "video" ? smallAddress(item.url) : viewAddress(item.url)) : "");
+            if (!item) return;
+            const asked = item.kind === "video" ? store.picture(smallAddress(item.url)) : viewOf(store, item.url, at < soon);
+            asked.then(() => {
+                refused = 0;
+                held += viewBytes.get(item.url) || 0;
+            }, () => {
+                refused += 1;
+            }).then(() => {
+                at += 1;
+                next();
+            });
+        };
+        next();
     }
 
-    function viewsAhead() {
-        if (viewsBusy || !viewsNext.length || document.hidden) return;
-        const next = viewsNext.pop();
-        viewsBusy = true;
-        viewOf(next.store, next.url, false).catch(() => null).then(() => {
-            viewsBusy = false;
-            viewsAhead();
-        });
+    /** `items` from the one at `at` outward: it, the next, the one before, and so on. */
+    function outward(items, at) {
+        const found = [];
+        for (let step = 0; step < items.length; step += 1) {
+            if (items[at + step]) found.push(items[at + step]);
+            if (step && items[at - step]) found.push(items[at - step]);
+        }
+        return found;
     }
 
     // A picture is asked for once it is within two views of being seen, on either side, in
@@ -2148,6 +2212,11 @@
      *  address, a video from where it was and playing. False when it has none yet. */
     Viewer.prototype.open = function () {
         this.openedAt = Date.now();
+        // When the reader pressed, by the event's own clock: a page that was busy is part
+        // of what they waited.
+        const pressed = window.event && Number(window.event.timeStamp);
+        const clock = window.performance && window.performance.now();
+        this.pressedAt = pressed > 0 && pressed <= clock ? pressed : clock;
         const doc = this.doc;
         const source = this.source;
         const src = source.currentSrc || source.getAttribute("src") || "";
@@ -2373,7 +2442,7 @@
             }, () => undefined);
         }
         this.ahead = null;
-        this.keepNear();
+        viewsRun += 1;                   // nothing more ahead until this one is here
         if (whole) {
             // The one shown first, with how much of it is here; then the ones around it.
             this.waiting = video || !this.look || !copied ? item.url : viewAddress(item.url);
@@ -2384,6 +2453,7 @@
                 if (found && !media.hasAttribute("data-original") && media.getAttribute("src") !== found) {
                     media.src = found;
                 }
+                if (opening && !video) this.timeOpening(media, viewAddress(item.url));
                 this.lookAhead();
             }, () => {
                 if (!this.showing(media)) return;
@@ -2408,53 +2478,44 @@
         this.keepFocus();
     };
 
-    /** The pictures around the one shown, the next first, then the one before, and so on out
-     *  to five each way. A video among them is its first frame until it is moved to. */
-    Viewer.prototype.around = function () {
-        const found = [];
-        for (let step = 1; step <= VIEWS_EACH_WAY; step += 1) {
-            [this.items[this.at + step], this.items[this.at - step]].forEach((item) => {
-                if (item && item.kind !== "video" && item.url && found.indexOf(item.url) === -1) {
-                    found.push(item.url);
-                }
-            });
-        }
-        return found;
-    };
-
-    /** The one shown and those around it are kept, and the others let go as these come
-     *  (`viewOf`, which keeps VIEWS_KEPT). */
-    Viewer.prototype.keepNear = function () {
-        if (!this.look) return;
-        const here = this.item && !this.video ? [this.item.url] : [];
-        viewsWanted = new Set(here.concat(this.around()));
-    };
-
-    /** The ones around it, one by one, each once the one before it is here: none while the
-     *  reader waits for the one shown, and all over again from where they move to. */
+    /** The ones around it, the next first, then the one before, and so on through the whole
+     *  list, each once the one before it is here (`loadViews`): none while the reader waits
+     *  for the one shown, and all over again from where they move to. */
     Viewer.prototype.lookAhead = function () {
         this.ahead = null;
-        if (this.closed || !this.look) return;
-        const mine = {done: 0, of: 0, now: ""};
-        const next = this.around();
-        mine.of = next.length;
-        this.ahead = mine;
-        const go = () => {
-            if (this.closed || this.ahead !== mine) return;
-            const url = next.shift();
-            mine.now = url ? viewAddress(url) : "";
-            if (!url) {
-                this.ahead = null;
-                this.paintLoading();
-                return;
-            }
+        if (this.closed || !this.look || !this.list) return;
+        const order = outward(this.items, this.at);
+        const near = Math.min(order.length, 2 * RING_EACH_WAY + 1);
+        const thread = this.cards ? this.cards.threadKey() : "";
+        loadViews(this.store, order, thread, near, (count, address) => {
+            if (this.closed) return;
+            this.ahead = address && count > 0 && count < near
+                ? {done: count - 1, of: near - 1, now: address} : null;
             this.paintLoading();
-            this.look(url).catch(() => null).then(() => {
-                mine.done += 1;
-                go();
-            });
-        };
-        go();
+        });
+    };
+
+    /** An opening that kept the reader waiting, said in the extension's log with where the
+     *  time went, in numbers alone (`mc_assistant_journal`, kind `slow`): from their press
+     *  until the picture was drawn. */
+    Viewer.prototype.timeOpening = function (media, address) {
+        const clock = () => window.performance.now();
+        const drawn = () => window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+            const total = clock() - this.pressedAt;
+            if (!this.showing(media) || !(total >= SLOW_OPEN_MS)) return;
+            const store = this.store;
+            const found = (store && typeof store.pictureTimes === "function" && store.pictureTimes(address)) || {};
+            const ms = (value) => Math.max(0, Math.round(Number(value) || 0));
+            // What came before the press cost the reader nothing.
+            const since = (from, to) => ms(Math.max(0, to - Math.max(from, this.pressedAt)));
+            const entry = {kind: "slow", total: ms(total), line: since(found.asked, found.sent),
+                           server: since(found.sent, found.answered), made: ms(found.made),
+                           download: since(found.answered, found.here), kb: ms(found.bytes / 1024)};
+            entry.page = Math.max(0, entry.total - entry.line - entry.server - entry.download);
+            if (NS.shell && typeof NS.shell.journal === "function") NS.shell.journal(entry);
+        }));
+        if (media.complete && media.naturalWidth) drawn();
+        else media.addEventListener("load", drawn, {once: true});
     };
 
     /** The corner at the left: a turning ring while the picture is coming, with how much of
@@ -3281,7 +3342,8 @@
         this.stopGlide();
         window.clearTimeout(this.loadingTimer);
         this.ahead = null;
-        viewsWanted = new Set();
+        viewsRun += 1;
+        if (this.cards) this.cards.nearSoon();
         Object.keys(this.zoneTimers).forEach((name) => window.clearTimeout(this.zoneTimers[name]));
         this.unring();
         const doc = this.doc;
@@ -3391,6 +3453,7 @@
         this.goneTries = new Map();
         this.drawnCards = new Map();
         this.view = null;
+        this.nearFor = "";
         this.pollTimer = 0;
         this.progressTimer = 0;
         this.polling = false;
@@ -3676,6 +3739,59 @@
         this.paint();
         this.schedule();
         this.resumeHeld();
+        // A thread opened, or a picture more in it: not every time it is drawn.
+        const pictures = this.threadKey() + " " + this.mediaList().length;
+        if (pictures !== this.nearFor) this.nearSoon();
+    };
+
+    /** Which conversation it draws, as what it holds for it is kept by. */
+    Cards.prototype.threadKey = function () {
+        return this.view ? viewKey(this.view) : "";
+    };
+
+    /** In a moment, the pictures around where the reader is in the thread, ready for full
+     *  screen (`near`); after a scroll, once they have been still for VIEWS_SCROLLED_MS. */
+    Cards.prototype.nearSoon = function (scrolled) {
+        const timer = scrolled ? "nearScrollTimer" : "nearTimer";
+        window.clearTimeout(this[timer]);
+        this[timer] = window.setTimeout(() => this.near(), scrolled ? VIEWS_SCROLLED_MS : VIEWS_SOON_MS);
+    };
+
+    /** The pictures of the messages on screen, the last first, then the one after, the one
+     *  before, and so on out from there. */
+    Cards.prototype.near = function () {
+        if (viewing || !this.view || !this.shown()) return;
+        const bubbles = (this.ask("bubbles") || []).filter((entry) => entry && entry.node && entry.row
+            && entry.node.isConnected);
+        if (!bubbles.length) return;
+        const scroller = scrollerOf(bubbles[0].node);
+        if (scroller && this.nearScroller !== scroller) {
+            if (this.nearScroller) this.nearScroller.removeEventListener("scroll", this.nearScrolled);
+            this.nearScroller = scroller;
+            this.nearScrolled = () => this.nearSoon(true);
+            scroller.addEventListener("scroll", this.nearScrolled, {passive: true});
+        }
+        const box = scroller ? scroller.getBoundingClientRect() : {top: 0, bottom: window.innerHeight};
+        let first = Infinity;
+        let last = -1;
+        bubbles.forEach(({node, row}) => {
+            const at = node.getBoundingClientRect();
+            if (at.bottom <= box.top || at.top >= box.bottom) return;
+            first = Math.min(first, Number(row.index));
+            last = Math.max(last, Number(row.index));
+        });
+        if (last < 0) return;
+        const items = this.mediaList();
+        this.nearFor = this.threadKey() + " " + items.length;
+        const seen = items.filter((item) => item.row >= first && item.row <= last).reverse();
+        // Where in the list the screen is, when nothing on it has a picture.
+        const after = items.findIndex((item) => item.row > last);
+        const end = after === -1 ? items.length : after;
+        const rest = [];
+        for (let step = 0; step < items.length; step += 1) {
+            rest.push(items[end + step], items[end - seen.length - 1 - step]);
+        }
+        loadViews(this.store(), seen.concat(rest), this.threadKey(), 0);
     };
 
     /** A Conversation+ thread opened in this place while what it was doing waits for
@@ -4285,18 +4401,22 @@
         const items = [];
         const seen = new Set();
         const self = this;
+        let at = 0;                      // the message it is in: `row`
         rows.forEach((row) => {
             const attachment = row.attachment;
             if (attachment) {
                 [attachment].concat(attachment.more || []).forEach((one, place) => {
                     if (one.url && one.available) {
-                        items.push({kind: "image", url: one.url, own: true, key: ownKey(row.index, place)});
+                        items.push({kind: "image", url: one.url, own: true, key: ownKey(row.index, place),
+                                    row: Number(row.index)});
                     }
                 });
             }
+            at = Number(row.index);
             this.groupsOf(row.plus_jobs || []).forEach((group) => group.ids.forEach(add));
         });
         // The reply being written: what its gallery has made so far, in its order.
+        at = rows.length;
         this.drawnCards.forEach((entry) => (entry.ids || []).forEach(add));
         return items;
 
@@ -4310,7 +4430,7 @@
                 if (!output.url) return;
                 const kind = output.kind === "video" ? "video" : "image";
                 const number = Number(output.number) || 0;
-                items.push({kind, url: output.url, ref: number ? {kind, number} : null, made});
+                items.push({kind, url: output.url, ref: number ? {kind, number} : null, made, row: at});
             });
         }
     };
@@ -5917,7 +6037,6 @@
         if (small) {
             wholes.set(shown, () => store.picture(output.url));
             whenNear(figure, () => {
-                if (!video) viewLater(store, output.url);
                 store.picture(smallAddress(output.url)).then(shownAs, video ? unseen : missing);
             });
         } else {
@@ -13540,6 +13659,9 @@
                 if (!event.button) viewOf(store, url, true).catch(() => null);
             });
         },
+        // How much of a conversation's pictures the page holds for full screen, in bytes.
+        VIEWS,
+        VIEWS_SCROLLED_MS,
         LOADING_STYLE,
         ringNode,
         paintRing,
