@@ -18,6 +18,7 @@ from PIL import Image
 
 import mc_moss_ref as ref
 import mc_moss_ref_setup as setup
+import mc_moss_ref_upscale as upscale
 import mc_plus
 import mc_plus_api as api
 import mc_plus_forge as forge
@@ -89,6 +90,43 @@ class TestThePicture:
     def test_it_is_read_in_its_own_shape_a_small_one_enlarged(self, size, most, wanted):
         assert ref.reference_size(*size, most) == wanted
         assert ref.fitted(Image.new("RGB", size, "red"), most).size == wanted
+
+    def test_a_small_one_is_sharpened_before_it_is_resized(self, monkeypatch):
+        given = []
+
+        def four_times(picture):
+            given.append(picture.size)
+            return picture.resize((picture.width * 4, picture.height * 4))
+
+        monkeypatch.setattr(upscale, "sharpened", four_times)
+        assert ref.fitted(Image.new("RGB", (400, 300)), 1.0, True).size == ref.reference_size(400, 300, 1.0)
+        assert given == [(400, 300)]
+        # One as large as it is read at, or nearly, has nothing to gain; nor one unasked.
+        for size, sharpen in (((1024, 1024), True), ((2000, 1500), True), ((960, 960), True), ((400, 300), False)):
+            ref.fitted(Image.new("RGB", size), 1.0, sharpen)
+        assert given == [(400, 300)]
+
+    def test_without_its_file_or_when_it_fails_the_picture_is_as_it_came(self, folders, monkeypatch, caplog):
+        picture = Image.new("RGB", (40, 30))
+        assert upscale.ready() is False and upscale.sharpened(picture) is picture
+        folders.own.mkdir(parents=True)
+        (folders.own / upscale.FILE).write_bytes(b"cut short")
+        assert upscale.ready() is False
+        monkeypatch.setattr(upscale, "ready", lambda: True)
+
+        def broken():
+            raise OSError("/home/somebody/face.png")
+
+        monkeypatch.setattr(upscale, "_network", broken)
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            assert upscale.sharpened(picture) is picture
+        assert "OSError" in caplog.text and "/home" not in caplog.text
+
+    def test_the_network_is_its_authors_with_its_licence(self):
+        beside = upscale.CODE.parent
+        assert "Apache License" in (beside / "LICENSE").read_text(encoding="utf-8")
+        assert "Luca Castelli" in (beside / "NOTICE").read_text(encoding="utf-8")
+        assert upscale.REVISION in (beside / "README.md").read_text(encoding="utf-8")
 
     def test_what_is_see_through_is_white(self):
         found = ref.fitted(Image.new("RGBA", (64, 64), (255, 0, 0, 0)), 0.5)
@@ -169,7 +207,8 @@ def ready(monkeypatch, folders):
     monkeypatch.setattr(ref, "_moss", lambda: None)
     monkeypatch.setattr(ref, "load", lambda name: "adapter")
     seen = []
-    monkeypatch.setattr(ref, "_latent", lambda engine, picture, size: seen.append((picture.size, size)) or "latent")
+    monkeypatch.setattr(ref, "_latent", lambda engine, picture, size, sharpen: seen.append((picture.size, size, sharpen)) or "latent")
+    monkeypatch.setattr(upscale, "ready", lambda: True)
     yield seen
     ref.end()
 
@@ -182,10 +221,10 @@ class TestAGeneration:
         p = generation()
         session = self.begin(p, adapter="")
         assert (session.adapter, session.latent, session.strength, session.end) == ("adapter", "latent", 0.8, 0.9)
-        assert ready == [((64, 64), 0.6)] and session.refusal == ""
+        assert ready == [((64, 64), 0.6, True)] and session.refusal == ""
         assert p.extra_generation_params == {
             "MOSS Ref adapter": "moss_ref_v2.safetensors", "MOSS Ref strength": 0.8,
-            "MOSS Ref size": 0.6, "MOSS Ref end": 0.9, "MOSS Ref negative": False}
+            "MOSS Ref size": 0.6, "MOSS Ref end": 0.9, "MOSS Ref negative": False, "MOSS Ref sharpen": True}
 
     def test_forges_own_reference_settings_are_not_recorded_for_it(self, ready):
         p = generation()
@@ -197,6 +236,15 @@ class TestAGeneration:
         p = generation(images=3)
         self.begin(p)
         assert p.comments == ["MOSS Ref Fast reads one picture: the first of ImageStitch's 3 was used."]
+
+    def test_a_small_picture_with_nothing_to_sharpen_it_says_where_that_is(self, ready, monkeypatch):
+        monkeypatch.setattr(upscale, "ready", lambda: False)
+        p = generation()
+        self.begin(p)
+        assert p.comments == [ref.SMALL]
+        unasked = generation()
+        ref.begin(unasked, True, "moss_ref_v2.safetensors", 1.0, 1.0, 1.0, False, False)
+        assert unasked.comments == [] and unasked.extra_generation_params["MOSS Ref sharpen"] is False
 
     def test_off_nothing_is_touched(self, ready):
         p = generation()
@@ -302,20 +350,43 @@ class TestTheDownload:
 
     def test_it_is_pinned_to_one_file_of_the_authors_page(self):
         setup.component().validate()
+        setup.sharpener().validate()
+        assert setup.sharpener().url == (
+            f"https://raw.githubusercontent.com/zyromay/WinkyUpscaler-2/{upscale.REVISION}/weights/{upscale.FILE}")
         assert setup.component().url == (
             f"https://huggingface.co/dawn6666/ComfyUI-MOSS-Ref-Fast/resolve/{setup.REVISION}/lora/{setup.FILE}")
 
     def test_it_lands_where_the_accordion_looks(self, folders, monkeypatch):
+        fetched = []
+
         def work(component, destination, tick):
+            before = sum(each.size for each in fetched)
             tick(5, 10)
-            assert setup.status()["state"] == "running" and setup.status()["done"] == 5
+            assert setup.status()["state"] == "running" and setup.status()["done"] == before + 5
+            assert setup.status()["total"] == setup.SIZE + upscale.SIZE
             assert setup.start() == (200, None)  # a second press changes nothing
-            written(folders.own, destination.name)
+            fetched.append(component)
+            if destination.name == setup.FILE:
+                written(folders.own, destination.name)
+            else:
+                with open(destination, "wb") as held:
+                    held.truncate(upscale.SIZE)
 
         assert setup.status()["installed"] is False
+        assert setup.status()["total"] == setup.SIZE + upscale.SIZE
         found = self.fetched(monkeypatch, work)
         assert (found["state"], found["installed"], found["adapters"]) == ("idle", True, [setup.FILE])
-        assert found["newest"] is True
+        assert found["newest"] is True and found["sharpener"] is True and found["total"] == 0
+        assert [each.component_id for each in fetched] == ["moss-ref-fast", "moss-ref-sharpener"]
+        # With both here a press fetches nothing.
+        self.fetched(monkeypatch, work)
+        assert len(fetched) == 2
+
+    def test_with_the_adapter_here_only_the_sharpener_is_fetched(self, folders):
+        written(folders.own, setup.FILE)
+        found = setup.status()
+        assert (found["installed"], found["sharpener"], found["total"]) == (True, False, upscale.SIZE)
+        assert [each.destination for each in setup.missing()] == [upscale.FILE]
 
     def test_an_older_adapter_does_not_pass_for_the_one_it_downloads(self, folders):
         older = "moss_ref_fast_v2_r64_ep02_best_step006500_loss43969.safetensors"

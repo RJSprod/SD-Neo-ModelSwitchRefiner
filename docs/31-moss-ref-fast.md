@@ -62,8 +62,9 @@ no scripts, so it does not look at the reference itself.
 
 ## 4. The adapter
 
-Settings → **Model Chain: MOSS Ref Fast** → **Download (430 MB)** (`mc_moss_ref_setup.py`,
-`javascript/mc_moss_ref.js`): one file at one commit of the author's Hugging Face page, checked
+Settings → **Model Chain: MOSS Ref Fast** → **Download** (`mc_moss_ref_setup.py`,
+`javascript/mc_moss_ref.js`): the adapter, 430 MB, and §11's sharpener, 41 MB, whichever are
+missing. The adapter is one file at one commit of the author's Hugging Face page, checked
 by size and SHA-256, into `models/moss_ref`. Cancel keeps what came, and the next press goes
 on. Nothing is downloaded unless pressed.
 

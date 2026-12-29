@@ -73,7 +73,7 @@ def opened(browser):
 
 
 def said(state="idle", **more):
-    return dict({"ok": True, "installed": False, "adapters": [], "total": 429612104, "done": 0,
+    return dict({"ok": True, "installed": False, "adapters": [], "total": 429612104, "done": 0, "sharpener": True,
                  "source": setup.SOURCE, "state": state, "message": ""}, **more)
 
 
@@ -117,6 +117,17 @@ def test_an_older_adapter_is_offered_the_newer_one(opened):
     sync_api.expect(press).to_have_text("Download the newer one (430 MB)")
     press.click()
     sync_api.expect(line(page)).to_contain_text("press ↻ beside Adapter")
+    sync_api.expect(press).to_be_hidden()
+
+
+def test_the_sharpener_alone_is_offered_beside_an_adapter(opened):
+    page = opened([said(installed=True, newest=True, sharpener=False, total=40866972, adapters=["a.safetensors"]),
+                   said(installed=True, newest=True, adapters=["a.safetensors"], total=0)])
+    press = page.locator(".mc-moss-ref-download")
+    sync_api.expect(line(page)).to_contain_text("it sharpens a small reference picture")
+    sync_api.expect(press).to_have_text("Download (41 MB)")
+    press.click()
+    sync_api.expect(line(page)).to_contain_text("Ready: turn on MOSS Ref Fast")
     sync_api.expect(press).to_be_hidden()
 
 

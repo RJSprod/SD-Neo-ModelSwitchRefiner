@@ -220,7 +220,7 @@ A Reference to video macro makes a new video of who or what one reference pictur
 
 A MOSS Ref macro makes a new picture of the character in one reference picture. It is made on Txt2Img with a MOSS-Image checkpoint and the **MOSS Ref Fast** accordion turned on. ImageStitch need not be on when the snapshot is taken: the picture comes from the conversation.
 
-- Its file is downloaded once: Settings → **Model Chain: MOSS Ref Fast** → **Download (430 MB)**.
+- Its two files are downloaded once: Settings → **Model Chain: MOSS Ref Fast** → **Download**. One is the adapter, the other sharpens a small reference picture.
 - It reads one picture: the one the call names, or the first your message carries, or your newest earlier one. With several attached, the first goes and the card says which were left out.
 - With no picture anywhere it does not run:
 

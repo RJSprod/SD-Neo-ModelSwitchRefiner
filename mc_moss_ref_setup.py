@@ -12,6 +12,9 @@ of it: neither the author's repository nor that page names a licence, so it is t
 to fetch. It goes into ``models/moss_ref``, where the accordion looks
 (:func:`mc_moss_ref.adapters`).
 
+A second file beside it, since 2026-12-29, sharpens a small reference
+(:mod:`mc_moss_ref_upscale`). One press fetches whichever of the two are missing.
+
 Nothing here logs a path.
 """
 
@@ -24,6 +27,7 @@ import threading
 
 import mc_gallery_quadrant
 import mc_moss_ref
+import mc_moss_ref_upscale as upscale
 
 logger = logging.getLogger("model_chain")
 
@@ -55,7 +59,7 @@ class _Cancelled(Exception):
 
 
 _lock = threading.Lock()
-_now: dict = {"state": IDLE, "done": 0, "message": "", "cancel": None}
+_now: dict = {"state": IDLE, "done": 0, "message": "", "cancel": None, "total": 0}
 
 
 def markup() -> str:
@@ -77,6 +81,20 @@ def component():
                      destination=FILE, size=SIZE, sha256=SHA256, version="v2")
 
 
+def sharpener():
+    from prompt_master.provisioning.manifest import Component
+
+    base = upscale.SOURCE.replace("https://github.com/", "https://raw.githubusercontent.com/")
+    return Component(component_id="moss-ref-sharpener", url=f"{base}/{upscale.REVISION}/weights/{upscale.FILE}",
+                     destination=upscale.FILE, size=upscale.SIZE, sha256=upscale.SHA256, version="2")
+
+
+def missing(found=None) -> list:
+    """What one press downloads: the newest adapter and the sharpener, less what is here."""
+    names = mc_moss_ref.adapters() if found is None else found
+    return ([] if FILE in names else [component()]) + ([] if upscale.ready() else [sharpener()])
+
+
 def status() -> dict:
     """What the row shows. ``newest`` is whether the file it downloads is among those found: an
     older one is no reason to stop offering it."""
@@ -87,7 +105,9 @@ def status() -> dict:
         found = []
     with _lock:
         now = {key: _now[key] for key in ("state", "done", "message")}
-    return {"ok": True, "installed": bool(found), "newest": FILE in found, "adapters": found, "total": SIZE,
+        total = _now.get("total") if _now["state"] == RUNNING else 0
+    return {"ok": True, "installed": bool(found), "newest": FILE in found, "adapters": found,
+            "sharpener": upscale.ready(), "total": total or sum(each.size for each in missing(found)),
             "source": SOURCE, **now}
 
 
@@ -102,17 +122,22 @@ def start() -> tuple:
         try:
             folder = Path(mc_moss_ref.own_folder())
             folder.mkdir(parents=True, exist_ok=True)
-            part = folder / (FILE + ".part")
-            held = part.stat().st_size if part.is_file() else 0
-            if shutil.disk_usage(folder).free < SIZE - held + SPARE:
-                return 507, "There is not enough room on the models folder's drive for it: 430 MB."
+            wanted = missing()
+            if not wanted:
+                return 200, None
+            total = sum(each.size for each in wanted)
+            parts = [folder / (each.destination + ".part") for each in wanted]
+            held = sum(part.stat().st_size for part in parts if part.is_file())
+            if shutil.disk_usage(folder).free < total - held + SPARE:
+                return 507, ("There is not enough room on the models folder's drive for it: "
+                             f"{total // 1_000_000} MB.")
         except Exception as error:
             logger.warning("Model Chain: MOSS Ref Fast's folder could not be made (%s)",
                            type(error).__name__)
             return 500, "Its folder, models/moss_ref, could not be made."
         cancel = threading.Event()
-        _now.update(state=RUNNING, done=held, message="", cancel=cancel)
-    threading.Thread(target=_work, args=(folder / FILE, cancel), name="moss-ref-download",
+        _now.update(state=RUNNING, done=held, message="", cancel=cancel, total=total)
+    threading.Thread(target=_work, args=(folder, wanted, cancel), name="moss-ref-download",
                      daemon=True).start()
     return 200, None
 
@@ -124,23 +149,28 @@ def cancel() -> None:
         event.set()
 
 
-def _work(destination, stop) -> None:
+def _work(folder, wanted, stop) -> None:
+    before = 0
+
     def tick(done, _total):
         if stop.is_set():
             raise _Cancelled()
         with _lock:
-            _now["done"] = int(done)
+            _now["done"] = before + int(done)
 
     state, message = IDLE, ""
     try:
         from prompt_master.provisioning.downloader import download
 
-        logger.info("Model Chain: MOSS Ref Fast's adapter is being downloaded (%d MB)",
-                    SIZE // 1_000_000)
-        download(component(), destination, tick)
-        if mc_moss_ref.describe(str(destination)) is None:
-            raise ValueError("not an adapter")
-        logger.info("Model Chain: MOSS Ref Fast's adapter is downloaded and checked")
+        for each in wanted:
+            what = "adapter" if each.destination == FILE else "sharpener for small references"
+            logger.info("Model Chain: MOSS Ref Fast's %s is being downloaded (%d MB)", what,
+                        each.size // 1_000_000)
+            download(each, folder / each.destination, tick)
+            if each.destination == FILE and mc_moss_ref.describe(str(folder / FILE)) is None:
+                raise ValueError("not an adapter")
+            logger.info("Model Chain: MOSS Ref Fast's %s is downloaded and checked", what)
+            before += each.size
     except _Cancelled:
         message = "Stopped. Download goes on from where it was."
         logger.info("Model Chain: MOSS Ref Fast's download was stopped")

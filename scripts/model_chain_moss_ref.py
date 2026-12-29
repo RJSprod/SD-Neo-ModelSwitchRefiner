@@ -68,6 +68,9 @@ class ScriptModelChainMossRef(scripts.Script):
             negative = gr.Checkbox(
                 label="Negative prompt reads it too (CFG above 1)", value=False,
                 elem_id="mc-moss-ref-negative")
+            sharpen = gr.Checkbox(
+                label="Sharpen a small reference picture before it is enlarged", value=True,
+                elem_id="mc-moss-ref-sharpen")
 
         # Forge writes a control's first value into its UI config and puts that back at every
         # start, so a newer adapter, or the size that suits it, would never be the one shown.
@@ -85,13 +88,13 @@ class ScriptModelChainMossRef(scripts.Script):
         self.infotext_fields = [
             (enabled, lambda params: keys["adapter"] in params),
             (adapter, keys["adapter"]), (strength, keys["strength"]), (size, keys["size"]),
-            (end, keys["end"]), (negative, keys["negative"])]
+            (end, keys["end"]), (negative, keys["negative"]), (sharpen, keys["sharpen"])]
         self.paste_field_names = list(keys.values())
-        return [enabled, adapter, strength, size, end, negative]
+        return [enabled, adapter, strength, size, end, negative, sharpen]
 
     def process(self, p, enabled=False, adapter="", strength=1.0, size=mc_moss_ref.SIZE, end=1.0, negative=False,
-                *args):
-        mc_moss_ref.begin(p, enabled, adapter, strength, size, end, negative)
+                sharpen=True, *args):
+        mc_moss_ref.begin(p, enabled, adapter, strength, size, end, negative, sharpen)
 
     def process_before_every_sampling(self, p, *args, **kwargs):
         mc_moss_ref.before_sampling(p)

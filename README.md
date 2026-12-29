@@ -522,9 +522,9 @@ checkpoint. It is dawn66668888's *ComfyUI-MOSS-Ref-Fast*, made to run on Forge's
 MOSS-Image. Its file is not an ordinary LoRA: as `<lora:...>` it does nothing. Your MOSS-Image
 LoRAs work beside it.
 
-1. **Settings → Model Chain: MOSS Ref Fast → Download (430 MB)**, once. It goes into
-   `models/moss_ref`; a file you put there, or in the LoRA folder with "moss" and "ref" in its
-   name, is found too. Neither the author's repository nor their page carries a licence. With
+1. **Settings → Model Chain: MOSS Ref Fast → Download (470 MB)**, once: the adapter, and a
+   41 MB file that sharpens small pictures (below). They go into `models/moss_ref`; an adapter
+   you put there, or in the LoRA folder with "moss" and "ref" in its name, is found too. Neither the author's repository nor their page carries a licence. With
    only an older adapter there, the row says so and offers **Download the newer one**; press ↻
    beside **Adapter** afterwards and choose it. A macro keeps the adapter it was snapped with:
    **Retake snapshot** gives it the new one.
@@ -551,6 +551,7 @@ Without the turbo LoRA it needs more steps, and CFG 4 kept the person in our own
 | **Adapter** | The file. ↻ lists them again. |
 | **Adapter influence** | How hard the adapter steers the new picture (the author's *strength*), not how much of the reference is read: that is always all of it. 1 is the author's. If the face is not kept, try 0.4; near 0 can lose the person. |
 | **Reference size (megapixels)** | The size the picture is read at, its shape kept, a larger one reduced and a smaller one enlarged: 1, as in the author's newest samples. Smaller takes less VRAM: about 2 GB at 1, 1 GB at 0.5. |
+| **Sharpen a small reference picture before it is enlarged** | On. A picture smaller than the Reference size is first made four times as large and sharp by [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2) (Detailed; Apache-2.0, by Luca Castelli), then resized to it. It runs on the processor, so it takes no VRAM, once a picture. Without its file the picture is enlarged plainly and the result says where to get it. |
 | **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
 | **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
 
