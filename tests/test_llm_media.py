@@ -875,14 +875,15 @@ class TestTheGallery:
         numbers = mc_plus.state(KEY)["pictures"]
         assert numbers[record] == numbers[made] == 1
 
-    def test_a_thread_shows_its_newest_up_to_the_gallerys_most(self, monkeypatch):
+    def test_a_thread_shows_every_one_with_the_message_it_came_in(self, monkeypatch):
         records = [still((index * 50, 0, 0)) for index in range(5)]
         assert len(set(records)) == 5
         thread_with([user(str(index), record) for index, record in enumerate(records)])
         mc_plus.set_state(KEY, on=True)
-        monkeypatch.setattr(media, "GALLERY_MOST", 3)
+        monkeypatch.setattr(media, "MOST_LISTED", 3)
         (group,) = media.gallery("Ada")
-        assert [item["name"] for item in group["items"]] == ["image.3", "image.4", "image.5"]
+        assert [item["name"] for item in group["items"]] == [f"image.{n}" for n in range(1, 6)]
+        assert [(item["index"], item["version"]) for item in group["items"]] == [(n, 0) for n in range(5)]
 
 
 class TestConversationPlusCountsAVideoAsOne:

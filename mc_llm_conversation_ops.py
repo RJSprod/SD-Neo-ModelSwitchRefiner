@@ -3776,6 +3776,7 @@ class _EarlyCalls:
         ids = [started for started, _ in self.started] + [job_id]
         if not mc_plus_jobs.start_early(self.operation.key, call, job_id, index + 1, ids,
                                         awaiting=awaiting, reply=self.operation.operation_id,
+                                        at=self.operation.target_index,
                                         **self._context()):
             return False
         self.started.append((job_id, signature))

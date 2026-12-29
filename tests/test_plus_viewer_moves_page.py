@@ -213,3 +213,42 @@ def test_a_run_that_comes_while_it_shows_is_counted_at_once(page):
     settle(page, 200)
     found = where(page)
     assert (found["count"], found["next"]) == ("2 of 5", False)
+
+
+def shared_twice():
+    """Your picture, a reply that made two and a video, the same picture sent again beside
+    another, a reply that made one more, and a run of another branch the thread knows of."""
+    found = rows()
+    again = {"url": "/pic/7", "available": True, "name": "@image.7",
+             "more": [{"url": "/pic/8", "available": True, "name": "b"}]}
+    later = dict(found[1], index=3, plus_jobs=["j9"], text='<macro name="krea.cat">A bird</macro>',
+                 versions=['<macro name="krea.cat">A bird</macro>'])
+    return found + [dict(found[0], index=2, attachment=again, plus_picture=7, plus_more=[8]), later]
+
+
+def test_a_picture_shared_again_is_passed_and_never_a_way_back(page):
+    known = dict(jobs(), j9=run("j9", 9, call="j9"), j7=run("j7", 8, call="j7"))
+    drawn(page, known, shared_twice())
+    names = [("image", 1), ("image", 2), ("image", 3), ("video", 4), ("image", 5), ("image", 6), ("image", 7)]
+    open_on(page, "[data-row='0'] figure.picture img")
+    seen = [where(page)]
+    for _ in range(9):
+        page.keyboard.press("ArrowRight")
+        settle(page, 60)
+        seen.append(where(page))
+    # Seven, each once, and the last stays the last: not the other branch's.
+    assert [(one["kind"], one["count"]) for one in seen[:7]] == [(kind, f"{at} of 7") for kind, at in names]
+    assert [one["count"] for one in seen[7:]] == ["7 of 7"] * 3
+    for at in range(6, 0, -1):
+        page.keyboard.press("ArrowLeft")
+        settle(page, 60)
+        assert where(page)["count"] == f"{at} of 7"
+
+
+def test_the_second_place_it_was_shared_is_where_it_opens(page):
+    drawn(page, dict(jobs(), j9=run("j9", 9, call="j9")), shared_twice())
+    open_on(page, "[data-row='2'] figure.picture img")
+    assert where(page)["count"] == "5 of 7"
+    page.keyboard.press("ArrowLeft")
+    settle(page, 60)
+    assert (where(page)["kind"], where(page)["count"]) == ("video", "4 of 7")

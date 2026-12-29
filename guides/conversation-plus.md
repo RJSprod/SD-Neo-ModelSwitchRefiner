@@ -237,7 +237,8 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 - The round button with four squares, beside **Aa**, shows or hides the strip
   over the box you write in.
-  It holds every picture and video of this conversation and its branches.
+  It holds every picture and video of this conversation and its branches. The
+  last one on your screen is the last in the strip.
 - Flick it sideways. A small number marks each of your messages; point at it
   to read the message.
 - Tap one to see it full screen, and move through all of them. **Go to
@@ -366,8 +367,8 @@ With **Switch**:
   Zoomed in, drag or flick to look around. **Hold** to attach; a right click
   does nothing.
 - **Swipe**, or press **← →**, to move to the next or the one before. A swipe
-  never presses a zone. It goes through every picture and video in the chat,
-  in order. The corner says where you are, like *3 of 17*.
+  never presses a zone. It goes through every picture and video on your screen,
+  in order. Other branches are in the strip and the Gallery. The corner says where you are, like *3 of 17*.
 - A video has no zones. A tap plays or pauses it, a double tap or **✕** leaves,
   and **‹ ›** move. Its bar has a scrubber and the sound. **Hide controls**
   puts the bar away.
@@ -385,6 +386,8 @@ With **Switch**:
 - Tap a picture, or double tap anything, to see it full screen. Swipe or press
   **← →** to move through the whole Gallery. **Escape** takes you back to it.
 - **Open thread** takes you to that thread.
+- In full screen, **Go to message** takes you to the reply that made it, in the
+  branch it was made in.
 - Each picture and video shows once, in the thread it first came in. A branch
   shows what it copied, but the Gallery does not repeat it.
 - In full screen, **hold** to attach it to your next message.
