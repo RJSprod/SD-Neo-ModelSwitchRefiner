@@ -11583,6 +11583,16 @@ one second.
   Only a button whose *whole* text is one of those emoji is touched, never a
   span and never a word; the icons are Lucide's (ISC licence, the notice is in
   the script).
+- **A section's whole title row, to a finger.** On Txt2Img and Img2Img the
+  whole row inside an accordion's border works it, 48 px tall, where only the
+  strip the words are on did. A section that can be off — Hires. fix, MOSS
+  Ref Fast, ImageStitch — has two controls on its row: the **switch** at the
+  left end, the row's full height and 64 px wide, turns it on or off, and
+  **the rest of the row** opens or closes it. Neither does the other's work:
+  opening a section no longer switches it on, closing it no longer switches
+  it off, and a pasted picture that uses it sets the switch and leaves the
+  section open or shut as it was. Turning the theme off puts Forge's rows
+  back at once, but the two stay apart until the page is loaded again.
 - **Ask before leaving the page**, off by default.
 
 Both drawers live inside Forge's own `<gradio-app>` element, where Forge's
@@ -12101,7 +12111,8 @@ options for me to rearrange or show/hide the other accordions in real time"):
   gets one too, named by its first label.
 - **What already was is left as it is**: Hires. fix, Refiner, and every script's
   own accordion. Their open state is theirs — Forge's Hires. fix switches itself
-  on when its accordion opens — so nothing here opens or closes them.
+  on when its accordion opens, unless the [Model Chain theme](#theme) is on, which
+  gives it a switch of its own — so nothing here opens or closes them.
 - **Settings Manager** is the last accordion: a row for every other one with a
   grip to drag it (a finger or a mouse; the arrow keys on the grip), ↑ and ↓, and
   an eye to show or hide it. Every change is made on the page as you press it,

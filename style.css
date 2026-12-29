@@ -2235,6 +2235,120 @@
     border-radius: var(--mc-theme-radius) !important;
 }
 
+/* -- an accordion's title row, all of it a control ------------------------------ */
+
+/* Asked for (2026-12-29): "you would think the entire area in the boarder of
+   a accordion title activates that one, but it doesnt! seems like only the
+   narrow strip where text lands can be interacted with ... I want these to be
+   touch friendly now, with two toggles on each button row ... 1. Open / close
+   accordion 2. On the left, toggle on off if applicable."
+
+   Gradio's title is a button inside the box's padding, and the padding heard
+   nothing. On Txt2Img's and Img2Img's settings columns the button takes the
+   padding: a negative margin as wide, and the same room given back inside it,
+   so the row is drawn where it was and every pixel within the border is the
+   button. Heavier by its classes than Gradio's, Forge's and the
+   pipeline drawers' own header rules, without a priority. The pipeline's stage
+   cards keep their own two-line header. */
+:root[data-mc-theme="on"] [id$="2img_settings"] .block.gradio-accordion:not(.mc-pipeline-editor) > .label-wrap {
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    box-sizing: border-box;
+    width: calc(100% + 2 * var(--mc-theme-pad));
+    max-width: none;
+    min-height: 48px;
+    margin: -12px calc(-1 * var(--mc-theme-pad));
+    padding: 0;
+    border-radius: calc(var(--mc-theme-radius) - 1px);
+    text-align: left;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+:root[data-mc-theme="on"] [id$="2img_settings"] .block.gradio-accordion:not(.mc-pipeline-editor) > .label-wrap.open {
+    margin-bottom: 0;
+}
+
+:root[data-mc-theme="on"] [id$="2img_settings"] .block.gradio-accordion:not(.mc-pipeline-editor) > .label-wrap > span:not(.icon) {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    min-width: 0;
+    margin: 0;
+    padding: 8px var(--mc-theme-pad);
+}
+
+:root[data-mc-theme="on"] [id$="2img_settings"] .block.gradio-accordion:not(.mc-pipeline-editor) > .label-wrap > .icon {
+    flex: 0 0 auto;
+    align-self: center;
+    margin: 0 var(--mc-theme-pad);
+}
+
+:root[data-mc-theme="on"] [id$="2img_settings"] .block.gradio-accordion > .label-wrap > .input-accordion-extra {
+    align-self: center;
+}
+
+@media (hover: hover) {
+    :root[data-mc-theme="on"] [id$="2img_settings"] .block.gradio-accordion:not(.mc-pipeline-editor) > .label-wrap:hover {
+        background: var(--background-fill-secondary);
+    }
+}
+
+:root[data-mc-theme="on"] [id$="2img_settings"] .block.gradio-accordion:not(.mc-pipeline-editor) > .label-wrap:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+}
+
+/* The switch of a section that can be off (Forge's InputAccordion): Forge's own
+   checkbox, as tall as the row and 64 px wide, so the row's whole left end is
+   the switch and the line after it is where the title begins. What is seen of
+   it is cut out of its ground by a mask -- a mask, unlike a clip, takes no
+   press away. `rowSwitches` in model_chain_theme.js keeps the two apart. */
+:root[data-mc-theme="on"] [id$="2img_settings"] .block.gradio-accordion.input-accordion > .label-wrap > span:not(.icon) {
+    padding: 0 var(--mc-theme-pad) 0 0;
+    background: linear-gradient(var(--block-border-color), var(--block-border-color)) 64px center / 1px 24px no-repeat;
+}
+
+:root[data-mc-theme="on"] [id$="2img_settings"] .block.gradio-accordion.input-accordion > .label-wrap input.input-accordion-checkbox[type="checkbox"] {
+    --mc-theme-switch: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 24"><path fill-rule="evenodd" d="M12 0h16a12 12 0 0 1 0 24H12A12 12 0 0 1 12 0ZM12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18Z"/></svg>');
+    appearance: none;
+    -webkit-appearance: none;
+    flex: 0 0 64px;
+    align-self: stretch;
+    box-sizing: border-box;
+    width: 64px;
+    min-width: 64px;
+    height: auto;
+    min-height: 48px;
+    margin: 0 var(--mc-theme-pad) 0 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: var(--body-text-color-subdued);
+    opacity: 0.55;
+    box-shadow: none;
+    outline: none;
+    cursor: pointer;
+    -webkit-mask: var(--mc-theme-switch) center / 40px 24px no-repeat;
+    mask: var(--mc-theme-switch) center / 40px 24px no-repeat;
+}
+
+:root[data-mc-theme="on"] [id$="2img_settings"] .block.gradio-accordion.input-accordion > .label-wrap input.input-accordion-checkbox[type="checkbox"]:checked {
+    --mc-theme-switch: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 24"><path fill-rule="evenodd" d="M12 0h16a12 12 0 0 1 0 24H12A12 12 0 0 1 12 0ZM28 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18Z"/></svg>');
+    background: var(--color-accent);
+    opacity: 1;
+}
+
+/* The mask would cut the switch's own focus ring, so the title draws it. */
+:root[data-mc-theme="on"] [id$="2img_settings"] .block.gradio-accordion.input-accordion > .label-wrap > span:not(.icon):has(> input.input-accordion-checkbox:focus-visible) {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+    border-radius: calc(var(--mc-theme-radius) - 1px);
+}
+
 /* -- the prompt boxes ---------------------------------------------------------- */
 
 :root[data-mc-theme-prompts="resizable"] [id$="_prompt"] textarea,
