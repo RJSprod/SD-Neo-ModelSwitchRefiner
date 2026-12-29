@@ -7618,3 +7618,40 @@ they were.
 Checks: `tests/test_plus_inspect.py`, `tests/test_plus_inspect_page.py` (Chromium),
 `tests/test_plus_fast_switch.py`'s `TestAnUploadedPicturesNotes`. Not run on the user's machine or with
 a real pose and depth.
+
+## 127. The bar's thread switcher, and full screen opening fast (2026-12-29)
+
+> "Right now, the drop down just shows me threads and nothing else. It's a list without any media
+> and no options, just the ability to select ... I want to see maximum 2 images per thread if there
+> are images in there, and I want the ability to delete a thread right away or favorite one so it
+> shows up at the top always."
+
+The list with pictures, the star and Delete (§35, §104) had been behind ⋯ since §117, and the bar
+kept a `<select>`, which a browser draws as names alone. The switcher on the bar is a button now,
+with the open thread's name; its press opens that list, and **Threads…** is gone from ⋯: one list,
+one way in. The base class's `<select>` stays in the head, hidden: `renderHead` and `chooseThread`
+still keep the thread in it. Delete keeps its second press.
+
+> "opening an image into full screen still takes way too long. It looks like closing is faster now
+> though."
+
+Closing loads nothing. Opening showed the tile's 384-pixel copy and then waited for the whole PNG,
+asked for at the second tap -- and since §125 at low priority, behind every other picture.
+
+* `?view=1` on a card's and an attachment's address answers `mc_screen_copy.copy_of`: a JPEG at
+  the picture's own size (2560 at most, quality 92, 4:4:4), made in memory and never written to
+  disk. 2.5 MB came out 0.5 MB in 80 ms. A picture with something see-through, one that moves and
+  one under 300 KB go as they are.
+* `viewOf` keeps forty of them apart from the store's 48. It is asked for with priority as the
+  first tap lands (`onTaps`' `ready`), for the ones either side of the one shown (`lookAhead`), and
+  one at a time after 1.2 quiet seconds for the newest twelve on screen (`viewLater`). A reply's
+  lone picture is shown from it too, where the whole PNG was fetched for a 240-pixel tile.
+* One moved to that is not here yet shows its small copy meanwhile.
+* The original replaces it at the first zoom (`sharpen`). Downloads, saves and what a macro is
+  given are the original, as before.
+* A Gallery's or the strip's picture opens on the first tap (`quick`): it had waited 300 ms for a
+  second that would do the same. The pair's second tap then lands on the view, which leaves it.
+
+Checks: `tests/test_screen_copy.py` (its routes on a real FastAPI app, which skip without one),
+`tests/test_plus_full_screen_opens_page.py` and `tests/test_plus_threads_page.py` (Chromium). Not
+run on the user's machine or over their connection.

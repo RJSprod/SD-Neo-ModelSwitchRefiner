@@ -16744,7 +16744,7 @@ div.form > div.mc-lv-launch {
     background: var(--background-fill-primary, transparent);
 }
 
-/* -- Threads…: the room's threads on the pop-over (docs/28 §35) ---------------- */
+/* -- The thread list: the room's threads on the pop-over (docs/28 §35) ---------------- */
 
 .mc-sheet-plus .mc-plus-threads-bar {
     position: sticky;

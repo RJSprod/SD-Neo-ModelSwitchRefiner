@@ -2404,10 +2404,12 @@
 
     /** A picture asked for with the capability, as a blob URL that is the caller's to
      *  keep: none of the 48 above (the Threads sheet's rows, which outnumber them). */
-    Store.prototype.fetchPicture = function (address) {
+    Store.prototype.fetchPicture = function (address, soon) {
         // After whatever the page asks for its words: a conversation waited behind the
-        // pictures of the one before it.
-        return fetch(basePath() + address, {credentials: "same-origin", headers: this.headers(), priority: "low"})
+        // pictures of the one before it. `soon`: one the reader is waiting for -- full
+        // screen's -- goes first instead.
+        return fetch(basePath() + address, {credentials: "same-origin", headers: this.headers(),
+                                            priority: soon ? "high" : "low"})
             .then((response) => {
                 if (!response.ok) throw new Error("The picture answered " + response.status);
                 return response.blob();

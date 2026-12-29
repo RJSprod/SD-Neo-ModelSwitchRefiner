@@ -199,9 +199,9 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 ## The top bar
 
-- The conversation fills the room. One slim top bar has **☰** (LLM Studio), your
-  threads, **New thread**, **Batch**, **Reroll**, **Count**, **LoRAs**, **⚙** and **⋯**.
-- **⋯** holds the rest: **BBox**, **Pin**, **Branches**, **Threads…**, **Gallery**,
+- The conversation fills the room. One slim top bar has **☰** (LLM Studio), the
+  thread you are on, **New thread**, **Batch**, **Reroll**, **Count**, **LoRAs**, **⚙** and **⋯**.
+- **⋯** holds the rest: **BBox**, **Pin**, **Branches**, **Gallery**,
   **Macros…**, **Learn** and the model. A dot on it means BBox or a pin is on.
 - To show it, keep scrolling for half a second: a finger held after a pull down,
   the wheel either way, or an arrow key. A flick shows nothing.
@@ -698,8 +698,8 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 ## Threads
 
 - Conversation+ keeps its own list of threads. **New thread** starts one.
-- **Threads…** shows them all: starred threads first, then the newest. Type in
-  its box to find one by the words of its title.
+- Press the thread's name on the top bar to see them all: starred threads first,
+  then the newest. Type in the box to find one by the words of its title.
 - Each shows up to two pictures its newest replies made, never ones you attached.
 - Tap a title or its pictures to open that thread. The one you are on says
   **Open now**.

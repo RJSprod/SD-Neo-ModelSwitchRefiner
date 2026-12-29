@@ -31,9 +31,9 @@ The room's head and its bar are one top bar over the top of the conversation. Th
 
 ### The room's head
 
-From left to right: **☰** (LLM Studio's workspaces), the list of the room's threads, **New thread**, **Batch**, **Reroll**, **Count**, **LoRAs**, **⚙** and **⋯**. On a narrow room **New thread** is a "+", and Batch to LoRAs are a second line.
+From left to right: **☰** (LLM Studio's workspaces), the name of the thread you are on (press it for all your threads), **New thread**, **Batch**, **Reroll**, **Count**, **LoRAs**, **⚙** and **⋯**. On a narrow room **New thread** is a "+", and Batch to LoRAs are a second line.
 
-**⋯** opens what is used less: the character's name, **BBox**, **Pin**, **Branches** while the conversation has any, **Threads…**, **Gallery**, **Macros…**, **Learn** and the model chip. A dot on it says BBox is on or a macro is pinned. A press outside it puts it away.
+**⋯** opens what is used less: the character's name, **BBox**, **Pin**, **Branches** while the conversation has any, **Gallery**, **Macros…**, **Learn** and the model chip. A dot on it says BBox is on or a macro is pinned. A press outside it puts it away.
 
 - **New thread** starts a new Conversation+ thread with this character. The line under the conversation says:
 
@@ -41,7 +41,7 @@ From left to right: **☰** (LLM Studio's workspaces), the list of the room's th
 
 > New Conversation+ thread with <CHARACTER>.
 
-- **Threads…** lists, finds, stars, renames and deletes the room's threads (see *Threads and messages*).
+- The thread's name on the bar lists, finds, stars, renames and deletes the room's threads (see *Threads and messages*).
 - **Gallery** shows every picture and video of the character's Conversation+ threads (see *The Gallery*).
 - **Macros…** lists your macros, edits them, deletes them and makes new ones (see *Macros*).
 - **Learn** opens Learn.
@@ -767,7 +767,7 @@ Ask again, or name the macro.
 - A version that later messages do not follow is made a branch when you turn to it: everything before it, and that version alone. The room goes there, and your next message goes on from it.
 - A version another branch already goes on from opens that branch.
 - The message you turned stays where it is on the screen while the other line is drawn under it.
-- The room's thread list, **Threads…** and the Gallery show a thread and its branches once: the one you are on, else the newest.
+- The room's thread list and the Gallery show a thread and its branches once: the one you are on, else the newest.
 
 ### Branches
 
@@ -1018,6 +1018,7 @@ Forge also saves every picture a Forge macro makes, as Generate does.
 
 ### Full screen
 
+- It opens on a lighter copy of the picture, the same to the eye, up to 2560 pixels a side, so it opens fast from another device. Zoom in and the original replaces it. Downloads and saves are always the original.
 - Double tap a picture or a video to see it full screen: two taps within 300 milliseconds and 32 pixels. A double tap anywhere in full screen, or Escape, leaves.
 - Over a picture are the Gallery Quadrant's five tap zones, as over Txt2Img's gallery: the top half in thirds -- **⬇ Download** (or **⬇ Folder**, as its setting says), **✕ Back** to the conversation, **💾 Save** (Forge's Save) -- and the bottom in halves, **◀ Previous** and **Next ▶**. Their words show for half a second when the first picture shows. A tap acts once 300 milliseconds have passed with no second tap, and draws nothing over the picture, and neither does the mouse. Two quick taps leave instead, on any zone. At either end a tap does nothing. Forge's Save of a picture of yours says why not; **⬇** downloads it instead. ‹ › and ✕ are not shown over a picture.
 - The zones always cover the whole view, however wide the window. There is nothing to drag.
@@ -1757,9 +1758,9 @@ The sentences of `@object.info`, `@object.info.attach` and `@forge.lora` apply t
 
 ## Threads and messages
 
-### Threads…
+### The thread list
 
-**Threads…** opens a sheet titled **Threads** with the character's Conversation+ threads.
+The thread's name on the top bar opens a sheet titled **Threads** with the character's Conversation+ threads.
 
 - Starred threads come first, then the newest. A box at the top, "Find a thread by its title", keeps the threads whose title holds every word typed.
 - Each row: a star, the title, when it changed ("Changed today 14:05", "yesterday", "3 Dec", "3 Dec 2025"), **Open now** on the one the room is on, **Rename** and **Delete**.

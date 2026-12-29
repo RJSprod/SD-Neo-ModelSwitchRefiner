@@ -97,7 +97,7 @@ def drawn(page):
         startOff: $('.learn-start').disabled,
         plusbar: !$('.plusbar').hidden,
         banner: !$('.banner').hidden,
-        threads: !$('.threads').hidden,
+        threads: !$('.head .manage-threads').hidden,
         fresh: !$('.head .fresh').hidden,
         clip: !$('.composer .clip').hidden,
         placeholder: $('.input').placeholder,

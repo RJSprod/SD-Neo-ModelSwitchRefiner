@@ -61,6 +61,7 @@ window.calls = [];
 window.answers = {};
 const store = window.forgeAssistant.shell.store;
 store.picture = (address) => { calls.push(["picture", address]); return Promise.resolve("__GIF__"); };
+store.fetchPicture = (address) => store.picture(address);
 store.refresh = () => { calls.push(["refresh"]); return Promise.resolve(null); };
 store.request = (path, options) => {
     const settings = options || {};
@@ -156,9 +157,9 @@ def test_the_panel_shows_a_replys_card_with_what_it_made_and_its_call_by_name_on
     assert found["acts"] == ["Again", "Re-roll prompt", "LoRAs"]
     assert "forge-assistant-text" in found["after"]
     assert found["before"] and "forge-assistant-actions" in found["before"]
-    # A reply's lone picture is asked for whole, once -- the card's own hidden place for it
-    # asks for nothing.
-    assert found["asked"] == [OUTPUT]
+    # A reply's lone picture is asked for once, in full screen's lighter copy (docs/28
+    # §127) -- the card's own hidden place for it asks for nothing.
+    assert found["asked"] == [OUTPUT + "?view=1"]
     asked = len(found["asked"])
     # What the macro is comes with the macros' list, after the card: written in
     # place, the picture not made again.

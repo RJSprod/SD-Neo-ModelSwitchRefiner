@@ -4141,7 +4141,13 @@ are there once Enhanced deep vision has worked them out. `inspect` is no macro's
 retries and send again ) is very slow"). ‹ › and a swipe go to a branch without drawing again what
 the two share, and the branches one step away are read ahead while nothing is being written, six
 at most. **Full screen** (the same day: "very slow to enter and exit") opens and closes without
-Forge's page being laid out again behind it.
+Forge's page being laid out again behind it. It opens on a lighter copy of the picture
+(2026-12-29: "opening takes way too long"): its own size, up to 2560 pixels, as a JPEG at high
+quality, usually a fifth to a half of the PNG. That copy is asked for as your first tap lands,
+ahead of everything else, for the pictures either side of the one you are on, and, in a quiet
+moment, for the newest pictures on screen. The original comes when you zoom in, and is what you
+download and save. A tap on a picture in the Gallery or the strip opens it at once, with no wait
+for a second one.
 
 **@upscale** (2026-12-29: "I should be able to tell the LLM to upscale an image winky with
 @upscale"). In a Conversation+ thread it makes a picture four times as wide and tall, and sharper,
@@ -6485,8 +6491,9 @@ a thread that becomes one -- a message named a macro, or the ⋯ menu turned it 
 moves to Conversation+'s list. Conversation+ opens on the thread you last had open
 there for the character, else on its newest, else it offers **New thread**.
 
-**Threads…** (2026-12-11: "I also need the ability to manage conversation+ threads in
-the conversation+ view"). **Threads…**, after New thread in Conversation+'s head, lists the
+**The thread list** (2026-12-11: "I also need the ability to manage conversation+ threads in
+the conversation+ view"). The name of the thread you are on stands on the top bar, and a press
+on it (2026-12-29; until then a plain drop-down there, and this list behind ⋯) lists the
 character's Conversation+ threads on the pop-over -- the starred first, then the newest, as
 the head's list has them -- each with when it last changed, under a box that finds one by
 the words of its title. Each row shows up to two pictures of what the thread made last
@@ -6571,7 +6578,7 @@ a row says the message it branches from, and marks it in the tree; shows its own
 full; and offers **Go to this message** and, for a branch no other shares, **Delete this
 branch**, which asks a second press. A reply's versions that nothing goes on from are there
 too, and so are a row's newest pictures. Every branch lists the ways beside a message in the
-same order, so *2/3* is the same one wherever you are. **Threads…** and the Gallery have a
+same order, so *2/3* is the same one wherever you are. The thread list and the Gallery have a
 thread and its branches as one: Rename, the star and Delete go to all of them, and Delete
 says how many ([docs/28 §116](docs/28-conversation-plus.md)).
 
@@ -6984,11 +6991,11 @@ always be there ... a top bar that only shows up when you drag / scroll down on 
 head and its bar are one top bar laid over the top of the conversation, which takes the
 whole room from Forge's tab bar to the bottom of the window: LLM Studio's own bar is not
 drawn while Conversation+ shows. On the bar are **☰** (LLM Studio's workspaces), the thread
-list, **New thread**, **Batch**, **Reroll** and **Count**, **LoRAs**, **⚙** and **⋯**, one line, or
+you are on, **New thread**, **Batch**, **Reroll** and **Count**, **LoRAs**, **⚙** and **⋯**, one line, or
 two where the room is narrow, New thread a + there (2026-12-26: "Things i need on top layer?
 LLM Studio settings, thread switcher, new thread button, batch size / re roll / count, Loras,
 conversation+ settings ... everything else can be combined"). **⋯** holds the rest: the
-character's name, BBox and Pin, Branches, Threads…, Gallery, Macros…, Learn and LLM Studio's
+character's name, BBox and Pin, Branches, Gallery, Macros…, Learn and LLM Studio's
 model chip, with a dot on it while BBox is on or a macro is pinned. **Ask first** is the first
 switch in **⚙**, the thread's own as before. The top bar is put away until it is asked for: a finger dragging the conversation
 down and held for half a second, a wheel or the scroll bar kept going either way for half a

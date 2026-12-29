@@ -31,7 +31,8 @@ wrote into it), each a request and its answer -- nothing is held open
                                             ``cancel``, ``again``, or ``reroll`` (again,
                                             its prompt written afresh)
     GET    {PREFIX}/output/{id}/{n}         what a job made, for its card; ``?small=1``
-                                             a small copy, for a tile
+                                             a small copy, for a tile; ``?view=1`` the
+                                             lighter copy full screen opens with
     POST   {PREFIX}/output/{id}/{n}/save    ``{to}``: ``folder`` (the Gallery Quadrant's)
                                             or ``forge`` (Forge's Save folder)
     GET    {PREFIX}/guide                   Learn's guide, ``guides/conversation-plus.md``,
@@ -142,11 +143,12 @@ logger = logging.getLogger("model_chain")
 # Module globals, not imported inside :func:`install` (the Gallery Quadrant's HTTP 422).
 try:                                                 # pragma: no cover - host only
     from fastapi import Request  # type: ignore
-    from fastapi.responses import FileResponse, JSONResponse  # type: ignore
+    from fastapi.responses import FileResponse, JSONResponse, Response  # type: ignore
 except Exception:                                    # pragma: no cover - tests
     Request = None  # type: ignore
     FileResponse = None  # type: ignore
     JSONResponse = None  # type: ignore
+    Response = None  # type: ignore
 
 PREFIX = "/model-chain/conversation/v2/plus"
 MACROS_ROUTE = f"{PREFIX}/macros"
@@ -1730,6 +1732,14 @@ def install(_demo=None, app=None) -> bool:
         if found is None or FileResponse is None:
             return answered(_error("That is no longer here.", 404, "not_found"))
         path, media = found
+        # ``?view=1``: the picture as full screen first shows it (mc_screen_copy).
+        if request.query_params.get("view") == "1" and Response is not None:
+            import mc_screen_copy
+
+            copy = await _offload(mc_screen_copy.copy_of, path)
+            if copy:
+                return Response(content=copy, media_type="image/jpeg",
+                                headers={"Cache-Control": "private, max-age=3600"})
         return FileResponse(str(path), media_type=media,
                             headers={"Cache-Control": "private, max-age=3600"})
 
