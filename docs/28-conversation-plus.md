@@ -7758,7 +7758,13 @@ processor slowed six times, and 13 to 21 ms in a Gecko build. Nothing in the vie
 request. What is left between the press and the picture that depends on the machine is the browser's
 full screen, which `open` asked for *before* it put the picture in: a change of the window, of the
 display's mode or of a remote session's, during which a browser may draw nothing. That it is what took
-the three seconds is an inference. It is no longer in the way either way:
+the three seconds is an inference, and the user then found the rest of it: **LibreWolf is fast on the
+same machine, their own Neo Browser is slow** (Electron 45 on Windows, RJSprod/Neo-Browser). There a
+page's full screen resizes the whole application window (`enter-full-screen` -> `layout`; Electron's
+`disableHtmlFullscreenWindowResize` is off), on the card `force_high_performance_gpu` picks, which may
+be the one a language model fills. The same app on Linux with software drawing opens the old view in
+9 to 61 ms and this one in 7 to 34 ms, so the wait is Windows' or the card's. It is no longer in the
+way either way:
 
 * **The view covers the window and the picture is put in at once** (`Viewer.open`). Nothing is asked
   of the browser, and the page under it is not touched: `restPage` (§126) runs only as the browser's
