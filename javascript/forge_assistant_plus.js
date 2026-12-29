@@ -542,19 +542,24 @@
 
     /** The address of a small copy of what a card shows (mc_plus_api, ``?small=1``). */
     function smallAddress(url) {
+        if (/^(data|blob):/.test(String(url))) return String(url);
         return String(url) + (String(url).indexOf("?") === -1 ? "?" : "&") + "small=1";
     }
 
     // Full screen's own copies (mc_screen_copy, ``?view=1``): the whole picture at its size,
     // in a fraction of its bytes, so that full screen opens on it rather than on a PNG of
     // several megabytes still on its way (2026-12-29: "opening takes way too long"). Asked
-    // for as the first tap lands, for the pictures either side of the one shown, and, one at
-    // a time when nothing else is asked, for the newest on screen. The original is asked for
-    // when the reader zooms in, and for a download or a save.
-    const VIEWS_KEPT = 40;
-    const VIEWS_AHEAD = 12;
+    // for as the first tap lands, then, one by one, for the five after and the five before
+    // the one shown ("load the next, and the previous, and continue to do that up to ten.
+    // Only keep ten in memory"), and, one at a time when nothing else is asked, for the
+    // newest on screen. The original is asked for when the reader zooms in, and for a
+    // download or a save.
+    const VIEWS_EACH_WAY = 5;
+    const VIEWS_KEPT = 2 * VIEWS_EACH_WAY + 1;
+    const VIEWS_AHEAD = 2 * VIEWS_EACH_WAY;
     const VIEWS_AHEAD_MS = 1200;
     const views = new Map();             // address -> its promise of a blob URL
+    let viewsWanted = new Set();         // those around the one full screen shows
     let viewsNext = [];
     let viewsTimer = 0;
     let viewsBusy = false;
@@ -571,22 +576,40 @@
         if (found) {
             views.delete(address);
             views.set(address, found);
+            if (soon && typeof store.hurryPicture === "function") store.hurryPicture(viewAddress(address));
             return found;
         }
-        found = store.fetchPicture(address + (address.indexOf("?") === -1 ? "?" : "&") + "view=1", soon);
+        found = soon ? store.fetchPicture(viewAddress(address), true)
+            : store.fetchPicture(viewAddress(address), false, {later: true});
         views.set(address, found);
         found.catch(() => {
             if (views.get(address) === found) views.delete(address);
         });
-        while (views.size > VIEWS_KEPT) {
-            const oldest = views.keys().next().value;
-            const gone = views.get(oldest);
-            views.delete(oldest);
+        Array.from(views.keys()).some((one) => {
+            if (views.size <= VIEWS_KEPT) return true;
+            if (one !== address && !viewsWanted.has(one)) letViewGo(store, one);
+            return false;
+        });
+        return found;
+    }
+
+    function viewAddress(url) {
+        return url + (url.indexOf("?") === -1 ? "?" : "&") + "view=1";
+    }
+
+    function letViewGo(store, address) {
+        const gone = views.get(address);
+        views.delete(address);
+        if (gone) {
             gone.then((made) => {
                 if (typeof store.letPictureGo === "function") store.letPictureGo(made);
             }, () => undefined);
         }
-        return found;
+    }
+
+    /** `url`'s video, whole: one at a time (the store's `video`). */
+    function videoOf(store, url) {
+        return typeof store.video === "function" ? store.video(url) : store.picture(url);
     }
 
     /** A picture on screen: its copy asked for in a quiet moment, the newest first. */
@@ -609,12 +632,14 @@
         });
     }
 
-    // A tile asks for its picture once it is within a screen of being seen in the box
-    // that scrolls it -- the conversation, or the row of runs -- so a batch of a hundred
-    // asks for those near the view and no others. One watcher a scrolling box: a
-    // watcher of the window alone would see a tile clipped by the conversation as far
-    // off however near it is.
-    const NEAR_MARGIN = "600px";
+    // A picture is asked for once it is within two views of being seen, on either side, in
+    // the box that scrolls it -- five times what is on screen, the nearest first, and no
+    // more (2026-12-29: "load about the content the user is currently viewing up to a limit
+    // of 5 times what's on screen") -- and in a reply's row, once the row itself is that near
+    // in the conversation: a row far up a long thread asked for its pictures as the thread
+    // was opened. One watcher a scrolling box: a watcher of the window alone would see a
+    // tile clipped by the conversation as far off however near it is.
+    const NEAR_MARGIN = "200%";
     const watchers = new WeakMap();
     const loaders = new WeakMap();
     const scrollers = new WeakMap();
@@ -649,26 +674,50 @@
         let watcher = watchers.get(key);
         if (!watcher) {
             watcher = new win.IntersectionObserver((entries) => {
-                entries.forEach((entry) => {
-                    if (!entry.isIntersecting) return;
-                    watcher.unobserve(entry.target);
-                    const pending = loaders.get(entry.target);
-                    loaders.delete(entry.target);
-                    if (typeof pending === "function") pending();
-                });
+                // The farthest first: of what is waiting, the last asked for comes first
+                // (the store's line), so what is in view does.
+                entries.filter((entry) => entry.isIntersecting)
+                    .map((entry) => ({entry, far: farFrom(entry)}))
+                    .sort((one, other) => other.far - one.far).forEach(({entry}) => {
+                        watcher.unobserve(entry.target);
+                        const pending = loaders.get(entry.target) || [];
+                        loaders.delete(entry.target);
+                        pending.forEach((load) => load());
+                    });
             }, {root: root || null, rootMargin: NEAR_MARGIN});
             watchers.set(key, watcher);
         }
         return watcher;
     }
 
+    /** How far what `entry` watches is from the middle of the box it is watched in. */
+    function farFrom(entry) {
+        const box = entry.boundingClientRect;
+        const root = entry.rootBounds;
+        if (!box || !root) return 0;
+        return Math.hypot(box.left + box.width / 2 - root.left - root.width / 2,
+                          box.top + box.height / 2 - root.top - root.height / 2);
+    }
+
     function whenNear(node, load) {
+        watchNear(node, () => {
+            const row = scrollerOf(node);
+            if (row && row.isConnected && scrollerOf(row)) watchNear(row, load);
+            else load();
+        });
+    }
+
+    function watchNear(node, load) {
         const win = (node && node.ownerDocument && node.ownerDocument.defaultView) || window;
         if (typeof win.IntersectionObserver !== "function") {
             load();
             return;
         }
-        loaders.set(node, load);
+        if (loaders.has(node)) {
+            loaders.get(node).push(load);
+            return;
+        }
+        loaders.set(node, [load]);
         let frames = 0;
         // Made before it is in the page: watched from the box it lands in.
         const start = () => {
@@ -1995,6 +2044,47 @@
         return hours ? hours + ":" + String(minutes).padStart(2, "0") + ":" + rest : minutes + ":" + rest;
     }
 
+    // What is still coming, at the top left of the conversation and of full screen: a ring
+    // that turns, and a percentage (2026-12-29: "a spinning loading indicator animating on
+    // the left most upper part of the canvas while all images are loaded. As well as a
+    // percentage"). Not for what comes at once: it shows after LOADING_AFTER_MS.
+    const LOADING_AFTER_MS = 250;
+    const LOADING_LOOK_MS = 120;
+    const LOADING_STYLE = [
+        ".loading { position: absolute; z-index: 3; left: 10px; display: inline-flex; align-items: center; gap: 7px;",
+        "  padding: 5px 10px 5px 7px; border-radius: 999px; font-size: 12px; line-height: 1.2; color: #fff;",
+        "  background: rgba(0, 0, 0, 0.6); pointer-events: none; font-variant-numeric: tabular-nums;",
+        "  opacity: 1; transition: opacity 0.2s ease; }",
+        ".loading[hidden] { display: none; } .loading.quiet { opacity: 0.55; }",
+        ".loading::before { content: \"\"; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%;",
+        "  border: 2px solid rgba(255, 255, 255, 0.3); border-top-color: #fff;",
+        "  animation: mc-plus-loading 0.8s linear infinite; }",
+        "@keyframes mc-plus-loading { to { transform: rotate(360deg); } }",
+        "@media (prefers-reduced-motion: reduce) { .loading::before { animation-duration: 4s; } }",
+    ].join("\n");
+
+    function ringNode(doc) {
+        const node = make(doc, "div", "loading");
+        node.setAttribute("role", "status");
+        node.hidden = true;
+        return node;
+    }
+
+    /** `node` shown while `on`, `share` of what is coming here (null: not known). */
+    function paintRing(node, on, share, quiet) {
+        if (!on) {
+            node.hidden = true;
+            node.since = 0;
+            return;
+        }
+        if (!node.since) node.since = Date.now();
+        node.hidden = Date.now() - node.since < LOADING_AFTER_MS;
+        node.classList.toggle("quiet", !!quiet);
+        const words = share === null || share === undefined ? "Loading"
+            : Math.min(99, Math.floor(share * 100)) + "%";
+        if (node.textContent !== words) node.textContent = words;
+    }
+
     function Viewer(source, from) {
         this.source = source;
         this.doc = source.ownerDocument;
@@ -2008,6 +2098,9 @@
             : (this.cards ? () => this.cards.mediaList() : null);
         this.load = from && typeof from.load === "function" ? from.load
             : (this.cards ? (url) => this.cards.store().picture(url) : null);
+        this.film = from && typeof from.film === "function" ? from.film
+            : (this.cards ? (url) => videoOf(this.cards.store(), url) : this.load);
+        this.store = (from && from.store) || (this.cards ? this.cards.store() : null);
         // A picture's lighter copy, which it opens with (`viewOf`).
         this.look = from && typeof from.look === "function" ? from.look
             : (this.cards ? (url) => viewOf(this.cards.store(), url, true) : null);
@@ -2113,9 +2206,11 @@
         close.setAttribute("aria-label", "Leave full screen");
         corner.appendChild(close);
         viewer.appendChild(corner);
+        const loading = ringNode(doc);
+        viewer.appendChild(loading);
         root.appendChild(viewer);
         this.host = host;
-        this.nodes = {host, viewer, stage, tap, zones, cells, back, next, corner, count, close, goto};
+        this.nodes = {host, viewer, stage, tap, zones, cells, back, next, corner, count, close, goto, loading};
         this.before = doc.activeElement;
         // Where it was opened from is where the reader comes back to, whatever came
         // in, was drawn again or moved meanwhile and whichever one the view moved on
@@ -2261,28 +2356,43 @@
         const first = fromSource ? this.source.currentSrc || this.source.getAttribute("src") : "";
         if (first) media.src = first;
         const load = this.load;
+        const film = this.film;
         const copied = !fromSource || wholes.has(this.source);
         const whole = !video && this.look && copied ? () => this.look(item.url)
-            : (fromSource ? wholes.get(this.source) : (load ? () => load(item.url) : null));
+            : (fromSource ? wholes.get(this.source)
+                : (video ? (film ? () => film(item.url) : null) : (load ? () => load(item.url) : null)));
         // How the original is asked for, once it is zoomed into (`sharpen`).
         this.original = !video && this.look && copied && load ? () => load(item.url) : null;
-        if (!first && !video && load && outputOf(item.url)) {
-            // One moved to: its tile's copy, which the page has or gets at once, meanwhile.
+        if (!first && this.look && load) {
+            // One moved to: its tile's copy, which the page has or gets at once, meanwhile --
+            // of a video, its first frame.
             load(smallAddress(item.url)).then((found) => {
-                if (this.showing(media) && found && !media.getAttribute("src")) media.src = found;
+                if (!this.showing(media) || !found || media.getAttribute("src")) return;
+                if (video) media.poster = found;
+                else media.src = found;
             }, () => undefined);
         }
+        this.ahead = null;
+        this.keepNear();
         if (whole) {
+            // The one shown first, with how much of it is here; then the ones around it.
+            this.waiting = video || !this.look || !copied ? item.url : viewAddress(item.url);
+            this.paintLoading();
             Promise.resolve().then(whole).then((found) => {
                 if (!this.showing(media)) return;
+                this.waiting = "";
                 if (found && !media.hasAttribute("data-original") && media.getAttribute("src") !== found) {
                     media.src = found;
                 }
                 this.lookAhead();
             }, () => {
-                if (this.showing(media) && !first) this.missing();
+                if (!this.showing(media)) return;
+                this.waiting = "";
+                if (!first) this.missing();
+                this.lookAhead();
             });
         } else {
+            this.waiting = "";
             this.lookAhead();
         }
         if (video && fromSource) this.start();
@@ -2298,13 +2408,70 @@
         this.keepFocus();
     };
 
-    /** The pictures either side of the one shown, had before they are asked for. */
+    /** The pictures around the one shown, the next first, then the one before, and so on out
+     *  to five each way. A video among them is its first frame until it is moved to. */
+    Viewer.prototype.around = function () {
+        const found = [];
+        for (let step = 1; step <= VIEWS_EACH_WAY; step += 1) {
+            [this.items[this.at + step], this.items[this.at - step]].forEach((item) => {
+                if (item && item.kind !== "video" && item.url && found.indexOf(item.url) === -1) {
+                    found.push(item.url);
+                }
+            });
+        }
+        return found;
+    };
+
+    /** The one shown and those around it are kept, and the others let go as these come
+     *  (`viewOf`, which keeps VIEWS_KEPT). */
+    Viewer.prototype.keepNear = function () {
+        if (!this.look) return;
+        const here = this.item && !this.video ? [this.item.url] : [];
+        viewsWanted = new Set(here.concat(this.around()));
+    };
+
+    /** The ones around it, one by one, each once the one before it is here: none while the
+     *  reader waits for the one shown, and all over again from where they move to. */
     Viewer.prototype.lookAhead = function () {
+        this.ahead = null;
         if (this.closed || !this.look) return;
-        [1, -1].forEach((step) => {
-            const item = this.items[this.at + step];
-            if (item && item.kind !== "video" && item.url) this.look(item.url).catch(() => null);
-        });
+        const mine = {done: 0, of: 0, now: ""};
+        const next = this.around();
+        mine.of = next.length;
+        this.ahead = mine;
+        const go = () => {
+            if (this.closed || this.ahead !== mine) return;
+            const url = next.shift();
+            mine.now = url ? viewAddress(url) : "";
+            if (!url) {
+                this.ahead = null;
+                this.paintLoading();
+                return;
+            }
+            this.paintLoading();
+            this.look(url).catch(() => null).then(() => {
+                mine.done += 1;
+                go();
+            });
+        };
+        go();
+    };
+
+    /** The corner at the left: a turning ring while the picture is coming, with how much of
+     *  it is here, and then, fainter, while the ones around it are. */
+    Viewer.prototype.paintLoading = function () {
+        window.clearTimeout(this.loadingTimer);
+        const node = this.nodes.loading;
+        if (!node) return;
+        const ahead = this.ahead;
+        const share = (address) => (this.store && typeof this.store.pictureShare === "function"
+            ? this.store.pictureShare(address) : null);
+        const on = !this.closed && !!(this.waiting || ahead);
+        let part = null;
+        if (this.waiting) part = share(this.waiting);
+        else if (ahead) part = (ahead.done + (share(ahead.now) || 0)) / Math.max(1, ahead.of);
+        paintRing(node, on, part, on && !this.waiting);
+        if (on) this.loadingTimer = window.setTimeout(() => this.paintLoading(), LOADING_LOOK_MS);
     };
 
     /** Zoomed into: the original in place of its lighter copy, once it is here. */
@@ -3112,6 +3279,9 @@
         this.closed = true;
         if (viewing === this) viewing = null;
         this.stopGlide();
+        window.clearTimeout(this.loadingTimer);
+        this.ahead = null;
+        viewsWanted = new Set();
         Object.keys(this.zoneTimers).forEach((name) => window.clearTimeout(this.zoneTimers[name]));
         this.unring();
         const doc = this.doc;
@@ -5704,7 +5874,7 @@
             const catcher = make(doc, "div", "job-tap");
             film = playsInPlace(shown, {
                 host: figure,
-                load: () => store.picture(output.url),
+                load: () => videoOf(store, output.url),
                 failed: missing,
                 draw: (made) => {
                     made.controls = true;
@@ -9866,6 +10036,8 @@
         "  transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; font-size: 0.95em;",
         "  background: rgba(0, 0, 0, 0.7); border: 1px solid rgba(255, 255, 255, 0.35); pointer-events: none; }",
         ".toast[hidden] { display: none; }",
+        LOADING_STYLE,
+        ".loading { top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); }",
         // A picture's five zones, the Gallery Quadrant's (style.css, its section): drawn
         // over the whole view and never pressed -- the tap layer under them takes the
         // press -- clear until their words show on the first picture or a zone is lit;
@@ -10164,12 +10336,12 @@
     let threadAheadTimer = 0;
 
     /** A row's picture: its blob URL, asked for once; a failure is asked for again. */
-    function threadStill(store, address) {
+    function threadStill(store, address, later) {
         let held = threadStills.get(address);
         if (held) return held.asked;
         held = {made: "", asked: null};
         threadStills.set(address, held);
-        held.asked = store.fetchPicture(address).then((made) => {
+        held.asked = store.fetchPicture(address, false, {later}).then((made) => {
             held.made = made;
             return made;
         }, (error) => {
@@ -10184,7 +10356,7 @@
             const address = threadQueue.shift();
             if (threadStills.has(address)) continue;
             threadFetching += 1;
-            threadStill(store, address).catch(() => null).then(() => {
+            threadStill(store, address, true).catch(() => null).then(() => {
                 threadFetching -= 1;
                 threadAheadNext(store);
             });
@@ -11002,16 +11174,34 @@
      *  it as it is made; `failed()` is told a file that could not be had. Answers
      *  `{toggle, rest, video}`: a tap's play or pause; the play a tap asked for taken back
      *  while its file comes; and the video once it has its file. */
+    let filmNow = null;                  // the one video played in its place: every other is its first frame
     function playsInPlace(still, options) {
         const host = options.host;
         let video = null;
+        // Its first frame again, as before it was played: another one's file is coming.
+        const film = {still: () => {
+            const was = video;
+            video = null;
+            wanted = false;
+            host.removeAttribute("data-playing");
+            if (!was) return;
+            try {
+                was.pause();
+                was.removeAttribute("src");
+                was.load();
+            } catch (error) { /* gone */ }
+            if (was.parentNode) was.parentNode.removeChild(was);
+        }};
         // Whether it is to play once its file is here: a tap's, until another tap or the
         // full view takes it back -- never behind the full view.
         let wanted = false;
         const toggle = () => {
             if (!video) {
+                if (filmNow && filmNow !== film) filmNow.still();
+                filmNow = film;
                 wanted = true;
                 video = still.ownerDocument.createElement("video");
+                const mine = video;
                 video.playsInline = true;
                 video.loop = true;
                 video.preload = "auto";
@@ -11023,11 +11213,12 @@
                 video.addEventListener("play", () => host.setAttribute("data-playing", "true"));
                 video.addEventListener("pause", () => host.setAttribute("data-playing", "false"));
                 options.load().then((made) => {
-                    if (!video.isConnected) return;
+                    if (video !== mine || !video.isConnected) return;
                     video.src = made;
                     if (wanted) playIn(video);
                     else host.setAttribute("data-playing", "false");
                 }, () => {
+                    if (video !== mine) return;
                     host.setAttribute("data-playing", "failed");
                     options.failed();
                 });
@@ -11113,7 +11304,7 @@
         wholes.set(still, () => store.picture(item.url));
         const film = playsInPlace(still, {
             host: tile,
-            load: () => store.picture(item.url),
+            load: () => videoOf(store, item.url),
             failed: () => tile.classList.add("missing"),
             draw: (video) => {
                 video.className = "mc-plus-gallery-video";
@@ -11124,6 +11315,7 @@
             film.rest();
             // Its video goes on full screen from where it is, and waits in its tile.
             return openViewer(film.video() || still, {list, load: (url) => store.picture(url), url: item.url,
+                                                      film: (url) => videoOf(store, url), store,
                                                       look: (url) => viewOf(store, url, true),
                                                       quick: !playable && event ? {x: event.clientX, y: event.clientY}
                                                           : null});
@@ -13339,6 +13531,18 @@
         // Which of the conversation's pictures a message's is (`mediaList`).
         ownKeyOf,
         whenDoubleTapped: (node, open, key) => onTaps(node, {double: open, key}),
+        // A message's picture: its small copy in `image` once `node` is near the view, its
+        // lighter one ready as a tap lands, for full screen.
+        ownPicture: (node, image, store, url, shown, failed) => {
+            wholes.set(image, () => store.picture(url));
+            whenNear(node, () => store.picture(smallAddress(url)).then(shown, failed));
+            node.addEventListener("pointerdown", (event) => {
+                if (!event.button) viewOf(store, url, true).catch(() => null);
+            });
+        },
+        LOADING_STYLE,
+        ringNode,
+        paintRing,
         viewing: () => viewing,
     };
 })();

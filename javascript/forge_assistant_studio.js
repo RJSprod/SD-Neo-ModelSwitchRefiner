@@ -419,6 +419,12 @@
             cards.textContent = NS.plus.CARD_STYLE;
             root.appendChild(cards);
         }
+        if (NS.plus && typeof NS.plus.LOADING_STYLE === "string") {
+            const rings = make(doc, "style");
+            rings.textContent = NS.plus.LOADING_STYLE + "\n.loading { top: 10px; }"
+                + "\n.topbar[data-open=\"1\"] ~ .loading { top: calc(var(--topbar-h, 0px) + 8px); }";
+            root.appendChild(rings);
+        }
 
         const shell = make(doc, "section", "studio");
         shell.setAttribute("aria-label", "Conversation");
@@ -488,6 +494,9 @@
         const stage = make(doc, "div", "stage");
         stage.appendChild(transcript);
         stage.appendChild(jump);
+        // At its top left, how much of the pictures being fetched is here (2026-12-29).
+        const loading = NS.plus && typeof NS.plus.ringNode === "function" ? NS.plus.ringNode(doc) : null;
+        if (loading) stage.appendChild(loading);
 
         shell.appendChild(head);
         shell.appendChild(stage);
@@ -497,7 +506,7 @@
         shell.appendChild(composer);
         root.appendChild(shell);
 
-        this.nodes = {shell, who, threads, fresh, stage, transcript, jump, status, line, retry, bar,
+        this.nodes = {shell, who, threads, fresh, stage, transcript, jump, loading, status, line, retry, bar,
                       fill, pictures, attached, input, send};
         this.wire();
     };
@@ -508,6 +517,10 @@
         const win = doc.defaultView || window;
         this.on(nodes.threads, "change", () => this.chooseThread(nodes.threads.value));
         this.on(nodes.fresh, "click", () => this.newThread());
+        if (nodes.loading && typeof NS.whenPicturesCome === "function") {
+            this.listeners.push(NS.whenPicturesCome(() => this.paintLoading()));
+            this.paintLoading();
+        }
         this.on(nodes.jump, "click", () => {
             this.following = true;
             this.place = null;
@@ -1074,6 +1087,7 @@
             if (figure.classList.contains("missing")) return;
             while (figure.firstChild) figure.removeChild(figure.firstChild);
             figure.style.minHeight = "";
+            figure.classList.remove("coming");
             figure.classList.add("missing");
             figure.appendChild(make(doc, "span", "note", "Picture unavailable"));
         };
@@ -1094,6 +1108,7 @@
         if (held) figure.style.minHeight = held + "px";
         image.addEventListener("load", () => {
             figure.style.minHeight = "";
+            figure.classList.remove("coming");
             const height = image.getBoundingClientRect().height;
             if (height > 0) keepPictureHeight(attachment.url, height);
         });
@@ -1110,9 +1125,15 @@
                                                                            ? plus.ownKeyOf(figure) : ""}),
                                   attachment.url);
         }
-        store.picture(attachment.url).then((made) => {
+        const shown = (made) => {
             if (image.parentNode) image.src = made;
-        }, missing);
+        };
+        // Its small copy, once it is near the view: every picture of the thread was asked
+        // for whole as it was opened, and one tapped waited behind them (2026-12-29).
+        if (plus && typeof plus.ownPicture === "function") {
+            if (!held) figure.classList.add("coming");
+            plus.ownPicture(figure, image, store, attachment.url, shown, missing);
+        } else store.picture(attachment.url).then(shown, missing);
         return figure;
     };
 
@@ -1573,6 +1594,17 @@
             this.heldDocked = false;
             this.showJump();
         }, PLACE_SETTLE_MS);
+    };
+
+    /** The ring at the conversation's top left, while pictures are on their way. */
+    Studio.prototype.paintLoading = function () {
+        const node = this.nodes.loading;
+        if (this.loadingTimer) window.clearTimeout(this.loadingTimer);
+        this.loadingTimer = 0;
+        if (!node) return;
+        const load = NS.picturesComing();
+        NS.plus.paintRing(node, !!load, load && load.share, false);
+        if (load) this.loadingTimer = window.setTimeout(() => this.paintLoading(), 120);
     };
 
     Studio.prototype.showJump = function () {
@@ -2359,6 +2391,9 @@
         "@media (prefers-reduced-motion: reduce) { .forge-assistant-saw-mark { transition: none; } }",
         ".picture { margin: 0.4em 0 0; touch-action: manipulation; } .picture img { display: block; max-width: 100%;",
         "  max-height: 14em; border-radius: 0.6em; }",
+        // One that has not come yet holds about the room it will take.
+        ".picture.coming { min-height: 14em; min-width: 7em; } .figures > .picture.coming { min-height: 10em; }",
+        ".picture.coming img { visibility: hidden; }",
         ".picture.missing .note { opacity: 0.7; font-size: 0.9em; }",
         // A message of several pictures: every one in a row, each smaller than a message's one.
         ".figures { display: flex; flex-wrap: wrap; gap: 0.4em; margin: 0.4em 0 0; }",

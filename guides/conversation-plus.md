@@ -354,6 +354,8 @@ With **Switch**:
 
 ## Full screen
 
+- A turning ring at the top left, with a percentage, means pictures are still
+  loading. What you are looking at loads first.
 - **Double tap** a picture or a video to see it full screen. **Double tap**
   again, or press **Escape**, to leave.
 - A picture has the gallery's five tap zones, as on Txt2Img. Along the top:

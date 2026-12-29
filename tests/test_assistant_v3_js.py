@@ -197,7 +197,8 @@ class TestAPictureOnAMessageShows:
 
         assert found["kept"] == 48
         assert found["before"] == []
-        assert found["revoked"] == ["blob:picture-1", "blob:picture-2"]
+        # The first two asked for: the last of the line to come, since the newest go first.
+        assert sorted(found["revoked"]) == ["blob:picture-49", "blob:picture-50"]
 
     def test_a_picture_shown_is_never_revoked_under_it(self):
         """2026-12-14: a branch of a long thread drew "Picture unavailable" for every
@@ -226,7 +227,7 @@ class TestAPictureOnAMessageShows:
         """)
 
         assert found["shown"] == []
-        assert found["after"] == ["blob:picture-1", "blob:picture-2"]
+        assert sorted(found["after"]) == ["blob:picture-49", "blob:picture-50"]
         assert found["waiting"] == 0
 
     def test_a_bubble_draws_its_picture_through_the_figure(self):

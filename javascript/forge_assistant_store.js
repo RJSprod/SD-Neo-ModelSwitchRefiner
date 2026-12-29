@@ -2368,6 +2368,109 @@
         return found;
     }
 
+    // The pictures on their way, for the whole page: a browser opens six connections to one
+    // server and holds the rest back in the order they were asked, so that one tapped waited
+    // behind every picture of the thread it was in. A few at a time, the one asked for last
+    // first -- what is in view (`whenNear` asks for the farthest first) -- and none while
+    // one the reader waits for is coming.
+    const PICTURES_AT_ONCE = 3;
+    const line = [];                     // `{address, get, resolve, reject, soon, later}`
+    const shares = new Map();            // address -> how much of it is here, 0 to 1; -1 unknown
+    let coming = 0;
+    let waitedFor = 0;
+    let nextAsked = false;
+    let videoNow = null;                 // `{key, control, store, asked}`
+    // What has been asked for since nothing was: how much of it is here is a share of this.
+    let batch = {asked: 0, done: 0, coming: new Set()};
+    const lineHeard = new Set();
+
+    function lineAsked(turn) {
+        batch.asked += 1;
+        batch.coming.add(turn);
+        lineHeard.forEach((hear) => hear());
+    }
+
+    function lineDone(turn) {
+        if (!batch.coming.delete(turn)) return;
+        batch.done += 1;
+        if (!batch.coming.size) batch = {asked: 0, done: 0, coming: new Set()};
+        lineHeard.forEach((hear) => hear());
+    }
+
+    function begin(turn) {
+        coming += 1;
+        if (turn.soon) waitedFor += 1;
+        const over = () => {
+            coming -= 1;
+            if (turn.soon) waitedFor -= 1;
+            lineDone(turn);
+            nextInLine();
+        };
+        let asked;
+        try {
+            asked = turn.get();
+        } catch (error) {
+            asked = Promise.reject(error);
+        }
+        asked.then((made) => {
+            over();
+            turn.resolve(made);
+        }, (error) => {
+            over();
+            turn.reject(error);
+        });
+    }
+
+    /** The next ones in line, once everything asked for in this moment is in it. */
+    function nextInLine() {
+        if (nextAsked) return;
+        nextAsked = true;
+        Promise.resolve().then(() => {
+            nextAsked = false;
+            while (line.length && !waitedFor && coming < PICTURES_AT_ONCE) begin(line.pop());
+        });
+    }
+
+    /** `response`'s body as a blob, how much of it is here kept as it comes. */
+    function bodyOf(response, address) {
+        const headers = response.headers;
+        const length = Number(headers && typeof headers.get === "function" && headers.get("content-length")) || 0;
+        const packed = headers && typeof headers.get === "function" ? headers.get("content-encoding") : "";
+        if (!length || (packed && packed !== "identity") || !response.body
+                || typeof response.body.getReader !== "function") {
+            shares.set(address, -1);
+            return response.blob();
+        }
+        const reader = response.body.getReader();
+        const parts = [];
+        let had = 0;
+        const more = () => reader.read().then((read) => {
+            if (read.done) return new Blob(parts, {type: headers.get("content-type") || ""});
+            parts.push(read.value);
+            had += read.value.length;
+            shares.set(address, Math.min(1, had / length));
+            return more();
+        });
+        return more();
+    }
+
+    /** What the page's pictures have come to since none was on its way: `{asked, done,
+     *  share}`, or null while none is. */
+    NS.picturesComing = function () {
+        if (!batch.coming.size) return null;
+        let share = batch.done;
+        batch.coming.forEach((turn) => {
+            share += Math.max(0, shares.get(turn.address) || 0);
+        });
+        return {asked: batch.asked, done: batch.done, share: share / batch.asked};
+    };
+
+    /** `hear()` whenever one is asked for or here; answers what stops it. */
+    NS.whenPicturesCome = function (hear) {
+        lineHeard.add(hear);
+        return () => lineHeard.delete(hear);
+    };
+
     Store.prototype.picture = function (address) {
         const key = String(address || "");
         if (!key) return Promise.reject(new Error("There is no picture to show."));
@@ -2404,17 +2507,80 @@
 
     /** A picture asked for with the capability, as a blob URL that is the caller's to
      *  keep: none of the 48 above (the Threads sheet's rows, which outnumber them). */
-    Store.prototype.fetchPicture = function (address, soon) {
+    Store.prototype.fetchPicture = function (address, soon, options) {
         // After whatever the page asks for its words: a conversation waited behind the
         // pictures of the one before it. `soon`: one the reader is waiting for -- full
-        // screen's -- goes first instead.
-        return fetch(basePath() + address, {credentials: "same-origin", headers: this.headers(),
-                                            priority: soon ? "high" : "low"})
-            .then((response) => {
-                if (!response.ok) throw new Error("The picture answered " + response.status);
-                return response.blob();
-            })
-            .then((blob) => URL.createObjectURL(blob));
+        // screen's -- goes at once instead, and nothing else starts until it is here.
+        // `options`: `later`, one asked for in case, behind every other; `video`, which
+        // takes no turn from the pictures, being long and only ever one; `signal`.
+        const how = options || {};
+        const headers = this.headers();
+        const get = () => {
+            shares.set(address, 0);
+            return fetch(basePath() + address, Object.assign({credentials: "same-origin", headers,
+                                                              priority: soon ? "high" : "low"},
+                                                             how.signal ? {signal: how.signal} : {}))
+                .then((response) => {
+                    if (!response.ok) throw new Error("The picture answered " + response.status);
+                    return bodyOf(response, address);
+                })
+                .then((blob) => URL.createObjectURL(blob))
+                .finally(() => shares.delete(address));
+        };
+        if (how.video) return get();
+        return new Promise((resolve, reject) => {
+            const turn = {address, get, resolve, reject, soon: !!soon, later: !!how.later};
+            if (!turn.later) lineAsked(turn);
+            if (turn.soon) begin(turn);
+            else {
+                if (turn.later) line.unshift(turn);
+                else line.push(turn);
+                nextInLine();
+            }
+        });
+    };
+
+    /** How much of a picture or video on its way is here, 0 to 1; null for one that is not
+     *  coming, or whose length nobody said. */
+    Store.prototype.pictureShare = function (address) {
+        const share = shares.get(String(address || ""));
+        return share === undefined || share < 0 ? null : share;
+    };
+
+    /** A picture still in line that the reader now waits for: at once. */
+    Store.prototype.hurryPicture = function (address) {
+        const at = line.findIndex((one) => one.address === address);
+        if (at === -1) return;
+        const turn = line.splice(at, 1)[0];
+        turn.soon = true;
+        if (turn.later) {
+            turn.later = false;
+            lineAsked(turn);
+        }
+        begin(turn);
+    };
+
+    /** A video, whole, as a blob URL: one at a time, on its way or in memory (2026-12-29:
+     *  "only one video can load at a time, all other videos are treated as thumbnails").
+     *  Asked for another, the one before stops coming, and is let go. */
+    Store.prototype.video = function (address) {
+        const key = String(address || "");
+        if (!key) return Promise.reject(new Error("There is no video to show."));
+        if (/^(data|blob):/.test(key)) return Promise.resolve(key);
+        if (videoNow && videoNow.key === key) return videoNow.asked;
+        const was = videoNow;
+        const control = typeof AbortController === "function" ? new AbortController() : null;
+        const mine = {key, control, store: this,
+                      asked: this.fetchPicture(key, true, {video: true, signal: control && control.signal})};
+        videoNow = mine;
+        if (was) {
+            if (was.control) was.control.abort();
+            was.asked.then((made) => was.store.letPictureGo(made), () => undefined);
+        }
+        mine.asked.catch(() => {
+            if (videoNow === mine) videoNow = null;
+        });
+        return mine.asked;
     };
 
     /** A blob URL no longer kept, revoked by `sweepPictures` once nothing shows it. */

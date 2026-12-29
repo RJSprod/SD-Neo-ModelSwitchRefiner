@@ -1017,20 +1017,20 @@ def install(_demo=None, app=None) -> bool:
             if first is not None:
                 return Response(content=first, media_type="image/jpeg",
                                 headers={"Cache-Control": "private, max-age=3600"})
-        # ``?view=1``: the picture as full screen first shows it (mc_screen_copy).
-        if request.query_params.get("view") == "1":
-            import asyncio
+        # ``?view=1``: the picture as full screen first shows it; ``?small=1``: as its
+        # message does (mc_screen_copy).
+        import mc_screen_copy
 
-            import mc_screen_copy
-
-            copy = await asyncio.get_running_loop().run_in_executor(None, mc_screen_copy.copy_of, found)
+        small = request.query_params.get("small") == "1"
+        if small or request.query_params.get("view") == "1":
+            copy = await _off_loop(mc_screen_copy.copy_of, found, small)
             if copy:
-                return Response(content=copy, media_type="image/jpeg",
-                                headers={"Cache-Control": "private, max-age=3600"})
+                return Response(content=copy, media_type=mc_screen_copy.media_of(copy),
+                                headers=mc_screen_copy.AS_IT_IS)
         try:
-            return Response(content=found.read_bytes(),
+            return Response(content=await _off_loop(found.read_bytes),
                             media_type=_media_type(found.suffix),
-                            headers={"Cache-Control": "private, max-age=3600"})
+                            headers=mc_screen_copy.AS_IT_IS)
         except OSError:
             return _failed("could not read an attachment", "That picture could not be read.",
                            404)
