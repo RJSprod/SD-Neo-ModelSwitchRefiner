@@ -1023,10 +1023,10 @@ def install(_demo=None, app=None) -> bool:
 
         small = request.query_params.get("small") == "1"
         if small or request.query_params.get("view") == "1":
-            copy = await _off_loop(mc_screen_copy.copy_of, found, small)
+            copy, took = await _off_loop(mc_screen_copy.copy_in, found, small)
             if copy:
                 return Response(content=copy, media_type=mc_screen_copy.media_of(copy),
-                                headers=mc_screen_copy.AS_IT_IS)
+                                headers=mc_screen_copy.headers_for(took))
         try:
             return Response(content=await _off_loop(found.read_bytes),
                             media_type=_media_type(found.suffix),

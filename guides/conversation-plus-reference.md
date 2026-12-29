@@ -1019,7 +1019,9 @@ Forge also saves every picture a Forge macro makes, as Generate does.
 ### Full screen
 
 - It opens on a lighter copy of the picture, the same to the eye, up to 2560 pixels a side, so it opens fast from another device. Zoom in and the original replaces it. Downloads and saves are always the original.
-- The picture opened loads first. Then, one by one, the next, the one before, and so on to 5 each way; only those are kept in memory. A turning ring at the top left says how much of the picture is here, and then, fainter, of the ones around it.
+- Those copies load before anything is opened: the pictures on screen first, then outward from where you are, one by one. The browser keeps up to 500 MB of them, the nearest. After a scroll it waits until you have been still for 2 seconds. Opening another conversation lets them go.
+- The picture opened loads first. Then, one by one, the next, the one before, and so on outward. A turning ring at the top left says how much of the picture is here, and then, fainter, of the 5 on each side.
+- An opening that takes a second or more writes one line in the log, with where the time went.
 - One video loads at a time. Any other is its first frame until it is played or moved to.
 - In the conversation, pictures load as small copies, the ones on screen first, no further than two screens above and below. The same ring and percentage show at its top left meanwhile.
 - Double tap a picture or a video to see it full screen: two taps within 300 milliseconds and 32 pixels. A double tap anywhere in full screen, or Escape, leaves.

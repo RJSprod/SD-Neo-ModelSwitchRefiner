@@ -5092,7 +5092,7 @@ screen.
 for an uncaught error, `detail`, and refuses anything else with a sentence: another
 key, a level that is not `warn` or `error`, an empty or over-long place, text or
 detail (80, 2,000 and 8,000 characters, more than the page ever sends). A kind it does
-not keep is refused with *The journal keeps two kinds of entry: churn and shown.*; a
+not keep is refused with *The journal keeps three kinds of entry: churn, shown and slow.* (`slow` since docs/28 §129); a
 retired `drag` is still answered and not written. It writes through
 `mc_log_shown.shown`, so the same line from two tabs is one line, and a failure the
 server has written with its cause (`explained`) is not written again when a page shows

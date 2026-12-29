@@ -1639,6 +1639,9 @@ def install(_demo=None, app=None) -> bool:
         mc_plus_jobs.start()
     except Exception:
         logger.warning("Model Chain: Conversation+'s jobs could not start", exc_info=True)
+    import mc_screen_copy
+
+    mc_screen_copy.start()
     if app is None or not hasattr(app, "add_api_route"):
         return False
     existing = {getattr(route, "path", None) for route in getattr(app, "routes", [])}
@@ -1736,10 +1739,10 @@ def install(_demo=None, app=None) -> bool:
         path, media = found
         # ``?view=1``: the picture as full screen first shows it (mc_screen_copy).
         if request.query_params.get("view") == "1" and Response is not None:
-            copy = await _offload(mc_screen_copy.copy_of, path)
+            copy, took = await _offload(mc_screen_copy.copy_in, path)
             if copy:
                 return Response(content=copy, media_type=mc_screen_copy.media_of(copy),
-                                headers=mc_screen_copy.AS_IT_IS)
+                                headers=mc_screen_copy.headers_for(took))
         return FileResponse(str(path), media_type=media, headers=mc_screen_copy.AS_IT_IS)
 
     async def save_route(request: Request):  # type: ignore[valid-type]

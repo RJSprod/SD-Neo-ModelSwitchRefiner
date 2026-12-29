@@ -39,9 +39,8 @@ def asked(page, url):
 
 @pytest.fixture()
 def room(page):
-    # What is asked for ahead in a quiet moment is a test of its own.
-    page.evaluate("() => { window.realTimeout = window.setTimeout; window.setTimeout = (run, ms, ...rest) => "
-                  "ms === 1200 && !window.quiet ? 0 : window.realTimeout(run, ms, ...rest); }")
+    # What the thread has ahead of the tap (docs/28 §129) is a test of its own.
+    page.evaluate("() => { const own = forgeAssistant.plus.Cards.prototype; own.near = () => undefined; }")
     page.evaluate(FETCHES)
     drawn(page)
     page.evaluate("$('.transcript').scrollTop = 0")
@@ -130,13 +129,13 @@ def test_a_copy_that_cannot_be_had_leaves_the_small_one_and_is_asked_for_again(r
     assert len(fetched(room)) > before
 
 
-def test_what_is_on_screen_is_had_in_a_quiet_moment_and_kept_to_a_bound(page):
+def test_what_is_in_the_thread_is_had_before_it_is_opened_behind_everything_else(page):
     page.evaluate(FETCHES)
     drawn(page)
-    settle(page, 200)
-    assert fetched(page) == [], "nothing until the page has been quiet"
-    page.wait_for_function("calls.filter((c) => c[0] === 'fetched').length === 2", timeout=5000)
-    assert sorted(fetched(page, soon=False)) == [J1 + "?view=1", J5 + "?view=1"]
+    settle(page, 700)
+    # The last first; the video among them by its first frame, which the page has.
+    assert fetched(page, soon=False) == [J5 + "?view=1", J1 + "?view=1", "/pic/7?view=1"]
+    assert fetched(page, soon=True) == []
 
 
 def test_a_tap_on_a_gallery_picture_opens_at_once_and_a_second_one_is_not_the_views(page):

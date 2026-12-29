@@ -202,6 +202,9 @@ def keep_original(recorded: str, picture) -> bool:
         partial = destination.with_name(destination.name + ".part")
         image.save(partial, "PNG")
         partial.replace(destination)
+        import mc_screen_copy
+
+        mc_screen_copy.ahead(destination)
         return True
     except Exception:
         logger.warning("Model Chain: a picture could not be kept as it was attached; it is "

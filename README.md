@@ -4143,19 +4143,31 @@ the two share, and the branches one step away are read ahead while nothing is be
 at most. **Full screen** (the same day: "very slow to enter and exit") opens and closes without
 Forge's page being laid out again behind it. It opens on a lighter copy of the picture
 (2026-12-29: "opening takes way too long"): its own size, up to 2560 pixels, as a WebP at high
-quality, usually a tenth of the PNG. That copy is asked for as your first tap lands, ahead of
-everything else, and, in a quiet moment, for the newest pictures on screen. The original comes
+quality, usually a tenth of the PNG. That copy is loaded [before you tap](#what-is-loaded) where
+it can be, and otherwise as your first tap lands, ahead of everything else. The original comes
 when you zoom in, and is what you download and save. A tap on a picture in the Gallery or the
 strip opens it at once, with no wait for a second one.
 
-**What is loaded, and when** (2026-12-29: "I just tried to open an image in a previous thread. It
+<a id="what-is-loaded"></a>**What is loaded, and when** (2026-12-29: "I just tried to open an image in a previous thread. It
 takes about 4 seconds!"). A thread that was opened fetched every picture you had attached in it,
 whole, and the one you tapped waited behind them. Now:
 
 - **A conversation** fetches small copies, the ones on screen first, and no further than two
   screens above and below: five times what you see. The rest come as you scroll.
-- **Full screen** fetches the picture you opened first, then, one by one, the next, the one before,
-  and so on to five each way. Only those are kept in memory. Moving on starts again from there.
+- **Full screen's pictures come before you open them** (the same evening: "it all took about 5
+  seconds each to open"). Once the small copies are here, the page loads the full-screen copies one
+  by one: the ones on screen, then outward from where you are. It keeps **up to 500 MB** of them in
+  the browser's memory, the nearest, which for most conversations is every picture. After you
+  scroll it waits until you have been still for **2 seconds** and then goes on from there; a new
+  picture is loaded as it arrives. Opening another conversation lets the last one's go.
+- **In full screen** the picture you opened comes first, then the next, the one before, and so on
+  outward. Moving on starts again from there.
+- **The copies are ready on the server** too: made as a picture is made or attached, and kept beside
+  it in this extension's own folder (0.2 to 1 MB each), so a restart does not make them again. An
+  older picture gets its copy the first time its conversation is opened. They go when it does.
+- **An opening of a second or more is said in `model_chain.log`**, once each, in numbers alone: how
+  long it took, and how much of it was waiting behind other pictures, the server, the download and
+  the page.
 - **One video at a time** is loaded. Playing another turns the first back into its first frame, and
   in full screen a video shows its first frame until its file is here.
 - **A turning ring with a percentage** at the top left says how much is here: of the pictures being

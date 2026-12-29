@@ -4,9 +4,13 @@
 2026-12-29: "I just tried to open an image in a previous thread. It takes about 4 seconds!"
 A thread that was opened asked for every picture attached in it whole, and the one tapped
 waited for all of them. "we should load about the content the user is currently viewing up to
-a limit of 5 times what's on screen"; "load the next, and the previous, and continue to do that
-up to ten. Only keep ten in memory"; "only one video can load at a time, all other videos are
+a limit of 5 times what's on screen"; "load the next, and the previous"; "only one video can load at a time, all other videos are
 treated as thumbnails"; "a spinning loading indicator ... As well as a percentage".
+
+The same evening, on that build: "it all took about 5 seconds each to open". Full screen's
+copies are had before they are asked for, the nearest to the reader first and outward, up to
+500 megabytes ("Instead of capping at 50, let's cap it at 500 megabytes"; "Whatever fits"),
+and another thread's are let go ("I only need the stuff fast of the thread I'm currently in").
 
 The page's own store asks here, of a server that answers when it is told to.
 """
@@ -26,7 +30,7 @@ SERVER = """() => {
     forgeAssistant.store = own; forgeAssistant.plusStore = plus;
     const P = forgeAssistant.Store.prototype;
     ['fetchPicture', 'picture', 'video', 'pictureShare', 'hurryPicture', 'letPictureGo', 'sweepPictures',
-     'sweepPicturesLater'].forEach((name) => { fake[name] = P[name]; });
+     'sweepPicturesLater', 'pictureTimes', 'pictureBytes'].forEach((name) => { fake[name] = P[name]; });
     fake.pictures = new Map(); fake.lettingGo = new Set(); fake.headers = () => ({});
     const drawn = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400">'
         + '<rect width="300" height="400" fill="teal"/></svg>');
@@ -158,7 +162,7 @@ def to_the_top(page):
 def test_a_thread_opened_asks_for_what_is_near_its_end_in_small_copies(room):
     room.evaluate("window.free = true")
     long_thread(room)
-    asked = room.evaluate("asked")
+    asked = [one for one in room.evaluate("asked") if "view=1" not in one]
     assert asked and all(one.endswith("?small=1") for one in asked), "never a whole picture for a bubble"
     numbers = [int(one.split("/")[2].split("?")[0]) for one in asked]
     # Five times what is on screen at most: two views either side of it, the last here.
@@ -209,12 +213,13 @@ def row_of(page, count=16, video=None):
         if one[0] == "v":
             jobs[one].update(kind="video", macro="ltx.move")
             jobs[one]["outputs"][0].update(kind="video", type="webm")
-    page.evaluate("window.free = true")
+    # None of full screen's had of the page's own accord (`near`) until it is opened.
+    page.evaluate("() => { window.free = true; window.room = forgeAssistant.plus.VIEWS.bytes;"
+                  " forgeAssistant.plus.VIEWS.bytes = 0; }")
     page.evaluate("openPlus()")
     page.evaluate("forgeAssistant.plus.setGalleryHeight(64)")
     page.evaluate("([plus, rows]) => setPlus(plus, rows)", [{"on": True, "jobs": jobs}, reply_with(
         '<macro name="krea.cat">A cat</macro>' * count, ids)])
-    settle(page, 300)
     page.evaluate("() => { window.free = false; asked.length = 0; }")
 
 
@@ -223,7 +228,7 @@ def opened(page, one):
     settle(page, 80)
     spot = page.evaluate("""(id) => { const r = $(`.strip-item[data-run='${id}']`).getBoundingClientRect();
         return [r.left + r.width / 2, r.top + r.height / 2]; }""", one)
-    page.evaluate("asked.length = 0")
+    page.evaluate("asked.length = 0; if (window.room) forgeAssistant.plus.VIEWS.bytes = window.room")
     page.mouse.dblclick(*spot)
     page.wait_for_function(f"!!{VIEWER}")
     settle(page, 40)
@@ -233,21 +238,26 @@ def views(page):
     return [one.split("/output/")[1].split("/")[0] for one in page.evaluate("asked") if one.endswith("view=1")]
 
 
-def test_the_one_opened_first_then_the_next_and_the_one_before_out_to_five(room):
+def test_the_one_opened_first_then_the_next_and_the_one_before_and_so_on_outward(room):
     row_of(room)
     opened(room, "j8")
     assert views(room) == ["j8"], "nothing else until the one opened is here"
-    expected = ["j8", "j9", "j7", "j10", "j6", "j11", "j5", "j12", "j4", "j13", "j3"]
+    expected = ["j8", "j9", "j7", "j10", "j6", "j11", "j5", "j12", "j4", "j13", "j3", "j14", "j2", "j15", "j1"]
     for n in range(1, len(expected)):
+        # The page's own small copies, which the farther ones wait behind.
+        while room.evaluate("Object.keys(going).some((one) => /small/.test(one))"):
+            room.evaluate("Object.keys(going).filter((one) => /small/.test(one)).forEach((one) => going[one].end())")
+            settle(room, 20)
         room.evaluate("Object.keys(going).filter((one) => /view/.test(one)).forEach((one) => going[one].end())")
         settle(room, 30)
         assert views(room) == expected[:n + 1]
     room.evaluate("Object.keys(going).filter((one) => /view/.test(one)).forEach((one) => going[one].end())")
     settle(room, 60)
-    assert views(room) == expected, "five each way and no more"
+    assert views(room) == expected, "each once"
 
 
-def test_only_the_ones_around_it_are_kept(room):
+def test_only_as_many_as_fit_are_kept_the_nearest(room):
+    room.evaluate("forgeAssistant.plus.VIEWS.bytes = 10500")   # each is a thousand here: eleven
     room.evaluate("""() => { window.let = 0; const own = fake.letPictureGo;
         fake.letPictureGo = function (made) { window.let += 1; return own.call(fake, made); }; }""")
     row_of(room)
@@ -255,7 +265,7 @@ def test_only_the_ones_around_it_are_kept(room):
     opened(room, "j8")
     settle(room, 150)
     before = room.evaluate("window.let")
-    assert len(views(room)) == 11
+    assert len(views(room)) == 11, "as many as fit"
     room.keyboard.press("ArrowRight")
     settle(room, 150)
     # One more on that side, and the farthest on the other let go.
@@ -292,6 +302,7 @@ def test_the_one_moved_to_is_not_kept_waiting_by_the_ones_around_the_last(room):
 
 
 def test_your_own_picture_opens_on_its_small_copy_and_then_the_lighter_one(room):
+    room.evaluate("forgeAssistant.plus.VIEWS.bytes = 0")
     long_thread(room, 2)
     room.evaluate("Object.keys(going).forEach((one) => going[one].end())")
     settle(room, 80)
@@ -322,10 +333,10 @@ def test_full_screen_says_how_much_of_the_picture_is_here(room):
     box = room.evaluate(f"(() => {{ const r = {FULL}.getBoundingClientRect(); return [r.left, r.top]; }})()")
     assert box[0] < 30 and box[1] < 30
     room.evaluate("going[asked.find((one) => /j2.*view/.test(one))].end(0.4)")
-    # The ones around it, fainter: none of two yet.
+    # The ones around it, fainter: none of three yet.
     room.wait_for_function(f"{FULL}.classList.contains('quiet') && {FULL}.textContent === '0%'")
     room.evaluate("Object.keys(going).forEach((one) => going[one].end())")
-    room.wait_for_function(f"{FULL}.textContent === '50%'")
+    room.wait_for_function(f"{FULL}.textContent === '33%'")
     room.evaluate("Object.keys(going).forEach((one) => going[one].end())")
     room.wait_for_function(f"{FULL}.hidden")
 
@@ -335,7 +346,7 @@ def test_a_video_among_them_is_its_first_frame_until_it_is_moved_to(room):
     opened(room, "j2")
     room.evaluate("window.free = true; Object.keys(going).forEach((one) => going[one].end())")
     settle(room, 150)
-    assert not [one for one in room.evaluate("asked") if "/output/v" in one]
+    assert not [one for one in room.evaluate("asked") if "/output/v" in one and "small" not in one]
     room.evaluate("window.free = false")
     room.keyboard.press("ArrowRight")
     settle(room, 60)
@@ -355,3 +366,167 @@ def test_another_video_played_turns_the_first_back_into_its_first_frame(room):
     assert [OUT.format("v2")] == room.evaluate("aborted")
     assert room.evaluate("[!!$(\".strip-item[data-run='v2'] video\"), !!$(\".strip-item[data-run='v3'] video\")]") == [False, True]
     assert not room.evaluate("!!$(\".strip-item[data-run='v2'] [data-playing]\")")
+
+
+# -- had before they are asked for ---------------------------------------------- #
+
+def viewed(page):
+    return [int(one.split("/")[2].split("?")[0]) for one in page.evaluate("asked") if one.endswith("view=1")]
+
+
+def finish(page):
+    """Everything the page asks for of its own accord, answered until it asks for no more."""
+    page.evaluate("() => { window.free = true; Object.values(going).forEach((one) => one.end()); }")
+    settle(page, 500)
+
+
+def test_an_opened_threads_pictures_are_ready_for_full_screen_the_nearest_first(room):
+    room.evaluate("window.free = true")
+    long_thread(room)
+    settle(room, 700)
+    assert viewed(room) == list(range(39, -1, -1)), "from the end, where the reader is, back"
+    asked = room.evaluate("asked")
+    first = next(n for n, one in enumerate(asked) if "view=1" in one)
+    assert "small=1" in asked[0] and first >= 3, "what is on screen before any of them"
+    # So full screen opens on it, with nothing left to ask for.
+    room.evaluate("asked.length = 0; window.free = false")
+    spot = room.evaluate("""() => { const all = $$('.bubble .picture');
+        const r = all[all.length - 1].getBoundingClientRect(); return [r.left + 60, r.top + 60]; }""")
+    room.mouse.dblclick(*spot)
+    room.wait_for_function(f"!!{VIEWER}")
+    settle(room, 60)
+    assert room.evaluate("asked") == [] and room.evaluate(f"{FULL}.hidden")
+
+
+def test_they_are_had_from_where_the_reader_is(room):
+    long_thread(room)
+    room.evaluate("""() => { window.held = true; const own = window.fetch;
+        window.fetch = (address, options) => { const found = own(address, options);
+            if (!/view=1/.test(address)) going[address].end(); return found; };
+        Object.keys(going).filter((one) => !/view=1/.test(one)).forEach((one) => going[one].end()); }""")
+    settle(room, 400)
+    assert viewed(room) == [39], "one at a time"
+    to_the_top(room)
+    settle(room, 1200)
+    assert viewed(room) == [39], "not until the reader has been still for two seconds"
+    settle(room, 1000)
+    seen = viewed(room)
+    assert len(seen) == 2 and seen[1] <= 4, "from the top now"
+    room.evaluate("Object.keys(going).filter((one) => /view=1/.test(one)).forEach((one) => going[one].end())")
+    settle(room, 60)
+    assert viewed(room)[2] in (seen[1] - 1, seen[1] + 1)
+
+
+def test_what_fits_and_no_more_the_farthest_let_go(room):
+    room.evaluate("forgeAssistant.plus.VIEWS.bytes = 5000; window.free = true")
+    long_thread(room)
+    settle(room, 500)
+    assert viewed(room) == [39, 38, 37, 36, 35]
+    to_the_top(room)
+    settle(room, 1000)
+    room.mouse.wheel(0, 10)
+    room.evaluate("fake.announce()")           # drawn again meanwhile, with nothing new
+    settle(room, 1500)
+    assert len(viewed(room)) == 5, "counted from the last scroll"
+    settle(room, 1000)
+    near = viewed(room)[5:]
+    assert len(near) == 5 and set(near) == set(range(5)), near
+    # The far ones went for them, not one of them for another: the first opens at once.
+    spot = room.evaluate("""() => { const all = $$('.bubble .picture').map((one) => one.getBoundingClientRect())
+        .filter((r) => r.top > $('.transcript').getBoundingClientRect().top);
+        return [all[0].left + 60, all[0].top + 60]; }""")
+    room.evaluate("asked.length = 0")
+    room.mouse.move(*spot)
+    room.mouse.down()
+    room.mouse.up()
+    assert room.evaluate("asked") == []
+
+
+def test_another_threads_are_let_go_as_it_is_opened(room):
+    room.evaluate("""() => { window.free = true; window.let = []; const own = fake.letPictureGo;
+        fake.letPictureGo = function (made) { window.let.push(made); return own.call(fake, made); }; }""")
+    long_thread(room, 6)
+    settle(room, 500)
+    assert sorted(viewed(room)) == list(range(6)) and room.evaluate("window.let.length") == 0
+    room.evaluate("""() => { const other = fake.snapshot(); other.selection.thread = 't-other'; other.conversation.threads.push({thread_id: 't-other', title: 'Other', plus: true});
+        other.conversation.messages = [{index: 0, role: 'user', text: 'Look.',
+            attachment: {url: '/pic/77', available: true, name: '@image.1'}}];
+        fake.view = other; fake.announce(); }""")
+    settle(room, 600)
+    assert viewed(room)[-1] == 77 and room.evaluate("window.let.length") == 6
+
+
+def test_one_that_cannot_be_had_is_passed_over_and_a_server_gone_is_left_alone(room):
+    long_thread(room, 12)
+    room.evaluate("""() => { const own = window.fetch; window.fails = (address) => /\\/(11|9)\\?view/.test(address);
+        window.fetch = (address, options) => { const found = own(address, options);
+            if (fails(address)) going[address].fail(); else going[address].end(); return found; };
+        Object.keys(going).forEach((one) => going[one].end()); }""")
+    settle(room, 600)
+    assert viewed(room) == list(range(11, -1, -1))
+    room.evaluate("() => { asked.length = 0; window.fails = (address) => /view/.test(address); }")
+    room.evaluate("""() => { const other = fake.snapshot(); other.selection.thread = 't-other'; other.conversation.threads.push({thread_id: 't-other', title: 'Other', plus: true});
+        other.conversation.messages.forEach((row) => { if (row.attachment) row.attachment.url += 'x'; });
+        fake.view = other; fake.announce(); }""")
+    settle(room, 600)
+    assert len([one for one in room.evaluate("asked") if "view" in one]) == 3
+
+
+# -- an opening that took long -------------------------------------------------- #
+
+def test_an_opening_that_took_long_is_said_with_where_the_time_went(room):
+    room.evaluate("window.said = []; forgeAssistant.shell = {journal: (entry) => window.said.push(entry)}")
+    row_of(room, 4)
+    opened(room, "j2")
+    settle(room, 700)
+    room.evaluate("going[asked.find((one) => /j2.*view/.test(one))].part(0.4)")
+    settle(room, 500)
+    room.evaluate("going[asked.find((one) => /j2.*view/.test(one))].end(0.4)")
+    room.wait_for_function("window.said.length === 1")
+    said = room.evaluate("window.said[0]")
+    assert set(said) == {"kind", "total", "line", "server", "made", "download", "kb", "page"}
+    assert said["kind"] == "slow" and said["total"] >= 1100 and said["download"] >= 1000 and said["kb"] == 1
+    assert said["page"] == said["total"] - said["line"] - said["server"] - said["download"] < 400
+    # One that was ready is nothing to say.
+    room.keyboard.press("Escape")
+    settle(room, 200)
+    opened(room, "j2")
+    settle(room, 1200)
+    assert room.evaluate("window.said.length") == 1
+
+
+def test_a_picture_that_comes_is_ready_at_once_and_a_thread_drawn_again_asks_nothing(room):
+    room.evaluate("window.free = true")
+    long_thread(room, 4)
+    settle(room, 500)
+    assert viewed(room) == [3, 2, 1, 0]
+    room.evaluate("() => { asked.length = 0; fake.announce(); fake.announce(); }")
+    settle(room, 500)
+    assert viewed(room) == []
+    room.evaluate("""() => { const rows = fake.view.conversation.messages; rows.push({index: 8, role: 'user', text: 'Look.',
+        attachment: {url: '/pic/50', available: true, name: '@image.5'}}); fake.announce(); }""")
+    settle(room, 600)
+    assert viewed(room) == [50]
+
+
+def test_leaving_full_screen_goes_on_with_the_threads(room):
+    row_of(room, 6)
+    settle(room, 400)                          # past what opening the thread starts
+    opened(room, "j2")
+    assert views(room) == ["j2"]
+    settle(room, 2500)                         # and what scrolling to it does
+    room.keyboard.press("Escape")
+    room.wait_for_function(f"!{VIEWER}")
+    room.evaluate("window.free = true; Object.values(going).forEach((one) => one.end())")
+    settle(room, 500)
+    assert sorted(views(room)) == ["j1", "j2", "j3", "j4", "j5"]
+
+
+def test_a_threads_small_copies_are_kept_beside_the_forty_eight_whole_ones(room):
+    room.evaluate("""() => { window.free = true; window.let = 0; fake.letPictureGo = () => { window.let += 1; };
+        for (let n = 0; n < 60; n += 1) fake.picture('/p/' + n + '?small=1'); }""")
+    settle(room, 300)
+    assert room.evaluate("[fake.pictures.size, window.let]") == [60, 0]
+    room.evaluate("() => { for (let n = 0; n < 50; n += 1) fake.picture('/p/' + n); }")
+    settle(room, 300)
+    assert room.evaluate("[fake.pictures.size, window.let]") == [108, 2]

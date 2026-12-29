@@ -89,15 +89,15 @@ class TestTheLine:
         assert json.loads(tail)["runs"] == 24
         assert journal.summary({"kind": "churn"}) == "? after-update runs"
 
-    def test_the_journal_keeps_churn_and_shown_entries_and_no_others(self):
-        """An entry says what it is, and churn and shown are all the journal
-        keeps: no kind assumed for an entry without one (it was a drag once),
+    def test_the_journal_keeps_its_three_kinds_and_no_others(self):
+        """An entry says what it is, and churn, shown and slow are all the
+        journal keeps: no kind assumed for an entry without one (it was a drag once),
         and none it does not know -- a drag's line is never made, not even
         here."""
         for bad in ({}, {"pointer": "pen"}, {"kind": "drag"}, {"kind": "no spaces"},
                     {"kind": "Churn"}, {"kind": "Shown"}, {"kind": 7}, {"kind": None},
                     {"kind": ["churn"]}):
-            with pytest.raises(ValueError, match="two kinds of entry: churn and shown"):
+            with pytest.raises(ValueError, match="three kinds of entry: churn, shown and slow"):
                 journal.line(bad)
 
     def test_what_is_not_an_entry_is_refused(self):
@@ -239,6 +239,28 @@ class TestAShownLine:
         assert lines == []
 
 
+class TestAPictureThatTookLong:
+    """2026-12-29: "it all took about 5 seconds each to open": where the time went."""
+
+    SLOW = {"kind": "slow", "total": 5120, "page": 90, "line": 0, "server": 4100, "made": 3950,
+            "download": 930, "kb": 740}
+
+    def test_its_line_says_where_the_time_went(self, lines):
+        journal.record(dict(self.SLOW))
+        assert [unstamped(record.getMessage()) for record in lines] == [
+            "Model Chain: a picture took 5.1 s to open full screen: 0.0 s behind other pictures, "
+            "4.1 s for the server to answer (its copy took 4.0 s to make), 0.9 s to download 740 KB, "
+            "0.1 s in the page itself"]
+
+    @pytest.mark.parametrize("change", [{"kb": "cat.png"}, {"name": "cat.png"}, {"total": -1}, {"total": 1.5},
+                                        {"made": True}, {"total": 10**9}])
+    def test_anything_but_its_numbers_is_refused(self, change):
+        with pytest.raises(ValueError):
+            journal.line({**self.SLOW, **change})
+        with pytest.raises(ValueError):
+            journal.line({"kind": "slow", "total": 5})
+
+
 class TestTheRoute:
     def test_the_route_is_registered_with_the_others(self):
         class App:
@@ -277,5 +299,5 @@ class TestTheRoute:
 
         assert status == 400 and payload["ok"] is False
         assert payload["error"]["code"] == "INVALID_INPUT"
-        assert payload["error"]["message"] == "The journal keeps two kinds of entry: churn and shown."
+        assert payload["error"]["message"] == "The journal keeps three kinds of entry: churn, shown and slow."
         assert not any("Forge Assistant" in record.getMessage() for record in lines)
