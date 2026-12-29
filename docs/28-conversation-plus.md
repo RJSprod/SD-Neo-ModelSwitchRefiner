@@ -7479,3 +7479,31 @@ the reply ends (`keepTurned`), or stays as it is when a Count's next reply has b
 snapshot gives each version's jobs (`version_jobs`), so it shows its own pictures.
 
 Checks: `tests/test_plus_while_writing_page.py` (Chromium, real presses while the words change).
+
+## 123. `@upscale` (2026-12-29)
+
+> "I should be able to tell the LLM to upscale an image winky with @upscale. I can just pass that
+> call to have the LLM upscale an image based on context of conversation, or I can do something like
+> @upscale.image2 and get a upscaled image returned"
+
+**A call like a macro's, and no macro.** `mc_plus_upscale.record()` stands for it in
+`mc_plus_macros.get`, with a fixed, empty prompt, so its picture gets a card, a number, the Gallery
+and full screen with nothing new drawn. It is in no list of macros: the system prompt never names it,
+and `ops._object_macros` hands it to what reads a reply's calls, as it does a thread's macros of
+objects.
+
+**Who chooses.** Nothing but names, with the picture among them, is a reply written here with no
+model, a call a picture. Anything else goes to the model with `guide()`, which says the picture you
+wrote or to choose. A reply that calls nothing is given the call, and one with no picture takes
+the newest.
+
+**The size.** "First scale the image to 1mp and then perform the upscale", to cap it. A smaller
+picture is not enlarged first: that would soften it before it is sharpened. 1 megapixel comes back
+as 16.
+
+**A lane of its own.** It is the processor's work, so on Forge's lane it would hold up pictures
+for a minute, and wait for a language model it does not share a card with. *Stop all images* stops it
+too. A done card has no Again: the same picture would come out.
+
+Checks: `tests/test_plus_upscale.py`, `tests/test_plus_upscale_page.py` (Chromium). The real network
+was run on one 1600 x 1200 picture. Not run in a running Forge or with a real chat model.

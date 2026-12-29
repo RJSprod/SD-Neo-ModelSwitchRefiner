@@ -1165,7 +1165,7 @@ def _plan_send(store, envelope) -> dict:
     # A wildcard a Conversation+ message names has to have lines to draw from
     # (2026-12-11: "@wildcard.kangles tells the LLM a wildcard is in play").
     said = (_wildcard_refusal(envelope, key, text) or _update_refusal(envelope, key, text)
-            or _new_refusal(envelope, key, text))
+            or _new_refusal(envelope, key, text) or _upscale_refusal(envelope, key, text))
     if said:
         raise service.Refused(service.INVALID_INPUT, said)
     # The thread as it is, for what this message's names reach in it: its attachments
@@ -1647,6 +1647,22 @@ def _new_refusal(envelope, key: Key, text) -> str:
     except Exception:
         logger.debug("Model Chain: could not ask whether a message saves a new macro",
                      exc_info=True)
+        return ""
+
+
+def _upscale_refusal(envelope, key: Key, text) -> str:
+    """Why a message with an ``@upscale`` in it cannot go, or ``""``
+    (:func:`mc_plus_upscale.refusal`)."""
+    try:
+        import mc_plus
+        import mc_plus_upscale
+
+        if not mc_plus_upscale.names_in(text) or not mc_plus.becomes_plus(
+                key, text, asked=(envelope.payload or {}).get("plus") is True):
+            return ""
+        return mc_plus_upscale.refusal(key, text)
+    except Exception:
+        logger.debug("Model Chain: could not ask whether a message can upscale", exc_info=True)
         return ""
 
 
@@ -2269,7 +2285,7 @@ def _edit_planned(envelope, conversation, index: int, text: str) -> _Edit:
     message = conversation.messages[index]
     before = list(conversation.messages[:index])
     said = (_wildcard_refusal(envelope, key, text) or _update_refusal(envelope, key, text)
-            or _new_refusal(envelope, key, text))
+            or _new_refusal(envelope, key, text) or _upscale_refusal(envelope, key, text))
     if said:
         raise service.Refused(service.INVALID_INPUT, said)
     edit = _Edit(key, text)
@@ -5677,14 +5693,18 @@ def _ask_check(operation: Operation, request, deadline: float) -> tuple:
 
 
 def _object_macros(key: Key) -> list:
-    """The thread's macros of objects (``@object.info``), callable by name. Never raises."""
+    """The thread's macros of objects (``@object.info``) and ``@upscale``, callable by name
+    though no list has them. Never raises."""
+    import mc_plus_upscale
+
+    tools = [mc_plus_upscale.record()]
     try:
         import mc_plus_objects
 
-        return mc_plus_objects.temporaries(key)
+        return mc_plus_objects.temporaries(key) + tools
     except Exception:
         logger.debug("Model Chain: could not read a thread's macros of objects", exc_info=True)
-        return []
+        return tools
 
 
 def _your_pictures(key: Key, history) -> list:

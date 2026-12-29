@@ -17377,6 +17377,33 @@ div.form > div.mc-lv-launch {
 .mc-moss-ref-host .mc-moss-ref-setup .mc-moss-ref-button[disabled] { opacity: 0.5; cursor: default; }
 .mc-moss-ref-host .mc-moss-ref-source { font-size: var(--text-sm, 0.9em); }
 
+/* Its accordion's Last image: the reference as the model read it. */
+.mc-moss-ref-host .mc-moss-ref-last { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.mc-moss-ref-host .mc-moss-ref-last [hidden] { display: none !important; }
+.mc-moss-ref-host .mc-moss-ref-last .mc-moss-ref-last-title { color: var(--block-label-text-color, inherit); }
+.mc-moss-ref-host .mc-moss-ref-last .mc-moss-ref-last-open {
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-radius: var(--radius-lg, 8px);
+    overflow: hidden;
+    background: none;
+    cursor: zoom-in;
+}
+.mc-moss-ref-host .mc-moss-ref-last .mc-moss-ref-last-open img {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: 240px;
+    margin: 0;
+}
+.mc-moss-ref-host .mc-moss-ref-last .mc-moss-ref-last-words {
+    font-size: var(--text-sm, 0.9em);
+    color: var(--body-text-color-subdued, inherit);
+}
+
 /* ==========================================================================
    Wildcards
    ==========================================================================

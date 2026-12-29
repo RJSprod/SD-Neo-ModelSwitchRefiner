@@ -81,7 +81,10 @@ STATE_TEXT = {
 
 FORGE = "forge"
 WANGP = "wangp"
-LANES = (FORGE, WANGP)
+UPSCALE = "upscale"
+"""``@upscale``'s own lane (:mod:`mc_plus_upscale`): it is the processor's work, so it waits
+for no picture and holds none up."""
+LANES = (FORGE, WANGP, UPSCALE)
 
 WROTE_REPLY = "reply"
 WROTE_REFINE = "refine"
@@ -818,7 +821,8 @@ def busy(key=None) -> bool:
 
 
 def _lane_of(job: dict) -> str:
-    return WANGP if job.get("target") == "wangp" else FORGE
+    target = job.get("target")
+    return target if target in (WANGP, UPSCALE) else FORGE
 
 
 def videos_waiting() -> int:
@@ -1659,16 +1663,18 @@ def stop_lane(lane: str) -> dict:
     Cancel does -- Forge's run interrupted, WanGP's aborted (only ever ours). One
     waiting for Run under Ask first is no part of the queue and is left as it is.
     ``{ok, lane, stopped}``."""
-    if lane not in LANES:
+    if lane not in LANE_WORDS:
         raise Refused("A queue is images or videos.")
+    # An upscale makes a picture: it stops with them.
+    stopping = (lane, UPSCALE) if lane == FORGE else (lane,)
     _load()
     with _lock:
         waiting = [job for job in _jobs.values()
-                   if _lane_of(job) == lane and job["state"] == QUEUED]
+                   if _lane_of(job) in stopping and job["state"] == QUEUED]
         for job in waiting:
             _end_locked(job, CANCELLED)
         busy = [job["id"] for job in _jobs.values()
-                if _lane_of(job) == lane and job["state"] in (WRITING, RUNNING)]
+                if _lane_of(job) in stopping and job["state"] in (WRITING, RUNNING)]
     for job_id in busy:
         cancel(job_id)
     stopped = len(waiting) + len(busy)
@@ -2155,6 +2161,7 @@ def _wait_unheld(key, stop=None) -> bool:
 def _ensure_threads() -> None:
     with _lock:
         for name, target, args in ((FORGE, _lane, (FORGE,)), (WANGP, _lane, (WANGP,)),
+                                   (UPSCALE, _lane, (UPSCALE,)),
                                    ("writer", _writer, ())):
             thread = _threads.get(name)
             if thread is not None and thread.is_alive():
@@ -2367,6 +2374,9 @@ def _only_your_pictures(job: dict, record: dict, pictures: list) -> None:
     if record["kind"] == macros.REF_VIDEO:
         _your_reference(job, pictures)
         return
+    if job.get("target") == UPSCALE and (job.get("inputs") or {}).get("picture"):
+        # Any picture of the conversation may be upscaled, one this reply makes included.
+        return
     inputs = job.get("inputs") or {}
     raw = str(inputs.get("picture") or inputs.get("first") or "").strip()
     named = mc_plus.picture_refs(raw)
@@ -2426,7 +2436,7 @@ def _from_offered(job: dict, record: dict, offered) -> None:
 
     if not isinstance(offered, dict) or job.get("state") == FAILED:
         return
-    if not macros.takes_pictures(record):
+    if not macros.takes_pictures(record) or job.get("target") == UPSCALE:
         return
     results = [str(word) for word in offered.get("results") or ()]
     base = [str(word) for word in offered.get("base") or ()]
@@ -2597,6 +2607,12 @@ def _work(job: dict) -> None:
             _set(job, size=_size_for(record, pictures, changes, job.get("size_area")), status=WAITING_FOR_WORDS)
             _await_words(job, stop)
             _set(job, status="")
+        if record["target"] == UPSCALE:
+            outputs = _run_upscale(job, pictures, stop)
+            with _lock:
+                job["outputs"] = outputs
+                _end_locked(job, DONE)
+            return
         prompt = job.get("prompt") or ""
         if job.get("refine") and job.get("reroll"):
             prompt = _reroll(job, record, held.get("model"), stop)
@@ -4075,6 +4091,44 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
     if len(images) > 1:
         _set(job, status=f"Keeping {len(images)} pictures…")
     return _keep_outputs(job, images, seed=seed)
+
+
+def _run_upscale(job: dict, pictures: dict, stop) -> list:
+    """``@upscale``: the picture its call names, or the newest when it names none, made four
+    times as large (:mod:`mc_plus_upscale`), kept as any other a macro makes."""
+    import mc_moss_ref_upscale as winky
+
+    import mc_plus_upscale
+
+    if not winky.ready():
+        raise Refused(mc_plus_upscale.NOT_READY)
+    picture = pictures.get("picture")
+    if picture is None:
+        ref = mc_plus_upscale.newest(_key(job))
+        if not ref:
+            raise Refused(mc_plus_upscale.NO_PICTURE)
+        picture = _picture(job, ref)
+        _set(job, inputs={"picture": ref}, note=f"No picture was named, so the newest was used: {ref}.")
+    began = time.time()
+    _set(job, RUNNING, status="Upscaling…")
+
+    def tick(done: int, tiles: int) -> bool:
+        _live(job, progress=progress_of({"fraction": done / tiles, "text": "Upscaling"},
+                                        time.time() - began))
+        return stop is not None and stop.is_set()
+
+    try:
+        made = mc_plus_upscale.upscaled(picture, tick)
+    except winky.Stopped:
+        raise _Cancelled()
+    except Exception as error:
+        logger.warning("Model Chain: a Conversation+ upscale failed (%s)", type(error).__name__,
+                       exc_info=True)
+        said = f"The picture could not be upscaled ({type(error).__name__}). model_chain.log has the details."
+        _explained(said)
+        raise Refused(said)
+    _live(job, progress=None, status="Keeping the picture…")
+    return _keep_outputs(job, [made])
 
 
 def _say_forge_failed(record: dict, said: str, error: BaseException) -> None:

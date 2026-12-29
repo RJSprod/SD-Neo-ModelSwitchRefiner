@@ -1110,6 +1110,26 @@
             : [];
     }
 
+    // @upscale (mc_plus_upscale.py): WinkyUpscaler 2 on a picture of the conversation, the
+    // model choosing it from what you say, or the one written after it.
+    const UPSCALE_WORD = "upscale";
+
+    /** The @ list's rows for @upscale: the word itself, and after its dot the
+     *  conversation's pictures, newest first -- "@upscale.2" and "@upscale.image2" find
+     *  @upscale.image.2. */
+    function upscaleMatches(query, references) {
+        const wanted = String(query || "").toLowerCase();
+        const prefix = UPSCALE_WORD + ".";
+        if (wanted.indexOf(prefix) !== 0) {
+            return wanted && UPSCALE_WORD.indexOf(wanted) === 0
+                ? [{name: UPSCALE_WORD, kind: "tool", detail: "Make a picture larger and sharper; add . to pick one"}]
+                : [];
+        }
+        const rest = wanted.slice(prefix.length).replace(/^image(?=\d)/, "image.").replace(/^(?=\d)/, "image.");
+        return (references || []).filter((one) => /^image\.\d/.test(one.name) && one.name.indexOf(rest) === 0)
+            .map((one) => ({name: prefix + one.name, kind: "tool", detail: "Make it larger \u00b7 " + one.detail}));
+    }
+
     /** The @ list's rows for your wildcards (2026-12-11: "@wildcard.kangles tells the LLM
      *  a wildcard is in play"): for "@", "@w" or "@wild", the word itself, to go on to a
      *  name; after "@wildcard." the names that start with what follows, then those that
@@ -1902,6 +1922,9 @@
             : (this.cards ? () => this.cards.mediaList() : null);
         this.load = from && typeof from.load === "function" ? from.load
             : (this.cards ? (url) => this.cards.store().picture(url) : null);
+        // One picture with nothing of a conversation's to do to it (MOSS Ref Fast's Last
+        // image): no zones over it, and the ✕ shows.
+        this.alone = !!(from && from.alone);
         this.first = {kind: this.video ? "video" : "image", url: (from && from.url) || "", opened: true};
         this.items = [this.first];
         this.at = 0;
@@ -1957,6 +1980,7 @@
         root.appendChild(style);
         const viewer = make(doc, "div", "viewer");
         viewer.setAttribute("data-bar", stored(VIEWER_BAR_KEY, "shown") === "hidden" ? "hidden" : "shown");
+        if (this.alone) viewer.setAttribute("data-alone", "");
         const stage = make(doc, "div", "stage");
         const tap = make(doc, "div", "tap");
         stage.appendChild(tap);
@@ -2563,7 +2587,7 @@
      *  its preview, over the whole view: the top half in thirds, the bottom in halves. */
     Viewer.prototype.zoneAt = function (x, y) {
         const nodes = this.nodes;
-        if (this.video || this.closed || !nodes.zones) return "";
+        if (this.video || this.alone || this.closed || !nodes.zones) return "";
         const area = nodes.viewer.getBoundingClientRect();
         if (x < area.left || x >= area.right || y < area.top || y >= area.bottom) return "";
         const width = area.right - area.left;
@@ -2969,7 +2993,8 @@
      *  its address, to move from it through the conversation's others; or `{list, load,
      *  url}`, the Gallery's -- what it moves through (`[{kind, url}]`), how one is
      *  fetched, and its address. `kind`, "video" or "image", when `media` is a video's
-     *  first frame. Without, it alone. */
+     *  first frame. `alone`: a picture of no conversation, with a ✕ and no zones.
+     *  Without, it alone. */
     function openViewer(media, from) {
         if (!media || (media.tagName !== "IMG" && media.tagName !== "VIDEO")) return null;
         if (viewing && !viewing.closed) viewing.close();
@@ -5310,7 +5335,10 @@
             });
             acts.appendChild(lane);
         } else if (isOver(job) && job.state !== "gone" && !job.starting) {
-            act("again", "Again", "Run it once more with the prompt it ran and a new seed: the bar's "
+            // An upscale that is done would only come out the same again.
+            if (job.target === UPSCALE_WORD) {
+                if (job.state !== "done") act("again", "Again", "Upscale it once more");
+            } else act("again", "Again", "Run it once more with the prompt it ran and a new seed: the bar's "
                 + "Batch size of pictures");
             // A new prompt from the same place in the conversation, with a new seed
             // (2026-12-10: "I want for the exact same message to generate a brand new
@@ -5855,6 +5883,7 @@
     /** "Krea 2 · New picture", "MOSS-Image · Reference to image · ImageStitch": the
      *  macro's words where it is still kept, the kinds' otherwise. */
     function jobLabel(job) {
+        if (job.target === UPSCALE_WORD) return "WinkyUpscaler 2";
         const macro = macroNamed(job.macro);
         const family = catalog.families[job.family] || "";
         const kind = (macro && macro.kind_label) || catalog.kinds[job.kind] || "";
@@ -8473,6 +8502,7 @@
             }
             const loraWord = loraMatches(found.query, [], loraFiles.fallback).concat(
                 deepMatches(found.query), tokenMatches(found.query),
+                upscaleMatches(found.query, allReferences(this.view, this.cards ? this.cards.jobs : new Map())),
                 loraCompare() ? loraCompare().wordRow(found.query) : [],
                 boxEditor() ? boxEditor().wordRow(found.query) : []);
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
@@ -9515,10 +9545,10 @@
         // The corner's count lets a tap through to the zone under it.
         ".corner { pointer-events: none; }",
         ".corner > * { pointer-events: auto; }",
-        ".viewer[data-kind=\"image\"] .move, .viewer[data-kind=\"image\"] .close { display: none; }",
+        ".viewer[data-kind=\"image\"] .move, .viewer[data-kind=\"image\"]:not([data-alone]) .close { display: none; }",
         ".zones { position: absolute; inset: 0; z-index: 1; display: grid; grid-template-columns: repeat(6, 1fr);",
         "  grid-template-rows: 1fr 1fr; pointer-events: none; }",
-        ".viewer:not([data-kind=\"image\"]) .zones { display: none; }",
+        ".viewer:not([data-kind=\"image\"]) .zones, .viewer[data-alone] .zones { display: none; }",
         ".z-tl { grid-column: 1 / 3; grid-row: 1; }",
         ".z-tm { grid-column: 3 / 5; grid-row: 1; }",
         ".z-tr { grid-column: 5 / 7; grid-row: 1; }",

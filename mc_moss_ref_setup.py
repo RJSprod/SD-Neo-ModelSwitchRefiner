@@ -15,6 +15,9 @@ to fetch. It goes into ``models/moss_ref``, where the accordion looks
 A second file beside it, since 2026-12-29, sharpens the reference
 (:mod:`mc_moss_ref_upscale`). One press fetches whichever of the two are missing.
 
+The accordion's **Last image** is served from here too (:mod:`mc_moss_ref_pictures`), to
+whoever is signed in where the WebUI asks for a login: it is the user's own photo.
+
 Nothing here logs a path.
 """
 
@@ -27,6 +30,7 @@ import threading
 
 import mc_gallery_quadrant
 import mc_moss_ref
+import mc_moss_ref_pictures as pictures
 import mc_moss_ref_upscale as upscale
 
 logger = logging.getLogger("model_chain")
@@ -34,10 +38,10 @@ logger = logging.getLogger("model_chain")
 # Module globals, for FastAPI under postponed annotations (the Gallery Quadrant's trap).
 try:
     from fastapi import Request  # type: ignore
-    from fastapi.responses import JSONResponse  # type: ignore
+    from fastapi.responses import FileResponse, JSONResponse  # type: ignore
 except Exception:  # pragma: no cover - a host without FastAPI
     Request = None  # type: ignore
-    JSONResponse = None  # type: ignore
+    FileResponse = JSONResponse = None  # type: ignore
 
 SECTION = ("model_chain_moss_ref", "Model Chain: MOSS Ref Fast")
 OPT_SETUP = "model_chain_moss_ref_setup"
@@ -65,6 +69,11 @@ _now: dict = {"state": IDLE, "done": 0, "message": "", "cancel": None, "total": 
 def markup() -> str:
     return ('<div class="mc-moss-ref-host" data-mc-moss-ref="settings">'
             "<p>The download draws here once the page's scripts have loaded.</p></div>")
+
+
+def last_markup() -> str:
+    """The accordion's **Last image**, drawn by the page's script."""
+    return '<div class="mc-moss-ref-host" data-mc-moss-ref="last"></div>'
 
 
 def settings(shared) -> dict:
@@ -210,6 +219,37 @@ def handle_cancel(request: Request):
     return JSONResponse(status())
 
 
+def signed_in(request) -> bool:
+    """Whether this WebUI's own login, where it has one, lets the request in, as Gradio
+    decides it for its pages (4.40's ``login_check``)."""
+    app = request.app
+    ask = getattr(app, "auth_dependency", None)
+    if ask is not None:
+        return ask(request) is not None
+    if getattr(app, "auth", None) is None:
+        return True
+    cookie = getattr(app, "cookie_id", "")
+    token = (request.cookies.get(f"access-token-{cookie}")
+             or request.cookies.get(f"access-token-unsecure-{cookie}"))
+    return getattr(app, "tokens", {}).get(token) is not None
+
+
+def handle_last(request: Request):
+    if not signed_in(request):
+        return JSONResponse({"ok": False, "error": "Sign in to the WebUI first."}, status_code=401)
+    return JSONResponse({"ok": True, "last": pictures.last()}, headers={"Cache-Control": "no-store"})
+
+
+def handle_picture(name: str, request: Request):
+    if not signed_in(request):
+        return JSONResponse({"ok": False, "error": "Sign in to the WebUI first."}, status_code=401)
+    path = pictures.path_of(name)
+    if path is None:
+        return JSONResponse({"ok": False, "error": "That picture is not here any more."}, status_code=404)
+    # A name is one result for good, so the browser need not ask for it twice.
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+
 def install(_demo=None, app=None) -> bool:
     """Register the routes, once a UI. Never fatal."""
     if app is None or not hasattr(app, "add_api_route") or Request is None or JSONResponse is None:
@@ -217,7 +257,9 @@ def install(_demo=None, app=None) -> bool:
     present = {getattr(route, "path", None) for route in getattr(app, "routes", [])}
     for path, method, handler in ((PREFIX, "GET", handle_status),
                                   (PREFIX + "/download", "POST", handle_download),
-                                  (PREFIX + "/cancel", "POST", handle_cancel)):
+                                  (PREFIX + "/cancel", "POST", handle_cancel),
+                                  (PREFIX + "/last", "GET", handle_last),
+                                  (PREFIX + "/picture/{name}", "GET", handle_picture)):
         if path not in present:
             app.add_api_route(path, handler, methods=[method])
     return True

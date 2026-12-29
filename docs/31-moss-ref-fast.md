@@ -237,3 +237,28 @@ one seed:
 
 At 0, enlarged plainly, her likeness held and it stayed a photo, soft too: §10's anime at 0.05
 was the small picture's doing. The output is its author's own, number for number, on one picture.
+
+## 12. Kept, and shown: Last image (2026-12-29)
+
+"I want to have any images that have been resized stored so that they can be recalled later ...
+if it's to give me the exact same result, we should just have that stored in our extensions
+folders", and "I want to see the image that has been upscaled and be able to go full screen".
+
+`mc_moss_ref_pictures.py` keeps one PNG a result in `moss_ref_pictures/`, in the extension's own
+folder and ignored by git. Its name is a digest of the picture's pixels and size, the size it is
+made and the sharpener's own digest, so a new sharpener makes new ones. One whose sharpening
+failed is kept as a plain one, or it would never be tried again. On this machine a 256 x 320
+picture took 6.7 s the first time and 0.03 s the second. Nothing removes old ones: they are
+the user's.
+
+**Last image** is the newest file there, each use touching its file, so it needs no record of its
+own and is there after a restart. The page asks while the accordion shows, once seen and at most
+every two seconds while the page changes. Its full screen is Conversation+'s viewer with `alone`: no
+zones, a ✕. The two routes ask for the WebUI's login themselves, because Forge's own login does
+not cover an extension's routes and this is the user's photo.
+
+**On the progress bar** (the same day: "make sure winky progress is captured in progress bar for
+image generation"). Forge's bar counts sampling steps, and the sharpening comes before the first
+one, so nothing moved for as long as a minute. `_progress` lends it the tiles as steps, under
+*Sharpening the reference picture*, then puts back what Forge had and starts its clock again, or
+the time left would count the sharpening. Interrupt and Skip stop it at the next tile.

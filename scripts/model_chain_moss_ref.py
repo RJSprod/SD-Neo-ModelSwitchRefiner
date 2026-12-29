@@ -18,6 +18,7 @@ import logging
 import gradio as gr
 
 import mc_moss_ref
+import mc_moss_ref_setup
 from modules import script_callbacks, scripts
 from modules.ui_common import refresh_symbol
 from modules.ui_components import InputAccordion, ToolButton
@@ -71,6 +72,7 @@ class ScriptModelChainMossRef(scripts.Script):
             sharpen = gr.Checkbox(
                 label="Sharpen the reference picture first", value=True,
                 elem_id="mc-moss-ref-sharpen")
+            gr.HTML(mc_moss_ref_setup.last_markup())
 
         # Forge writes a control's first value into its UI config and puts that back at every
         # start, so a newer adapter, or the size that suits it, would never be the one shown.

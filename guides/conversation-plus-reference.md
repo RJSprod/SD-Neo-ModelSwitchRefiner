@@ -113,7 +113,7 @@ You have no macros. The banner offers **Macros…**.
 
 > Conversation+ is off: this thread is an ordinary conversation again.
 
-- A thread turned off is an ordinary conversation again and is listed in LLM Studio's Conversation. In an ordinary thread nothing is made, no call in a reply is read, and every `@` name -- a macro's, `@deepvision`, `@token`, `@image.N`, `@video.N`, `@wildcard`, `@object`, `@forge.lora` -- is sent as typed. LLM Studio's own send box offers no `@` list, and the Forge Assistant's panel and the WanGP studio offer one only on a Conversation+ thread.
+- A thread turned off is an ordinary conversation again and is listed in LLM Studio's Conversation. In an ordinary thread nothing is made, no call in a reply is read, and every `@` name -- a macro's, `@deepvision`, `@token`, `@upscale`, `@image.N`, `@video.N`, `@wildcard`, `@object`, `@forge.lora` -- is sent as typed. LLM Studio's own send box offers no `@` list, and the Forge Assistant's panel and the WanGP studio offer one only on a Conversation+ thread.
 
 ## Macros
 
@@ -233,7 +233,7 @@ A MOSS Ref macro makes a new picture of the character in one reference picture. 
 - A macro made before 2026-12-22 keeps its older prompt text. **Use system default** in its editor brings this one.
 - MOSS-Image's Reference Method on the Settings page has no part in it.
 - The macro keeps the accordion's settings: the adapter, its influence, the size and the rest.
-- The picture is sharpened, then resized up or down to the size chosen in the accordion, before it is read. A clear, bright picture facing the camera keeps the face best. If the face is not kept, take the snapshot again with **Adapter influence** at 0.4.
+- The picture is sharpened, then resized up or down to the size chosen in the accordion, before it is read. A clear, bright picture facing the camera keeps the face best. If the face is not kept, take the snapshot again with **Adapter influence** at 0.4. The accordion's **Last image** shows the picture as the model last read it, and a press on it shows it full screen. Each one is kept, so the same picture at the same size is made ready only once.
 - **Retake snapshot** needs the accordion on again:
 
 > @<NAME> makes <KIND>, and with MOSS Ref Fast <STATE> the tab makes something else. Turn it <STATE>, or save the snapshot as a new macro.
@@ -334,7 +334,7 @@ The default guides:
 ### Names
 
 - A name is 1 to 48 characters: lower-case letters, digits, dots, dashes and underscores, starting with a letter or a digit. A typed name is made lower case, and a leading `@` is dropped.
-- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision`, `token`, `lora` or `bbox` as its first part. These words name the conversation's own things.
+- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision`, `token`, `lora`, `bbox` or `upscale` as its first part. These words name the conversation's own things.
 - In a message, a name is read after an `@` that does not stand inside a word or after a dot. Case is ignored, and a full stop after it is not part of it.
 - A name matches a macro of that exact name. It also matches when exactly one macro's name starts with it and a dot: `@moss` means `moss.image` when that is the only macro starting with `moss.`.
 - Two macros may not share a name. Saving under a name you have replaces that macro, once you say so (see *Saving over a macro*).
@@ -1091,7 +1091,7 @@ In the room, `@` alone first lists your macros and `@output.last`; the pictures 
 ### The @ list's history
 
 - What the @ lists offer first is what your last 50 Conversation+ messages used, kept on the server, so every browser of yours sees the same.
-- Tools count across every conversation: your macros and their `.update` and `.new`, `@deepvision` and its tools, `@token`, `@wildcard.NAME`, `@forge.lora.NAME` and `@object.FILE`. Pictures and videos count in their own thread: `@image.N` and `@video.N` (with `.again` or `.info` too).
+- Tools count across every conversation: your macros and their `.update` and `.new`, `@deepvision` and its tools, `@token`, `@upscale`, `@wildcard.NAME`, `@forge.lora.NAME` and `@object.FILE`. Pictures and videos count in their own thread: `@image.N` and `@video.N` (with `.again` or `.info` too).
 - A name's place is how often it is in those 50, the latest use breaking a tie. One not used lately keeps the list's own order above them.
 - A thread's list goes with it when it is deleted, and a branch keeps a copy. An ordinary thread keeps nothing.
 - **Clear @ history**, under **The @ list** in **⚙** Settings, erases every list. It asks "Clear it? Press again" first, then says:
@@ -1507,6 +1507,26 @@ WORD is the name as written, such as `@image.3`; KIND is image or video, and THI
 - The tokens are counted by the conversation's model while it runs, and estimated when it does not; the line the model reads says which. The picture or video model's own text encoder may count a little differently.
 - A picture or video whose prompt is not kept is said as having none.
 - `token` is no macro's name.
+
+## @upscale: a picture made larger
+
+`@upscale` makes a picture of the conversation four times as wide and as tall, and sharper, with WinkyUpscaler 2. Nothing else in it changes. It works only in a Conversation+ thread; anywhere else it is a word.
+
+- `@upscale` with words lets the model choose the picture: `@upscale the one with the cat`. When nothing says which, it is the newest one.
+- `@upscale.image2`, `@upscale.image.2` and `@upscale.2` name the picture. So does a picture attached or named beside it. Several can be named: each is made on its own.
+- A message of nothing but such names is done at once, with no reply from the model.
+- It can follow a macro in one message: `@krea.cat a cat, then @upscale it`.
+- A picture over 1 megapixel is brought down to 1 megapixel first, so the result is never over about 16 megapixels. A smaller one is not enlarged before.
+- The result is a new picture with a card, a number and the prompt and settings of the first. The first is kept.
+- It runs on the processor, on a queue of its own: it waits for no picture and holds none up. Its card says how far it is. **Cancel** stops it, and so does **Stop all images**.
+- Batch size, Reroll and LoRAs do nothing to it.
+- `upscale` is no macro's name.
+
+A message is refused with one of these:
+
+> The upscaler is not downloaded yet. Download it once under Settings, Model Chain: MOSS Ref Fast.
+
+> There is no @image.<N> in this conversation.
 
 ## @forge.lora: a Forge LoRA added to a macro
 

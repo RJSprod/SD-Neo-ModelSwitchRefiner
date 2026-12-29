@@ -1,13 +1,16 @@
-"""MOSS Ref Fast's download on the Settings page (javascript/mc_moss_ref.js), in Chromium:
-asked only once the row is seen, asked again only while it downloads, its progress, Cancel,
-and a failure said and handed to the log."""
+"""MOSS Ref Fast's page script (javascript/mc_moss_ref.js), in Chromium: its download on the
+Settings page -- asked only once the row is seen, asked again only while it downloads, its
+progress, Cancel, and a failure said and handed to the log -- and its accordion's Last image,
+with Conversation+'s own full-screen view."""
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 sync_api = pytest.importorskip("playwright.sync_api")
 
@@ -146,3 +149,115 @@ def test_a_failure_is_red_and_goes_to_the_log_once(opened):
     assert page.evaluate("getComputedStyle(document.querySelector('.mc-moss-ref-line')).color") == "rgb(239, 68, 68)"
     assert page.evaluate("shown") == [["There is not enough room.", "warn", "MOSS Ref Fast's download"]]
     sync_api.expect(page.locator(".mc-moss-ref-download")).to_be_visible()
+
+
+LAST_PAGE = """<!doctype html><html><head><meta charset="utf-8"><script>
+window.updates = []; window.onAfterUiUpdate = (each) => updates.push(each);
+</script></head><body>
+<div id="accordion" style="display: none; width: 500px">%s</div>
+<script src="/plus.js"></script><script src="/s.js"></script>
+<link rel="stylesheet" href="/style.css"></body></html>"""
+
+
+def png(width, height, colour):
+    held = io.BytesIO()
+    Image.new("RGB", (width, height), colour).save(held, "PNG")
+    return held.getvalue()
+
+
+@pytest.fixture
+def last(browser):
+    """Txt2Img's accordion, shut, and a server whose last image is ``page.last``."""
+    page = browser.new_page(viewport={"width": 1000, "height": 700})
+    page.asked, page.last, page.wrong = [], None, []
+    page.on("pageerror", lambda error: page.wrong.append(str(error)))
+
+    def serve(route):
+        path = route.request.url.split("test", 1)[1]
+        script = {"/plus.js": "forge_assistant_plus.js", "/s.js": "mc_moss_ref.js"}.get(path)
+        if path == "/":
+            return route.fulfill(content_type="text/html", body=LAST_PAGE % setup.last_markup())
+        if script:
+            return route.fulfill(content_type="text/javascript",
+                                 body=(ROOT / "javascript" / script).read_text(encoding="utf-8"))
+        if path == "/style.css":
+            return route.fulfill(content_type="text/css", body=(ROOT / "style.css").read_text(encoding="utf-8"))
+        page.asked.append(path[len(setup.PREFIX):])
+        if path == setup.PREFIX + "/last":
+            return route.fulfill(content_type="application/json", body=json.dumps({"ok": True, "last": page.last}))
+        if path.startswith(setup.PREFIX + "/picture/"):
+            return route.fulfill(content_type="image/png", body=png(320, 400, "red"))
+        return route.fulfill(status=404)
+
+    page.route("**/*", serve)
+    page.goto("http://test/")
+    yield page
+    page.close()
+
+
+def shown(page):
+    page.evaluate("document.getElementById('accordion').style.display = 'block'")
+
+
+READ = {"name": "a" * 32 + "-sharp", "width": 320, "height": 400, "sharpened": True}
+
+
+def test_the_last_image_is_asked_for_once_seen_and_follows_the_page(last):
+    last.evaluate("updates.forEach((each) => each())")
+    last.wait_for_timeout(2300)
+    assert last.asked == []  # the accordion is shut
+    shown(last)
+    words, press = last.locator(".mc-moss-ref-last-words"), last.locator(".mc-moss-ref-last-open")
+    sync_api.expect(words).to_contain_text("shows here after your first picture")
+    sync_api.expect(press).to_be_hidden()
+    # A generation: the page changes again and again, and it is asked for once in a while.
+    last.last = READ
+    last.evaluate("for (let at = 0; at < 20; at++) updates.forEach((each) => each())")
+    sync_api.expect(words).to_have_text("Sharpened, then resized to 320 x 400. Press it for full screen.")
+    sync_api.expect(press).to_be_visible()
+    assert last.asked == ["/last", "/last", "/picture/" + READ["name"]]
+    # The same one again is not fetched, or drawn, again: a page changed at every look would
+    # be looked at for ever (Forge's after-update).
+    last.evaluate("new MutationObserver((all) => { window.changed = all.length; }).observe("
+                  "document.querySelector('.mc-moss-ref-last'), {childList: true, subtree: true, attributes: true})")
+    last.evaluate("updates.forEach((each) => each())")
+    last.wait_for_timeout(2300)
+    assert last.asked[3:] == ["/last"] and last.evaluate("window.changed") is None
+    last.last = dict(READ, name="b" * 32 + "-plain", sharpened=False)
+    last.evaluate("updates.forEach((each) => each())")
+    sync_api.expect(words).to_contain_text("Resized to 320 x 400")
+    assert last.wrong == []
+
+
+def test_a_press_shows_it_full_screen_with_a_way_out(last):
+    last.last = READ
+    shown(last)
+    press = last.locator(".mc-moss-ref-last-open")
+    sync_api.expect(press).to_be_visible()
+    last.wait_for_function("document.querySelector('.mc-moss-ref-last-open img').naturalWidth === 320")
+    view = "document.querySelector('.mc-plus-viewer')"
+    outer = []
+    last.expose_function("heard", lambda key: outer.append(key))
+    last.evaluate("document.addEventListener('keydown', (event) => heard(event.key))")
+    for leave in ("cross", "escape", "twice"):
+        press.click()
+        last.wait_for_function(f"{view} && {view}.shadowRoot.querySelector('.media').naturalWidth === 320")
+        box = last.evaluate(f"(() => {{ const r = {view}.getBoundingClientRect(); return [r.width, r.height]; }})()")
+        assert box == last.evaluate("[innerWidth, innerHeight]")
+        # None of a conversation's zones over it, and the ✕ there to press.
+        assert last.evaluate(f"getComputedStyle({view}.shadowRoot.querySelector('.zones')).display") == "none"
+        cross = last.locator(".mc-plus-viewer .close")
+        sync_api.expect(cross).to_be_visible()
+        # One tap where a conversation's ✕ or ◀ would be does nothing.
+        last.mouse.click(400, 60)
+        last.wait_for_timeout(450)
+        assert last.evaluate(f"!!{view}")
+        if leave == "cross":
+            cross.click()
+        elif leave == "escape":
+            last.keyboard.press("Escape")
+        else:
+            last.mouse.dblclick(400, 300)
+        last.wait_for_function(f"!{view}")
+    assert "Escape" not in outer  # Forge's Escape stops a generation
+    assert last.wrong == []
