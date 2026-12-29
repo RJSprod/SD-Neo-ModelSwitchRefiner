@@ -41,3 +41,9 @@ wildcards/*
 # wildcards are. The folder's README is the one file of the extension's own in it.
 objects/*
 !objects/README.md
+
+# The references MOSS Ref Fast has made ready (mc_moss_ref_pictures): the user's
+# pictures, never the repository's. The folder's README is the one file of the
+# extension's own in it.
+moss_ref_pictures/*
+!moss_ref_pictures/README.md

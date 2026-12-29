@@ -2732,7 +2732,7 @@ def _forget_learn():
 # And the wildcards and objects folders, which are the user's: a test points
 # mc_wildcards.FOLDER, or the Objects folder setting, at tmp_path, and one that forgot
 # would write beside the folder's README.
-_HOST_DATA_DIRS = ("model_chain_voice", "model_chain_llm", "model_chain_lora", "wildcards", "objects")
+_HOST_DATA_DIRS = ("model_chain_voice", "model_chain_llm", "model_chain_lora", "wildcards", "objects", "moss_ref_pictures")
 
 
 def _host_data_stamp(base: Path) -> dict:

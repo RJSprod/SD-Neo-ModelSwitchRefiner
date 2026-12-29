@@ -554,6 +554,14 @@ Without the turbo LoRA it needs more steps, and CFG 4 kept the person in our own
 | **Sharpen the reference picture first** | On. Every reference is made four times as large and sharp by [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2) (Detailed; Apache-2.0, by Luca Castelli), then resized to the Reference size; one larger than that is brought down to it first. It runs on the processor, so it takes no VRAM, once a picture. Without its file the picture is resized plainly and the result says where to get it. |
 | **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
 | **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
+| **Last image** | The reference as the model last read it: sharpened, then resized. Press it to see it full screen: the wheel zooms, a drag moves it, and ✕, Escape or a double click leaves. |
+
+**Each reference is made ready once.** The sharpened, resized picture is kept in the extension's
+own `moss_ref_pictures` folder, 2 to 3 MB each at 1 megapixel, and read back whenever the same
+picture is wanted at the same size with the same sharpening, after a restart too. Another size,
+or sharpening turned off, makes and keeps another. Nothing there is deleted for you: delete any
+of them, or all, whenever you like. Updates never touch them, and where the WebUI asks for a
+login they are shown only to whoever is signed in.
 
 **To edit a picture instead** -- keep the shot and change one thing in it -- turn MOSS Ref Fast
 **off**: while it is on, ImageStitch's picture is its own and Forge's edit mode never sees it.

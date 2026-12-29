@@ -1902,6 +1902,9 @@
             : (this.cards ? () => this.cards.mediaList() : null);
         this.load = from && typeof from.load === "function" ? from.load
             : (this.cards ? (url) => this.cards.store().picture(url) : null);
+        // One picture with nothing of a conversation's to do to it (MOSS Ref Fast's Last
+        // image): no zones over it, and the ✕ shows.
+        this.alone = !!(from && from.alone);
         this.first = {kind: this.video ? "video" : "image", url: (from && from.url) || "", opened: true};
         this.items = [this.first];
         this.at = 0;
@@ -1957,6 +1960,7 @@
         root.appendChild(style);
         const viewer = make(doc, "div", "viewer");
         viewer.setAttribute("data-bar", stored(VIEWER_BAR_KEY, "shown") === "hidden" ? "hidden" : "shown");
+        if (this.alone) viewer.setAttribute("data-alone", "");
         const stage = make(doc, "div", "stage");
         const tap = make(doc, "div", "tap");
         stage.appendChild(tap);
@@ -2563,7 +2567,7 @@
      *  its preview, over the whole view: the top half in thirds, the bottom in halves. */
     Viewer.prototype.zoneAt = function (x, y) {
         const nodes = this.nodes;
-        if (this.video || this.closed || !nodes.zones) return "";
+        if (this.video || this.alone || this.closed || !nodes.zones) return "";
         const area = nodes.viewer.getBoundingClientRect();
         if (x < area.left || x >= area.right || y < area.top || y >= area.bottom) return "";
         const width = area.right - area.left;
@@ -2969,7 +2973,8 @@
      *  its address, to move from it through the conversation's others; or `{list, load,
      *  url}`, the Gallery's -- what it moves through (`[{kind, url}]`), how one is
      *  fetched, and its address. `kind`, "video" or "image", when `media` is a video's
-     *  first frame. Without, it alone. */
+     *  first frame. `alone`: a picture of no conversation, with a ✕ and no zones.
+     *  Without, it alone. */
     function openViewer(media, from) {
         if (!media || (media.tagName !== "IMG" && media.tagName !== "VIDEO")) return null;
         if (viewing && !viewing.closed) viewing.close();
@@ -9515,10 +9520,10 @@
         // The corner's count lets a tap through to the zone under it.
         ".corner { pointer-events: none; }",
         ".corner > * { pointer-events: auto; }",
-        ".viewer[data-kind=\"image\"] .move, .viewer[data-kind=\"image\"] .close { display: none; }",
+        ".viewer[data-kind=\"image\"] .move, .viewer[data-kind=\"image\"]:not([data-alone]) .close { display: none; }",
         ".zones { position: absolute; inset: 0; z-index: 1; display: grid; grid-template-columns: repeat(6, 1fr);",
         "  grid-template-rows: 1fr 1fr; pointer-events: none; }",
-        ".viewer:not([data-kind=\"image\"]) .zones { display: none; }",
+        ".viewer:not([data-kind=\"image\"]) .zones, .viewer[data-alone] .zones { display: none; }",
         ".z-tl { grid-column: 1 / 3; grid-row: 1; }",
         ".z-tm { grid-column: 3 / 5; grid-row: 1; }",
         ".z-tr { grid-column: 5 / 7; grid-row: 1; }",

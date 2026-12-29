@@ -52,6 +52,7 @@ import struct
 import threading
 from collections import OrderedDict
 
+import mc_moss_ref_pictures
 import mc_moss_ref_upscale
 
 logger = logging.getLogger("model_chain")
@@ -300,8 +301,8 @@ UNSHARPENED = ("The reference picture was not sharpened. The file that does it c
                "Settings, Model Chain: MOSS Ref Fast.")
 
 
-def fitted(picture, megapixels: float, sharpen: bool = False):
-    """``picture`` at :func:`reference_size`: scaled to cover it and cut at the middle,
+def fitted(picture, megapixels: float, sharpen: bool = False) -> tuple:
+    """``picture`` at :func:`reference_size`, and whether it was sharpened: scaled to cover it and cut at the middle,
     anything see-through on white. With ``sharpen`` every picture, whatever its size, is made
     four times as large and sharp on the way (:mod:`mc_moss_ref_upscale`): "I want it to always
     run a pass on the input image and size down if it has to". One larger than it is read at is
@@ -317,14 +318,36 @@ def fitted(picture, megapixels: float, sharpen: bool = False):
     across, down = reference_size(width, height, megapixels)
     scale = max(across / width, down / height)
     wide, tall = max(across, math.ceil(width * scale)), max(down, math.ceil(height * scale))
+    sharpened = False
     if sharpen:
         if scale < 1.0:
             picture = picture.resize((wide, tall), Image.LANCZOS)
-        picture = mc_moss_ref_upscale.sharpened(picture)
+        made = mc_moss_ref_upscale.sharpened(picture)
+        sharpened, picture = made is not picture, made
     if picture.size != (wide, tall):
         picture = picture.resize((wide, tall), Image.LANCZOS)
     left, top = (wide - across) // 2, (tall - down) // 2
-    return picture.crop((left, top, left + across, top + down))
+    return picture.crop((left, top, left + across, top + down)), sharpened
+
+
+def prepared(picture, source: str, megapixels: float, sharpen: bool) -> tuple:
+    """``picture`` :func:`fitted`, and the name it is kept under (:mod:`mc_moss_ref_pictures`):
+    read back when this very result was made before. ``source`` is its pixels' digest."""
+    wanted = reference_size(*picture.size, megapixels)
+
+    def named(sharp: bool) -> str:
+        return mc_moss_ref_pictures.name_of(source, picture.size, wanted, mc_moss_ref_upscale.SHA256 if sharp else "")
+
+    name = named(sharpen)
+    made = mc_moss_ref_pictures.read(name, wanted)
+    if made is not None:
+        logger.info("Model Chain: MOSS Ref Fast had this reference ready from before, at %dx%d", *wanted)
+        mc_moss_ref_pictures.keep(name, made)
+        return made, name
+    made, sharpened = fitted(picture, megapixels, sharpen)
+    name = named(sharpened)
+    mc_moss_ref_pictures.keep(name, made, again=True)
+    return made, name
 
 
 def take_picture(p):
@@ -361,19 +384,25 @@ def take_picture(p):
 
 def _latent(engine, picture, megapixels: float, sharpen: bool = False):
     """``picture`` as MOSS-Image's own latent, in system RAM; the last few are kept, so a
-    second generation from one picture needs no VAE and no sharpening."""
+    second generation from one picture needs no VAE. The picture it was made from is kept on
+    disk (:func:`prepared`)."""
     import numpy as np
     import torch
 
     given = np.asarray(picture.convert("RGBA"), dtype=np.uint8)
     sharpen = bool(sharpen and mc_moss_ref_upscale.ready())
-    key = (hashlib.sha256(given.tobytes()).hexdigest(), picture.size,
-           reference_size(*picture.size, megapixels), sharpen, _vae_key())
+    source = hashlib.sha256(given.tobytes()).hexdigest()
+    key = (source, picture.size, reference_size(*picture.size, megapixels), sharpen, _vae_key())
     with _lock:
-        if key in _latents:
+        held = _latents.get(key)
+        if held is not None:
             _latents.move_to_end(key)
-            return _latents[key]
-    pixels = np.asarray(fitted(picture, megapixels, sharpen), dtype=np.uint8)
+    if held is not None:
+        latent, made, name = held
+        mc_moss_ref_pictures.keep(name, made)
+        return latent
+    made, name = prepared(picture, source, megapixels, sharpen)
+    pixels = np.asarray(made, dtype=np.uint8)
     tensor = torch.from_numpy(pixels.astype(np.float32) / 255.0).unsqueeze(0)
     vae = engine.forge_objects.vae
     with torch.inference_mode():
@@ -382,7 +411,7 @@ def _latent(engine, picture, megapixels: float, sharpen: bool = False):
         latent = latent.squeeze(2)
     latent = latent.detach().float().cpu().clone()
     with _lock:
-        _latents[key] = latent
+        _latents[key] = (latent, made, name)
         while len(_latents) > MAX_LATENTS:
             _latents.popitem(last=False)
     return latent

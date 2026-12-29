@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import struct
 import sys
 import threading
@@ -17,6 +18,7 @@ import pytest
 from PIL import Image
 
 import mc_moss_ref as ref
+import mc_moss_ref_pictures as kept
 import mc_moss_ref_setup as setup
 import mc_moss_ref_upscale as upscale
 import mc_plus
@@ -89,7 +91,7 @@ class TestThePicture:
         ((400, 400), 1.0, (1024, 1024)), ((300, 200), 0.5, (880, 576)), ((768, 1024), 1.0, (880, 1168))])
     def test_it_is_read_in_its_own_shape_a_small_one_enlarged(self, size, most, wanted):
         assert ref.reference_size(*size, most) == wanted
-        assert ref.fitted(Image.new("RGB", size, "red"), most).size == wanted
+        assert ref.fitted(Image.new("RGB", size, "red"), most)[0].size == wanted
 
     def test_every_one_is_sharpened_and_then_resized(self, monkeypatch):
         given = []
@@ -101,9 +103,10 @@ class TestThePicture:
         monkeypatch.setattr(upscale, "sharpened", four_times)
         # A larger one is brought down to the size it is read at first: never 4 times 12 megapixels.
         for size, handed_ in (((400, 300), (400, 300)), ((1024, 1024), (1024, 1024)), ((4000, 3000), (1174, 880))):
-            assert ref.fitted(Image.new("RGB", size), 1.0, True).size == ref.reference_size(*size, 1.0)
+            made, sharpened = ref.fitted(Image.new("RGB", size), 1.0, True)
+            assert (made.size, sharpened) == (ref.reference_size(*size, 1.0), True)
             assert given.pop() == handed_
-        ref.fitted(Image.new("RGB", (400, 300)), 1.0, False)
+        assert ref.fitted(Image.new("RGB", (400, 300)), 1.0, False)[1] is False
         assert given == []
 
     def test_without_its_file_or_when_it_fails_the_picture_is_as_it_came(self, folders, monkeypatch, caplog):
@@ -129,8 +132,86 @@ class TestThePicture:
         assert upscale.REVISION in (beside / "README.md").read_text(encoding="utf-8")
 
     def test_what_is_see_through_is_white(self):
-        found = ref.fitted(Image.new("RGBA", (64, 64), (255, 0, 0, 0)), 0.5)
+        found, _ = ref.fitted(Image.new("RGBA", (64, 64), (255, 0, 0, 0)), 0.5)
         assert found.mode == "RGB" and found.getpixel((30, 30)) == (255, 255, 255)
+
+
+class TestThePicturesKept:
+    """"I want to have any images that have been resized stored so that they can be recalled
+    later, so that they don't have to get resized the same way again" (2026-12-29)."""
+
+    @pytest.fixture(autouse=True)
+    def folder(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(kept, "FOLDER", tmp_path / "kept")
+        self.made = []
+
+        def sharpened(picture):
+            self.made.append(picture.size)
+            return picture.resize((picture.width * 4, picture.height * 4))
+
+        monkeypatch.setattr(upscale, "sharpened", sharpened)
+        return tmp_path / "kept"
+
+    def files(self, folder):
+        return sorted(each.name for each in folder.iterdir())
+
+    def test_the_same_result_is_read_back_and_another_size_is_made(self, folder):
+        picture = Image.effect_noise((200, 300), 60).convert("RGB")
+        first, name = ref.prepared(picture, "a", 1.0, True)
+        again, same = ref.prepared(picture, "a", 1.0, True)
+        assert (first.tobytes(), first.size, name) == (again.tobytes(), again.size, same)
+        assert len(self.made) == 1 and self.files(folder) == [f"{name}.png"]
+        names = {name}
+        for source, size, sharpen in (("a", 0.5, True), ("b", 1.0, True), ("a", 1.0, False)):
+            names.add(ref.prepared(picture, source, size, sharpen)[1])
+        assert len(names) == 4 and len(self.made) == 3 and len(self.files(folder)) == 4
+
+    def test_the_last_one_is_the_one_last_used_even_from_the_store(self, folder):
+        assert kept.last() is None
+        first = ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, True)[1]
+        second = ref.prepared(Image.new("RGB", (64, 32)), "b", 0.5, False)[1]
+        for at, name in enumerate((first, second)):
+            os.utime(folder / f"{name}.png", (1000 + at, 1000 + at))
+        (folder / "holiday.png").write_bytes(b"somebody's own")
+        across, down = ref.reference_size(64, 32, 0.5)
+        assert kept.last() == {"name": second, "width": across, "height": down, "sharpened": False}
+        ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, True)
+        assert kept.last() == {"name": first, "width": 720, "height": 720, "sharpened": True}
+
+    def test_one_that_could_not_be_sharpened_is_not_kept_as_if_it_were(self, monkeypatch):
+        monkeypatch.setattr(upscale, "sharpened", lambda picture: picture)
+        name = ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, True)[1]
+        assert name == ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, False)[1]
+        assert kept.last()["sharpened"] is False
+
+    def test_a_broken_file_is_made_again(self, folder):
+        name = ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, True)[1]
+        (folder / f"{name}.png").write_bytes(b"cut short")
+        assert ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, True)[0].size == (720, 720)
+        assert len(self.made) == 2 and kept.read(name, (720, 720)) is not None
+
+    def test_a_folder_that_cannot_be_written_costs_only_the_keeping(self, tmp_path, monkeypatch, caplog):
+        (tmp_path / "file").write_text("")
+        monkeypatch.setattr(kept, "FOLDER", tmp_path / "file" / "under")
+        with caplog.at_level(logging.WARNING, logger="model_chain"):
+            assert ref.prepared(Image.new("RGB", (64, 64)), "a", 0.5, True)[0].size == (720, 720)
+        assert "could not keep" in caplog.text and str(tmp_path) not in caplog.text
+
+    def test_what_is_held_in_memory_is_kept_again_once_its_file_is_deleted(self, folder, monkeypatch):
+        torch = pytest.importorskip("torch")
+        monkeypatch.setattr(upscale, "ready", lambda: True)
+        stage = types.SimpleNamespace(process_in=lambda x: x)
+        encoded = []
+        vae = types.SimpleNamespace(first_stage_model=stage, encode=lambda x: encoded.append(1) or torch.zeros(1, 4, 2, 2))
+        engine = types.SimpleNamespace(forge_objects=types.SimpleNamespace(vae=vae))
+        try:
+            ref._latent(engine, Image.new("RGB", (64, 64)), 0.5, True)
+            held = self.files(folder)
+            (folder / held[0]).unlink()
+            ref._latent(engine, Image.new("RGB", (64, 64)), 0.5, True)
+        finally:
+            ref.forget()
+        assert self.files(folder) == held and len(self.made) == len(encoded) == 1
 
 
 class Stitch:
@@ -439,6 +520,33 @@ class TestTheDownload:
         assert client.post(setup.PREFIX + "/cancel").status_code == 403
         answer = client.post(setup.PREFIX + "/cancel", headers={"origin": "http://testserver"})
         assert answer.status_code == 200 and answer.json()["state"] == "idle"
+
+
+    def test_the_last_image_is_served_to_whoever_is_signed_in(self, tmp_path, monkeypatch):
+        pytest.importorskip("fastapi")
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        monkeypatch.setattr(kept, "FOLDER", tmp_path)
+        app = FastAPI()
+        setup.install(None, app)
+        client = TestClient(app)
+        assert client.get(setup.PREFIX + "/last").json() == {"ok": True, "last": None}
+        name = kept.name_of("a", (1, 1), (32, 16), "x")
+        kept.keep(name, Image.new("RGB", (32, 16)))
+        (tmp_path / "holiday.png").write_bytes(b"somebody's own")
+        assert client.get(setup.PREFIX + "/last").json()["last"]["name"] == name
+        picture = client.get(f"{setup.PREFIX}/picture/{name}")
+        assert (picture.status_code, picture.headers["content-type"]) == (200, "image/png")
+        assert client.get(setup.PREFIX + "/picture/holiday").status_code == 404
+        # With the WebUI's own login on, a page that has not signed in is given nothing.
+        app.auth, app.cookie_id, app.tokens = {"ada": "x"}, "c", {"t": "ada"}
+        paths = [setup.PREFIX + "/last", f"{setup.PREFIX}/picture/{name}"]
+        assert [client.get(path).status_code for path in paths] == [401, 401]
+        client.cookies.set("access-token-unsecure-c", "t")
+        assert [client.get(path).status_code for path in paths] == [200, 200]
+        app.auth_dependency = lambda request: None
+        assert client.get(paths[0]).status_code == 401
 
 
 def snapshot(monkeypatch, *, on=True, stitch=False, arch="moss", tab="txt2img", references=None):

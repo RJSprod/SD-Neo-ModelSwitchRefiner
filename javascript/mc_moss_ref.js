@@ -6,6 +6,12 @@
  * Nothing is asked until the row is on screen, nothing is held open, and it asks again
  * once a second only while a download runs and the row shows. A failure is said here and
  * goes to the log through mcShown.
+ *
+ * And the accordion's Last image (2026-12-29: "I want to see the image that has been
+ * upscaled and be able to go full screen"): the reference as the model last read it, from
+ * mc_moss_ref_pictures. Asked for while it is on screen, once it is seen and after the page
+ * changed, as it does through a generation, at most every LAST_MS. A press shows it in
+ * Conversation+'s full-screen view, which has the wheel's zoom.
  */
 (function () {
     "use strict";
@@ -15,7 +21,9 @@
     const PREFIX = "/model-chain/moss-ref";
     const HOST = '[data-mc-moss-ref="settings"]';
     const DEADLINE_MS = 20000;
+    const LAST = '[data-mc-moss-ref="last"]';
     const EVERY_MS = 1000;
+    const LAST_MS = 2000;
 
     function el(tag, className, text) {
         const node = document.createElement(tag);
@@ -135,7 +143,73 @@
         }
     }
 
+    function mountLast(host) {
+        host.dataset.mcMossRefDrawn = "true";
+        host.textContent = "";
+        const box = el("div", "mc-moss-ref-last");
+        const title = el("div", "mc-moss-ref-last-title", "Last image");
+        const press = el("button", "mc-moss-ref-last-open");
+        press.type = "button";
+        press.title = "Show it full screen";
+        press.setAttribute("aria-label", "Show the last image full screen");
+        const picture = el("img");
+        picture.alt = "The reference picture as the model last read it";
+        press.appendChild(picture);
+        const words = el("div", "mc-moss-ref-last-words");
+        box.appendChild(title);
+        box.appendChild(press);
+        box.appendChild(words);
+        host.appendChild(box);
+        press.hidden = true;
+        let shown = null;
+        let asking = false;
+
+        function paint(found) {
+            // Unreached, or signed out: what shows stays.
+            if (!found.ok) { return; }
+            const last = found.last || null;
+            const name = last ? last.name : "";
+            if (name === shown) { return; }
+            shown = name;
+            press.hidden = !last;
+            if (last) {
+                picture.src = PREFIX + "/picture/" + encodeURIComponent(name);
+                words.textContent = (last.sharpened ? "Sharpened, then resized to " : "Resized to ")
+                    + last.width + " x " + last.height + ". Press it for full screen.";
+            } else {
+                picture.removeAttribute("src");
+                words.textContent = "The reference as the model reads it shows here after your first picture.";
+            }
+        }
+
+        // Every change of the page asks in LAST_MS, so the last of a burst is never missed.
+        function soon(wait) {
+            if (asking) { return; }
+            asking = true;
+            setTimeout(function () {
+                asking = false;
+                if (host.isConnected && host.offsetParent) { ask("/last").then(paint); }
+            }, wait);
+        }
+        host.mcMossRefLook = function () { if (host.offsetParent) { soon(LAST_MS); } };
+        press.addEventListener("click", function () {
+            const plus = window.forgeAssistant && window.forgeAssistant.plus;
+            if (plus && typeof plus.fullScreen === "function") { plus.fullScreen(picture, {alone: true}); }
+        });
+        if (typeof IntersectionObserver === "function") {
+            new IntersectionObserver(function (seen) {
+                if (seen.some(function (each) { return each.isIntersecting; })) { soon(0); }
+            }).observe(host);
+        } else {
+            soon(0);
+        }
+    }
+
     function scan() {
+        document.querySelectorAll(LAST).forEach(function (host) {
+            if (host.dataset.mcMossRefDrawn !== "true") { mountLast(host); }
+            else if (host.mcMossRefLook) { host.mcMossRefLook(); }
+        });
         document.querySelectorAll(HOST).forEach(function (host) {
             if (host.dataset.mcMossRefDrawn !== "true") { mount(host); }
         });

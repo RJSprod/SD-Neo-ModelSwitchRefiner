@@ -233,7 +233,7 @@ A MOSS Ref macro makes a new picture of the character in one reference picture. 
 - A macro made before 2026-12-22 keeps its older prompt text. **Use system default** in its editor brings this one.
 - MOSS-Image's Reference Method on the Settings page has no part in it.
 - The macro keeps the accordion's settings: the adapter, its influence, the size and the rest.
-- The picture is sharpened, then resized up or down to the size chosen in the accordion, before it is read. A clear, bright picture facing the camera keeps the face best. If the face is not kept, take the snapshot again with **Adapter influence** at 0.4.
+- The picture is sharpened, then resized up or down to the size chosen in the accordion, before it is read. A clear, bright picture facing the camera keeps the face best. If the face is not kept, take the snapshot again with **Adapter influence** at 0.4. The accordion's **Last image** shows the picture as the model last read it, and a press on it shows it full screen. Each one is kept, so the same picture at the same size is made ready only once.
 - **Retake snapshot** needs the accordion on again:
 
 > @<NAME> makes <KIND>, and with MOSS Ref Fast <STATE> the tab makes something else. Turn it <STATE>, or save the snapshot as a new macro.
