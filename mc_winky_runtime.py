@@ -73,7 +73,8 @@ def _environment(kind: str, uuid: str) -> dict:
     environ = dict(os.environ)
     for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HUGGINGFACE_TOKEN"):
         environ.pop(name, None)
-    environ.update(CUDA_VISIBLE_DEVICES=uuid, PYTHONIOENCODING="utf-8", PYTHONNOUSERSITE="1")
+    # Its packages are found as Forge's are, a user's own folder of them included.
+    environ.update(CUDA_VISIBLE_DEVICES=uuid, PYTHONIOENCODING="utf-8")
     return environ
 
 

@@ -12,10 +12,10 @@ perform the upscale."
 * **It is called** as a macro is (``<macro name="upscale" picture="@image.2"/>``), so its
   picture has a card, a number, a place in the Gallery and full screen like any other. It is
   none of your macros: nothing lists it, and :func:`record` is what stands for it.
-* **It runs** WinkyUpscaler 2 (:mod:`mc_moss_ref_upscale`) on whatever device is free, in the one line
-  every upscale waits in (:mod:`mc_winky_queue`), so no picture or reply waits for it. A picture over :data:`MOST` pixels is brought down to
-  that first, so none comes back larger than 16 megapixels; a smaller one is not enlarged
-  before, which would only soften it.
+* **It runs** WinkyUpscaler 2 (:mod:`mc_moss_ref_upscale`) on whatever device is free, in the
+  one line every upscale waits in (:mod:`mc_winky_queue`), so no picture or reply waits for it.
+  A picture over :data:`MOST` pixels is brought down to that first, so none comes back larger
+  than 16 megapixels; a smaller one is not enlarged before, which would only soften it.
 
 Nothing here logs a picture's name or a word of yours.
 """

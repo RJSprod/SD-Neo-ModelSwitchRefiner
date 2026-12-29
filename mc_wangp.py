@@ -1303,8 +1303,9 @@ def _our_cards() -> list:
 
 
 def _off_card(card: int) -> int:
-    """What the upscaler's process holds on ``card``, and what servers of ours placed off ``card`` still hold on it (their CUDA context and
-    the buffers llama.cpp keeps there), from each server's ``off_card_bytes``."""
+    """What servers of ours placed off ``card`` still hold on it (their CUDA context and
+    the buffers llama.cpp keeps there), from each server's ``off_card_bytes``, and what the
+    upscaler's process holds there."""
     try:
         servers = list(mc_broker._reclaimer(mc_broker.FAMILY_LLM).running())
     except Exception:
