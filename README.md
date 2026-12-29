@@ -549,8 +549,8 @@ Without the turbo LoRA it needs more steps, and CFG 4 kept the person in our own
 | Control | What it does |
 | --- | --- |
 | **Adapter** | The file. ↻ lists them again. |
-| **Reference strength** | 1 is the author's. 0 is the model alone. |
-| **Reference size (megapixels)** | The most the picture is read at: 1, as in the author's newest samples. Smaller takes less VRAM: about 2 GB at 1, 1 GB at 0.5. |
+| **Adapter influence** | How hard the adapter steers the new picture (the author's *strength*), not how much of the reference is read: that is always all of it. 1 is the author's. If the face is not kept, try 0.4; near 0 can lose the person. |
+| **Reference size (megapixels)** | The size the picture is read at, its shape kept, a larger one reduced and a smaller one enlarged: 1, as in the author's newest samples. Smaller takes less VRAM: about 2 GB at 1, 1 GB at 0.5. |
 | **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
 | **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
 
@@ -566,6 +566,9 @@ the face changed, or, with the newest adapter, a new pose somewhere else. Write 
 face, hair and clothes out: `solo, full body, sitting on a skateboard, leaning forward, playful
 grin, looking at viewer, sunlit skatepark, bright daylight`
 ([docs/31 §8](docs/31-moss-ref-fast.md) shows what each kind of prompt gave).
+
+**Use a clear picture of the face.** Bright, facing the camera and not a small part of the
+frame holds a person best: from a dark one looking away the model has to guess the rest.
 
 The reference is read once a generation and looked at in every step, Hires fix's included, not
 by a Stage 2. ImageStitch is switched off for that generation, so Forge does not also read the

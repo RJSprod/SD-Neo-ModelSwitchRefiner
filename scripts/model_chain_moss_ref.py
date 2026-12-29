@@ -1,7 +1,7 @@
 """MOSS Ref Fast's accordion on Txt2Img, and its place in a generation.
 
-The work is :mod:`mc_moss_ref`'s. Here are the controls -- an adapter, how strongly the
-reference is followed, the size it is read at, how much of the run reads it, and whether
+The work is :mod:`mc_moss_ref`'s. Here are the controls -- an adapter, how hard it
+steers the new picture, the size it is read at, how much of the run reads it, and whether
 the negative prompt reads it too -- and Forge's three hooks. The reference itself is
 ImageStitch's picture, in ImageStitch's own accordion.
 
@@ -47,7 +47,8 @@ class ScriptModelChainMossRef(scripts.Script):
     def ui(self, is_img2img):
         names = _names()
         with InputAccordion(False, label=self.title(), elem_id=mc_moss_ref.ACCORDION_ID) as enabled:
-            gr.HTML("Keeps the character of ImageStitch's first picture. MOSS-Image only.")
+            gr.HTML("Keeps the character of ImageStitch's first picture, which is always read in "
+                    "full. MOSS-Image only.")
             with gr.Row():
                 adapter = gr.Dropdown(
                     label="Adapter", choices=names, value=names[0] if names else "",
@@ -55,7 +56,8 @@ class ScriptModelChainMossRef(scripts.Script):
                 refresh = ToolButton(value=refresh_symbol, elem_id="mc-moss-ref-refresh",
                                      tooltip="MOSS Ref Fast's adapters: refresh")
             strength = gr.Slider(
-                label="Reference strength", minimum=0.0, maximum=2.0, step=0.05,
+                label="Adapter influence", info="Try 0.4 if the face is not kept. Very low can lose the person.",
+                minimum=0.0, maximum=2.0, step=0.05,
                 value=mc_moss_ref.STRENGTH, elem_id="mc-moss-ref-strength")
             size = gr.Slider(
                 label="Reference size (megapixels)", minimum=0.15, maximum=1.5, step=0.05,
@@ -69,7 +71,8 @@ class ScriptModelChainMossRef(scripts.Script):
 
         # Forge writes a control's first value into its UI config and puts that back at every
         # start, so a newer adapter, or the size that suits it, would never be the one shown.
-        adapter.do_not_save_to_config = size.do_not_save_to_config = True
+        for control in (adapter, strength, size):
+            control.do_not_save_to_config = True
 
         def listed(now):
             found = _names()

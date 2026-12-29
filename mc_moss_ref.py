@@ -283,12 +283,14 @@ def forget() -> None:
 
 
 def reference_size(width: int, height: int, megapixels: float) -> tuple:
-    """The size a reference is read at: its own shape, never enlarged, at most
-    ``megapixels``, each side whole tokens."""
-    most = int(round(float(megapixels) * 1024 * 1024))
-    scale = min(1.0, math.sqrt(most / max(1, width * height)))
-    return (max(TOKEN, int(width * scale) // TOKEN * TOKEN),
-            max(TOKEN, int(height * scale) // TOKEN * TOKEN))
+    """The size a reference is read at: its own shape at ``megapixels``, each side whole
+    tokens. A smaller one is enlarged to it: a 400 x 400 snapshot is 625 tokens beside the
+    3,072 of a 768 x 1024 picture, too few to hold its person against the adapter's own idea
+    of one (docs/31 §10). The author's node leaves a small one small."""
+    wanted = int(round(float(megapixels) * 1024 * 1024))
+    scale = math.sqrt(wanted / max(1, width * height))
+    return (max(TOKEN, int(width * scale + 1e-6) // TOKEN * TOKEN),
+            max(TOKEN, int(height * scale + 1e-6) // TOKEN * TOKEN))
 
 
 def fitted(picture, megapixels: float):
@@ -572,7 +574,7 @@ class Session:
         marks = list(call.get("cond_or_uncond") or [0])
         reads = [self.negative or mark == 0 for mark in marks]
         sigma = float(call["timestep"].flatten()[0])
-        if self.strength == 0.0 or sigma < until or not any(reads):
+        if sigma < until or not any(reads):
             return call
         moss = _moss()
         x, c = call["input"], dict(call["c"])

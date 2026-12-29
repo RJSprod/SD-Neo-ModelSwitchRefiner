@@ -85,8 +85,8 @@ class TestTheAdapters:
 class TestThePicture:
     @pytest.mark.parametrize("size, most, wanted", [
         ((1024, 1024), 0.5, (720, 720)), ((2000, 1000), 0.5, (1024, 512)),
-        ((300, 200), 0.5, (288, 192)), ((8, 3000), 0.5, (16, 3000 // 16 * 16))])
-    def test_it_is_read_in_its_own_shape_never_enlarged(self, size, most, wanted):
+        ((400, 400), 1.0, (1024, 1024)), ((300, 200), 0.5, (880, 576)), ((768, 1024), 1.0, (880, 1168))])
+    def test_it_is_read_in_its_own_shape_a_small_one_enlarged(self, size, most, wanted):
         assert ref.reference_size(*size, most) == wanted
         assert ref.fitted(Image.new("RGB", size, "red"), most).size == wanted
 
@@ -223,6 +223,23 @@ class TestAGeneration:
         assert self.begin(generation()).refusal == (
             "MOSS Ref Fast could not read the reference picture (OSError). model_chain.log has the details.")
 
+    def test_an_influence_of_zero_still_reads_the_picture(self, monkeypatch):
+        """"at 0 I get an anime result": 0 was the switch turned off, 0.05 the whole picture."""
+        read = []
+
+        def ready(self, *a):
+            read.append(self.strength)
+            raise ref.Refused("read")
+
+        monkeypatch.setattr(ref, "_moss", lambda: None)
+        monkeypatch.setattr(ref.Session, "_ready", ready)
+        call = {"input": types.SimpleNamespace(device="cpu"), "timestep": Number(0.7), "c": {}}
+        for strength in (0.0, 0.05):
+            with pytest.raises(ref.Refused):
+                ref.Session(strength=strength)._call(None, call, 0.0)
+        assert read == [0.0, 0.05]
+        assert ref.Session(strength=0.0)._call(None, {**call, "cond_or_uncond": [1]}, 0.0)["c"] == {}
+
     def test_a_refusal_is_raised_by_the_first_model_call(self):
         class Unet:
             model_options: dict = {}
@@ -245,6 +262,11 @@ class TestAGeneration:
         assert first._kept is None
 
 
+class Number(float):
+    def flatten(self):
+        return [float(self)]
+
+
 class TestTheScript:
     def test_it_is_txt2imgs_and_its_controls_are_pasted_from_a_picture(self, folders, host):
         import model_chain_moss_ref as script
@@ -254,8 +276,9 @@ class TestTheScript:
         controls = made_.ui(False)
         assert [control.elem_id for control in controls][:2] == [ref.ACCORDION_ID, ref.ADAPTER_ID]
         assert (controls[0].value, controls[2].value, controls[3].value, controls[4].value) == (False, 1.0, 1.0, 1.0)
-        # Forge keeps no first value of these two, so a newer adapter's reach an older install.
-        assert controls[1].do_not_save_to_config is True and controls[3].do_not_save_to_config is True
+        # Forge keeps no first value of these, so a better one reaches an older install.
+        assert all(controls[at].do_not_save_to_config is True for at in (1, 2, 3))
+        assert controls[2].label == "Adapter influence"
         fields = dict((id(control), name) for control, name in made_.infotext_fields)
         switch = fields[id(controls[0])]
         assert switch({"MOSS Ref adapter": "a"}) is True and switch({}) is False
