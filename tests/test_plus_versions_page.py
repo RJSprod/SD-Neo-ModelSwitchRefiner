@@ -421,7 +421,7 @@ def test_a_double_tap_shows_a_picture_full_screen_and_its_back_zone_leaves(page)
     page.wait_for_timeout(400)
     assert page.evaluate(VIEWER) is None
     double_tap(page, spot["x"], spot["y"])
-    page.wait_for_function(f"!!{VIEWER} && document.fullscreenElement === {VIEWER}")
+    page.wait_for_function(f"!!{VIEWER} && !document.fullscreenElement")
     found = page.evaluate(f"""() => {{ const root = {VIEWER}.shadowRoot;
         return {{kind: root.querySelector('.viewer').dataset.kind,
                 src: root.querySelector('.media').getAttribute('src'),
@@ -435,7 +435,7 @@ def test_a_double_tap_shows_a_picture_full_screen_and_its_back_zone_leaves(page)
     # And a double tap anywhere over it leaves too.
     spot = centre_of(page, ".job-frame")
     double_tap(page, spot["x"], spot["y"])
-    page.wait_for_function(f"!!{VIEWER} && document.fullscreenElement === {VIEWER}")
+    page.wait_for_function(f"!!{VIEWER} && !document.fullscreenElement")
     page.wait_for_timeout(400)
     x, y = viewer_centre(page)
     double_tap(page, x, y)
@@ -444,7 +444,7 @@ def test_a_double_tap_shows_a_picture_full_screen_and_its_back_zone_leaves(page)
 
 def test_leaving_the_view_keeps_the_pages_own_full_screen(page):
     """The Forge Assistant's focus mode makes the whole page full screen: the view
-    stacks on it, and leaves only its own."""
+    covers it, asks for none of its own, and leaves the page's."""
     page.evaluate("""() => { const press = document.createElement('button'); press.id = 'whole';
         press.textContent = 'Whole page'; press.style.cssText = 'position: fixed; left: 0; bottom: 0;';
         press.addEventListener('click', () => document.documentElement.requestFullscreen());
@@ -455,7 +455,9 @@ def test_leaving_the_view_keeps_the_pages_own_full_screen(page):
     page.wait_for_function("!!$('.job-out img[src]')")
     spot = centre_of(page, ".job-frame")
     double_tap(page, spot["x"], spot["y"])
-    page.wait_for_function(f"!!{VIEWER} && document.fullscreenElement === {VIEWER}")
+    page.wait_for_function(f"!!{VIEWER}")
+    assert page.evaluate("document.fullscreenElement === document.documentElement")
+    assert page.evaluate(f"{VIEWER}.shadowRoot.querySelector('.whole').hidden") is True
     # Over a picture the ✕ gives way to the zones' ✕ Back (docs/28 §91.5).
     close = zone_centre(page, "tm")
     page.mouse.click(close["x"], close["y"])
@@ -652,7 +654,7 @@ def test_a_double_tap_shows_a_video_full_screen_playing_and_a_tap_pauses_it(page
     with_a_video(page)
     spot = centre_of(page, ".job-tap")
     double_tap(page, spot["x"], spot["y"])
-    page.wait_for_function(f"!!{VIEWER} && document.fullscreenElement === {VIEWER}")
+    page.wait_for_function(f"!!{VIEWER} && !document.fullscreenElement")
     page.wait_for_function(f"!{VIEWER}.shadowRoot.querySelector('.media').paused")
     # The card's waits while it plays here.
     assert page.evaluate("$('.job-out video').paused") is True

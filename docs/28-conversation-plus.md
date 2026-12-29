@@ -7740,3 +7740,45 @@ That this is what took the user's five seconds is an inference: the line below w
 
 Checks: `tests/test_plus_pictures_near_page.py`, `tests/test_screen_copy.py`,
 `tests/test_assistant_journal.py`. Not run on the user's machine or line, or on Windows.
+
+## 130. Full screen shows the picture before it asks the browser for anything (2026-12-29)
+
+> "not working, its still very slow"
+
+With §129's line in their log: four openings of one picture, 3.1 to 3.6 s each, *0.0 s behind other
+pictures, 0.0 s for the server to answer, 0.0 s to download 76 KB* and all the rest *in the page
+itself*. The picture had been in the page's memory all along, as §129 meant it to be; the model was
+loading for two of the four and idle for the others, which took as long. So §127 to §129 had each
+shortened something that was not the wait.
+
+The page's part was not reproduced. A copy of the user's page -- a captured Gradio 4.40 page made
+50,000 elements large, Forge Neo's stylesheet and every script of its, this extension's whole
+stylesheet and all its scripts, a thread of 120 messages -- opens in 30 ms in Chromium, 120 ms with its
+processor slowed six times, and 13 to 21 ms in a Gecko build. Nothing in the view waits on a timer or a
+request. What is left between the press and the picture that depends on the machine is the browser's
+full screen, which `open` asked for *before* it put the picture in: a change of the window, of the
+display's mode or of a remote session's, during which a browser may draw nothing. That it is what took
+the three seconds is an inference, and the user then found the rest of it: **LibreWolf is fast on the
+same machine, their own Neo Browser is slow** (Electron 45 on Windows, RJSprod/Neo-Browser). There a
+page's full screen resizes the whole application window (`enter-full-screen` -> `layout`; Electron's
+`disableHtmlFullscreenWindowResize` is off), on the card `force_high_performance_gpu` picks, which may
+be the one a language model fills. The same app on Linux with software drawing opens the old view in
+9 to 61 ms and this one in 7 to 34 ms, so the wait is Windows' or the card's. It is no longer in the
+way either way:
+
+* **The view covers the window and the picture is put in at once** (`Viewer.open`). Nothing is asked
+  of the browser, and the page under it is not touched: `restPage` (§126) runs only as the browser's
+  full screen is asked for, which is what it was for.
+* **⛶** in the corner (`pressWhole`, `paintWhole`) asks for the browser's full screen and gives it
+  back with the view still there (`staying`). The choice is this browser's (`plus-viewer-whole`); on,
+  it is asked for two frames after the picture is in, so the picture is seen first however long it
+  takes. Refused, the page is woken again (`wakeNow`).
+* **Over focus mode's full screen** nothing is asked and ⛶ is not drawn (`canWhole`): the page has
+  the screen already. The browser's Escape there ends the page's, and the view with it (`over`).
+* **The log's line gives the page's part in its steps**: before it heard the press, making the view,
+  and the longest the browser drew nothing (`watchFrames`). If an opening is still slow, one of the
+  three says which.
+
+Checks: `tests/test_plus_whole_screen_page.py`; `tests/test_plus_versions_page.py` and
+`tests/test_plus_fast_switch_page.py` translated to a view in the window. Not run on the user's
+machine, on Windows, over a remote session, or on a phone.

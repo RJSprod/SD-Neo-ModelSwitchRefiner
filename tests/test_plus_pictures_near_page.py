@@ -484,8 +484,10 @@ def test_an_opening_that_took_long_is_said_with_where_the_time_went(room):
     room.evaluate("going[asked.find((one) => /j2.*view/.test(one))].end(0.4)")
     room.wait_for_function("window.said.length === 1")
     said = room.evaluate("window.said[0]")
-    assert set(said) == {"kind", "total", "line", "server", "made", "download", "kb", "page"}
+    assert set(said) == {"kind", "total", "line", "server", "made", "download", "kb", "page",
+                         "heard", "made_view", "pause"}
     assert said["kind"] == "slow" and said["total"] >= 1100 and said["download"] >= 1000 and said["kb"] == 1
+    assert all(0 <= said[key] < 400 for key in ("heard", "made_view", "pause"))
     assert said["page"] == said["total"] - said["line"] - said["server"] - said["download"] < 400
     # One that was ready is nothing to say.
     room.keyboard.press("Escape")

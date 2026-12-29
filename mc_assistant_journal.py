@@ -61,11 +61,14 @@ red or amber line a page script drew, and ``slow``, a picture that took a second
 or more to open full screen, with where the time went (2026-12-29: "it all took
 about 5 seconds each to open")."""
 
-SLOW_KEYS = ("total", "page", "line", "server", "made", "download", "kb")
+SLOW_KEYS = ("total", "page", "line", "server", "made", "download", "kb",
+             "heard", "made_view", "pause")
 """What a ``slow`` entry says, each a whole number: milliseconds from the press
 until the picture was drawn, and of them the page's own work, the wait behind
 other pictures, the wait for the server's answer, the server making its copy and
-the download; and the copy's size in kilobytes."""
+the download; the copy's size in kilobytes; and of the page's own work, the time
+before it heard the press, making the view, and the longest the browser then drew
+nothing."""
 MAX_SLOW = 3_600_000
 
 SHOWN_KEYS = frozenset({"kind", "where", "level", "text", "detail"})
@@ -144,7 +147,8 @@ def slow(entry: dict) -> str:
     return (f"Model Chain: a picture took {said['total']} to open full screen: {said['line']} "
             f"behind other pictures, {said['server']} for the server to answer (its copy took "
             f"{said['made']} to make), {said['download']} to download {said['kb']} KB, "
-            f"{said['page']} in the page itself")
+            f"{said['page']} in the page itself ({said['heard']} before it heard the press, "
+            f"{said['made_view']} to make the view, then at most {said['pause']} with nothing drawn)")
 
 
 def line(entry: dict) -> str:

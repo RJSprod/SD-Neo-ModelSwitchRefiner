@@ -4167,7 +4167,7 @@ whole, and the one you tapped waited behind them. Now:
   older picture gets its copy the first time its conversation is opened. They go when it does.
 - **An opening of a second or more is said in `model_chain.log`**, once each, in numbers alone: how
   long it took, and how much of it was waiting behind other pictures, the server, the download and
-  the page.
+  the page, the page's own part in its steps.
 - **One video at a time** is loaded. Playing another turns the first back into its first frame, and
   in full screen a video shows its first frame until its file is here.
 - **A turning ring with a percentage** at the top left says how much is here: of the pictures being
@@ -6904,8 +6904,14 @@ picture is saved as `<macro>-<job>-1.png`, a video under WanGP's name, and nothi
 is ever written over another file.
 
 **Full screen.** Double tap a picture or a video -- a card's, a picture of yours, or
-a message's picture in the WanGP studio -- to see it alone, on the browser's full
-screen where it allows one, and double tap again, press ✕ or Escape to leave. It
+a message's picture in the WanGP studio -- to see it alone over the whole of the
+browser's window, and double tap again, press ✕ or Escape to leave. **⛶** in the
+corner takes the browser's own full screen too, over its tabs and address bar, or
+gives it back, and the browser remembers which (2026-12-29: "not working, its still very
+slow" -- asking the browser for it as a picture opened held the picture back for over
+three seconds; it shows first now, and by itself nothing asks). In focus mode the page
+has the whole screen already, and there is no ⛶
+([docs/28 §130](docs/28-conversation-plus.md)). It
 moves through every picture and video in the conversation on screen, in its order -- this branch
 alone, one you shared twice in both its places; the strip and the Gallery step through everything
 (2026-12-11): swipe, press ← or → (a remote's D-pad too), or press ‹ › on the

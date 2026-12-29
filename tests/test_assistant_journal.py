@@ -243,14 +243,15 @@ class TestAPictureThatTookLong:
     """2026-12-29: "it all took about 5 seconds each to open": where the time went."""
 
     SLOW = {"kind": "slow", "total": 5120, "page": 90, "line": 0, "server": 4100, "made": 3950,
-            "download": 930, "kb": 740}
+            "download": 930, "kb": 740, "heard": 20, "made_view": 10, "pause": 60}
 
     def test_its_line_says_where_the_time_went(self, lines):
         journal.record(dict(self.SLOW))
         assert [unstamped(record.getMessage()) for record in lines] == [
             "Model Chain: a picture took 5.1 s to open full screen: 0.0 s behind other pictures, "
             "4.1 s for the server to answer (its copy took 4.0 s to make), 0.9 s to download 740 KB, "
-            "0.1 s in the page itself"]
+            "0.1 s in the page itself (0.0 s before it heard the press, 0.0 s to make the view, "
+            "then at most 0.1 s with nothing drawn)"]
 
     @pytest.mark.parametrize("change", [{"kb": "cat.png"}, {"name": "cat.png"}, {"total": -1}, {"total": 1.5},
                                         {"made": True}, {"total": 10**9}])

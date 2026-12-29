@@ -1033,7 +1033,8 @@ Forge also saves every picture a Forge macro makes, as Generate does.
 - A tap, then straight away a drag down zooms in and a drag up zooms out, by the drag's length, around where it was pressed; it holds where it is let go. The tap before it presses no zone and pauses no video, and it is no double tap.
 - On a video: a tap plays or pauses, Space or K plays or pauses, M mutes, and Shift with ← or → jumps five seconds. The bar has play, the time, a scrubber and the sound. The scrubber shows a near frame while held and lands exactly where let go.
 - **Hide controls** puts the video's bar away, and **Show controls** brings it back. The choice is kept by this browser.
-- Full screen stacks over focus mode's full screen and leaves only its own.
+- Full screen fills the browser's window as it opens, and asks the browser for nothing. The corner's **⛶** takes the browser's own full screen too, over its tabs and address bar; pressed again, it gives that back and the picture stays. This browser keeps the choice: with it on, the picture shows first and the browser's full screen follows. Some browsers and screens take seconds over it.
+- In focus mode the page has the whole screen already: full screen covers it, there is no ⛶, and leaving by a double tap keeps focus mode's. Escape there ends both.
 
 ### Hold to attach
 
