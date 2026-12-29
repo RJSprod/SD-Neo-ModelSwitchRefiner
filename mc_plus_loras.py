@@ -1002,6 +1002,9 @@ def _named_ids(key, message, catalog) -> set:
     if getattr(message, "compare", None) or getattr(message, "boxes", None):
         # @lora.compare names a macro to look at its LoRAs, never to start it again.
         return found
+    if mc_plus._inspects(message):
+        # Nor does a message that looks at notes run one.
+        return found
     text = without(getattr(message, "text", "") or "")
     for match in mc_plus.MENTION.finditer(text):
         name = match.group(1).lower().rstrip(".")

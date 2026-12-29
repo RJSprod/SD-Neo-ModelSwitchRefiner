@@ -808,8 +808,16 @@
             this.lastRendered = fingerprint;
             const stamp = epoch + ":" + revision + ":";
             const existing = new Map();
+            // Another thread of the conversation holds most of its messages word for word:
+            // each of those is the bubble that is there, its pictures and its cards in it
+            // (2026-12-29: "switching between sub threads ... is very slow" -- every bubble
+            // of both was made again, and each picture was asked for again with it).
+            const same = new Map();
+            const moved = epoch !== this.drawnEpoch;
+            this.drawnEpoch = epoch;
             Array.prototype.forEach.call(transcript.children, (node) => {
                 existing.set(node.dataset.key, node);
+                if (moved && node.drawnFrom) same.set(drawnAs(node.drawnFrom), node);
             });
             const wanted = [];
             rows.forEach((row) => {
@@ -817,8 +825,10 @@
                 const key = stamp + row.index + ":" + (row.active || 0) + ":"
                     + (row.provisional ? "p" : "s") + ":" + (acts ? "a" : "-");
                 let node = existing.get(key);
+                if (!node && moved && !row.provisional) node = same.get(drawnAs({row, acts, macros})) || null;
                 if (!node) node = this.bubble(row, acts);
-                else this.updateBubble(node, row);
+                else if (existing.has(key)) this.updateBubble(node, row);
+                node.drawnFrom = row.provisional ? null : {row, acts, macros};
                 node.dataset.key = key;
                 node.dataset.row = String(row.index);
                 wanted.push(node);
@@ -839,6 +849,12 @@
         if (this.following) this.pin();
         this.showJump();
     };
+
+    /** What a bubble was drawn from, to tell whether another thread's message is the same:
+     *  its place, its words and versions, its pictures, its cards and its actions. */
+    function drawnAs(drawn) {
+        return JSON.stringify([drawn.acts, drawn.macros, drawn.row]);
+    }
 
     /** The conversation this view is on, as the server names it. */
     /** Whether the box's @ words are only words just now: no list of the thread's

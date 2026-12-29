@@ -886,9 +886,15 @@ def _compacting(key: Key) -> bool:
 _readings: dict = {}
 _readings_lock = threading.Lock()
 READINGS_KEPT = 32
+VIEW_WAIT = 0.15
+"""How long a page's snapshot waits for the model's own count of a thread it has not
+counted yet, in seconds: past it the page is shown an estimate, and the count goes on for
+its next look (2026-12-29: "switching between sub threads ... is very slow")."""
+_being_counted: set = set()
+"""The readings being counted now, so that two looks at a thread count it once."""
 
 
-def context_reading(key: Key) -> dict | None:
+def context_reading(key: Key, wait: float | None = None) -> dict | None:
     """How full this thread's context is, for the meter beside the status line.
 
     ``used`` is the prompt the thread's next message is added to -- its system
@@ -898,7 +904,10 @@ def context_reading(key: Key) -> dict | None:
     ``room`` is where the window has to move by itself, the context less what
     is kept for a reply (``reserve``). Remembered until the thread, its window
     or what it is counted against changes, so a page asking again costs
-    nothing. ``None`` for no thread.
+    nothing. ``wait``: how long to wait for a count that is not made yet, in seconds
+    (:data:`VIEW_WAIT` for a snapshot); past it this answers the estimate and the count
+    is finished in the background. 0 starts none -- a thread read ahead of a look at it.
+    None waits for it. ``None`` is answered for no thread.
     """
     import mc_llm_conversation_service as service
     import mc_llm_window
@@ -925,16 +934,52 @@ def context_reading(key: Key) -> dict | None:
     with _readings_lock:
         found = _readings.get(memo)
     if found is None:
-        found = _reading(key, history, window, counter, tokens, every, emotion, steer)
-        with _readings_lock:
-            _readings[memo] = found
-            while len(_readings) > READINGS_KEPT:
-                _readings.pop(next(iter(_readings)))
+        def count():
+            made = _reading(key, history, window, counter, tokens, every, emotion, steer)
+            with _readings_lock:
+                _readings[memo] = made
+                while len(_readings) > READINGS_KEPT:
+                    _readings.pop(next(iter(_readings)))
+            return made
+
+        if wait is None or not counter.exact:
+            found = count()
+        else:
+            _count_behind(memo, count, wait)
+            with _readings_lock:
+                found = _readings.get(memo)
+            if found is None:
+                found = _reading(key, history, window, mc_llm_tokens.for_client(None, window.ratio),
+                                 tokens, every, emotion, steer)
     reading = dict(found)
     reading["compacting"] = _compaction_progress(key)
     reading["updating"] = bool(_cache_pending(key))
     reading["pictures"] = _pictures_view(history, window, every, key)
     return reading
+
+
+def _count_behind(memo, count, wait: float) -> None:
+    """``count()`` on a thread of its own, waited for ``wait`` seconds; not started again
+    while it is under way, nor at all for a ``wait`` of 0."""
+    if wait <= 0:
+        return
+    with _readings_lock:
+        if memo in _being_counted:
+            return
+        _being_counted.add(memo)
+
+    def run():
+        try:
+            count()
+        except Exception:
+            logger.debug("Model Chain: a thread's context could not be counted", exc_info=True)
+        finally:
+            with _readings_lock:
+                _being_counted.discard(memo)
+
+    counting = threading.Thread(target=run, name="mc-context-count", daemon=True)
+    counting.start()
+    counting.join(wait)
 
 
 def _pictures_view(history, window, every: bool, key: Key | None = None) -> dict:
@@ -1171,6 +1216,9 @@ def _plan_send(store, envelope) -> dict:
     # The thread as it is, for what this message's names reach in it: its attachments
     # (@object.info.attach) and the Forge macro it ran last (@forge.lora).
     before = _thread_history(store, key, text)
+    said = _inspect_refusal(envelope, key, text, before, bool(uploads or held))
+    if said:
+        raise service.Refused(service.INVALID_INPUT, said)
     # The files of the objects folder it names (2026-12-11, mc_plus_objects), and the
     # pictures and videos attached in the thread whose settings it asks for: read now,
     # for this message's reply alone, and refused here in a sentence when one cannot go.
@@ -1273,8 +1321,10 @@ def _plan_send(store, envelope) -> dict:
             pictures.append((kept, staged.name, None))
             _kept_settings(infos, planned, staged, kept, "video")
         else:
+            import mc_llm_media
+
             for upload in uploads:
-                kept = mc_llm_attachments.store(upload.image, conversation.character)
+                kept = mc_llm_media.keep_upload(upload.image, key, conversation)
                 _plus_original(key, kept, upload.image)
                 pictures.append((kept, upload.name, None))
                 kept_as[getattr(upload, "token", "")] = kept
@@ -1545,7 +1595,7 @@ def _named_all(key: Key, text: str, has_own: bool, attached: list) -> list:
 
 def _thread_history(store, key: Key, text: str) -> list:
     """The thread's messages before this one, for a message that names something in
-    them: ``@object.info.attach``, ``@forge.lora``, ``@lora.compare``, ``@bbox``, ``@image.N.info`` or
+    them: ``@object.info.attach``, ``@forge.lora``, ``@lora.compare``, ``@bbox``, ``@inspect``, ``@image.N.info`` or
     ``@video.N.info``. ``[]`` for any other, and for a
     thread that cannot be read: what it names is then refused as not there."""
     lowered = str(text or "").lower()
@@ -1553,7 +1603,7 @@ def _thread_history(store, key: Key, text: str) -> list:
 
     if "@object.info.attach" not in lowered and not mc_plus_loras.names_in(text) \
             and "@lora.compare" not in lowered and "@bbox" not in lowered \
-            and not _names_info(text):
+            and "@inspect" not in lowered and not _names_info(text):
         return []
     try:
         conversation, _raw = store_module.read(store, key)
@@ -1663,6 +1713,22 @@ def _upscale_refusal(envelope, key: Key, text) -> str:
         return mc_plus_upscale.refusal(key, text)
     except Exception:
         logger.debug("Model Chain: could not ask whether a message can upscale", exc_info=True)
+        return ""
+
+
+def _inspect_refusal(envelope, key: Key, text, history, carries: bool) -> str:
+    """Why a message with an ``@inspect`` in it cannot go, or ``""``
+    (:func:`mc_plus_inspect.refusal`). ``carries``: it brings a picture of its own."""
+    try:
+        import mc_plus
+        import mc_plus_inspect
+
+        if not mc_plus_inspect.names_in(text) or not mc_plus.becomes_plus(
+                key, text, asked=(envelope.payload or {}).get("plus") is True):
+            return ""
+        return mc_plus_inspect.refusal(key, text, history, carries)
+    except Exception:
+        logger.debug("Model Chain: could not ask whether a message can show notes", exc_info=True)
         return ""
 
 
@@ -2198,9 +2264,7 @@ class _Edit:
         pictures = list(self.kept)
         infos, kept_as = [], {}
         for upload in self.uploads:
-            import mc_llm_attachments
-
-            record = mc_llm_attachments.store(upload.image, self.key.character)
+            record = mc_llm_media.keep_upload(upload.image, self.key)
             if not record:
                 continue
             kept_as[getattr(upload, "token", "")] = record
@@ -2291,6 +2355,9 @@ def _edit_planned(envelope, conversation, index: int, text: str) -> _Edit:
     edit = _Edit(key, text)
     edit.shown_as = message.shown_as
     edit.uploads = _staged_uploads(_tokens_of(envelope.payload))
+    said = _inspect_refusal(envelope, key, text, before, bool(edit.uploads or message.image_path))
+    if said:
+        raise service.Refused(service.INVALID_INPUT, said)
     if any(getattr(upload, "video", None) is not None for upload in edit.uploads):
         raise service.Refused(service.INVALID_INPUT,
                               "A video goes alone in its message: send it in a new one.")
@@ -5457,6 +5524,11 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
         import mc_plus_boxes
 
         return mc_plus_boxes.words_alone(whole)
+    if plus.get("inspect"):
+        # A reply to @inspect is words, the notes under them (mc_plus_inspect).
+        import mc_plus_inspect
+
+        return mc_plus_inspect.words_alone(whole)
     if plus.get("compare"):
         # A reply to @lora.compare is words, the choosing under them (mc_plus_compare):
         # nothing runs until you press it.

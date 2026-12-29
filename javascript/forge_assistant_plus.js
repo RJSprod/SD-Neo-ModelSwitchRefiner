@@ -147,6 +147,8 @@
     // tap an image or video for full screen. and double tap to exit that view").
     const TAP_SLOP_PX = 10;
     const DOUBLE_TAP_MS = 300;
+    // How long the room is still on a thread before the branches beside it are read.
+    const AHEAD_AFTER_MS = 500;
     const DOUBLE_TAP_PX = 32;
     // A press longer than this is no tap whatever comes of it (`tapping`).
     const TAP_DOWN_MS = 5000;
@@ -1638,6 +1640,12 @@
         return NS.boxEditor && typeof NS.boxEditor.Panel === "function" ? NS.boxEditor : null;
     }
 
+    /** The inspector of a picture's notes (forge_assistant_inspect.js), or null where it did
+     *  not load. */
+    function inspector() {
+        return NS.inspector && typeof NS.inspector.Panel === "function" ? NS.inspector : null;
+    }
+
     // What the message being written can compare with what it names already: asked for once
     // a message, its uploads and the pictures held for it among what it names, and again a
     // while after. `asking` is the newest one asked: an older answer is dropped.
@@ -2775,11 +2783,54 @@
         const host = this.host;
         const ask = host.requestFullscreen || host.webkitRequestFullscreen;
         if (typeof ask !== "function" || this.doc.fullscreenEnabled === false) return;
+        this.wakePage = restPage(this.doc, host);
         try {
             const asked = ask.call(host, {navigationUI: "hide"});
             if (asked && typeof asked.catch === "function") asked.catch(() => null);
         } catch (error) { /* the overlay stands in */ }
     };
+
+    /** The page under `host`, which covers it all, left as it is laid out until the
+     *  function this answers is called. The browser's full screen gives the window another
+     *  size as it comes and as it goes, and restyles every element of the page for it: the
+     *  whole of Forge's page and the conversation were laid out again twice for a view that
+     *  hides them, half a second and more each way (2026-12-29: "It's also very slow to
+     *  enter and exit the full screen image"). What the page holds is skipped by the browser
+     *  meanwhile (`content-visibility`; one without it lays it out as before), each part
+     *  keeping its width and its height, so that nothing scrolls and a script that fits the
+     *  page to the window finds what it reads laid out already. */
+    function restPage(doc, host) {
+        const win = doc.defaultView || window;
+        const rested = [];
+        Array.prototype.slice.call((doc.body && doc.body.children) || []).forEach((part) => {
+            if (part === host || !part.style || !part.getClientRects().length) return;
+            const how = win.getComputedStyle(part);
+            const px = (name) => parseFloat(how.getPropertyValue(name)) || 0;
+            const box = part.getBoundingClientRect();
+            const wide = box.width - px("padding-left") - px("padding-right")
+                - px("border-left-width") - px("border-right-width");
+            const tall = box.height - px("padding-top") - px("padding-bottom")
+                - px("border-top-width") - px("border-bottom-width");
+            const width = Math.max(0, how.boxSizing === "border-box" ? box.width : wide) + "px";
+            rested.push([part, {width, "min-width": width, "max-width": width,
+                                "contain-intrinsic-size": Math.max(0, wide) + "px " + Math.max(0, tall) + "px",
+                                "content-visibility": "hidden"}]);
+        });
+        const undo = [];
+        rested.forEach(([part, rules]) => {
+            Object.keys(rules).forEach((name) => {
+                const was = [part.style.getPropertyValue(name), part.style.getPropertyPriority(name)];
+                part.style.setProperty(name, rules[name], "important");
+                undo.push(() => {
+                    if (was[0]) part.style.setProperty(name, was[0], was[1]);
+                    else part.style.removeProperty(name);
+                });
+            });
+        });
+        return () => {
+            undo.splice(0).forEach((one) => one());
+        };
+    }
 
     Viewer.prototype.screenChanged = function () {
         if (this.closed) return;
@@ -2970,6 +3021,7 @@
                 } catch (error) { /* gone */ }
             }
             if (this.host && this.host.parentNode) this.host.parentNode.removeChild(this.host);
+            if (this.wakePage) this.wakePage();
             const before = this.before;
             if (before && before.isConnected && typeof before.focus === "function") {
                 try {
@@ -3086,6 +3138,8 @@
         this.compares = new Map();
         // The pictures' boxes of the thread's replies, the same way (forge_assistant_boxes.js).
         this.boxes = new Map();
+        // And the notes the thread's replies show (forge_assistant_inspect.js).
+        this.inspects = new Map();
         EVERY_CARDS.add(this);
     }
 
@@ -3154,6 +3208,23 @@
             return panel.update(data, writing);
         } catch (error) {
             console.warn("Conversation+: a picture's boxes could not be drawn", error);
+            return null;
+        }
+    };
+
+    /** The notes the message before a reply asked to see, drawn under its words. */
+    Cards.prototype.inspectOf = function (data) {
+        const found = inspector();
+        if (!found || !data || !data.id) return null;
+        let panel = this.inspects.get(data.id);
+        if (!panel) {
+            panel = new found.Panel(this.compareEnv());
+            this.inspects.set(data.id, panel);
+        }
+        try {
+            return panel.update(data);
+        } catch (error) {
+            console.warn("Conversation+: a picture's notes could not be drawn", error);
             return null;
         }
     };
@@ -3586,6 +3657,7 @@
         // The LoRA compare your message asked for, for the reply after it.
         let asked = null;
         let opened = null;
+        let looked = null;
         bubbles.forEach((entry) => {
             const node = entry && entry.node;
             const row = entry && entry.row;
@@ -3593,11 +3665,13 @@
             if (row.role === "user") {
                 asked = row.lora_compare || null;
                 opened = row.boxes || null;
+                looked = row.inspect || null;
                 if (this.paintBadge(node, row, doc)) moved = true;
                 return;
             }
             const compared = asked ? this.compareOf(asked, !!row.provisional)
-                : opened ? this.boxesOf(opened, !!row.provisional) : null;
+                : opened ? this.boxesOf(opened, !!row.provisional)
+                : looked ? this.inspectOf(looked) : null;
             // The bubble holding one is as wide as its view lets a bubble be.
             if (node.hasAttribute("data-compare") !== !!compared) {
                 node.toggleAttribute("data-compare", !!compared);
@@ -7089,6 +7163,35 @@
             this.keepToBank(view);
             this.afterStop(view);
             this.getReady(view);
+            this.readBranchesAhead(view);
+        };
+
+        /** The branches one turn of ‹ › or one swipe away from what is on screen, the newest
+         *  message's first, read in the background so that a turn shows them at once (the
+         *  store's `readAhead`). Asked once the room has been still a moment on them. */
+        Plus.prototype.readBranchesAhead = function (view) {
+            const store = this.store();
+            if (!this.shown || !store || typeof store.readAhead !== "function") return;
+            const selection = (view && view.selection) || {};
+            const ways = this.plusOf(view).ways || {};
+            const near = [];
+            Object.keys(ways).map(Number).sort((one, two) => two - one).forEach((index) => {
+                const options = ways[String(index)] || [];
+                const here = options.findIndex((way) => way.here);
+                [options[here - 1], options[here + 1]].forEach((way) => {
+                    if (way && way.thread && near.indexOf(way.thread) === -1) near.push(way.thread);
+                });
+            });
+            const wanted = JSON.stringify([selection.character, selection.thread, near]);
+            if (wanted === this.aheadAsked) return;
+            this.aheadAsked = wanted;
+            window.clearTimeout(this.aheadTimer);
+            if (!near.length) return;
+            this.aheadTimer = window.setTimeout(() => {
+                if (this.shown && this.aheadAsked === wanted) {
+                    Promise.resolve(store.readAhead(String(selection.character || ""), near)).catch(() => null);
+                }
+            }, AHEAD_AFTER_MS);
         };
 
         /** A Conversation+ thread in view is got ready for the next message: the server
@@ -8571,7 +8674,9 @@
                 deepMatches(found.query), tokenMatches(found.query),
                 upscaleMatches(found.query, allReferences(this.view, this.cards ? this.cards.jobs : new Map())),
                 loraCompare() ? loraCompare().wordRow(found.query) : [],
-                boxEditor() ? boxEditor().wordRow(found.query) : []);
+                boxEditor() ? boxEditor().wordRow(found.query) : [],
+                inspector() ? inspector().rows(found.query, allReferences(this.view,
+                                               this.cards ? this.cards.jobs : new Map())) : []);
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
             // The manager opens under the editor's dialog: it is the composer's alone.
             const manage = naming && !box.editing && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
@@ -9554,7 +9659,8 @@
         "  background: var(--background-fill-primary, rgba(127, 127, 127, 0.9)); color: var(--body-text-color, inherit); }",
         "@media (prefers-reduced-motion: reduce) { .strip-handle { transition: none; } }",
     ].join("\n") + "\n" + ((NS.loraCompare && NS.loraCompare.STYLE) || "")
-        + "\n" + ((NS.boxEditor && NS.boxEditor.STYLE) || "");
+        + "\n" + ((NS.boxEditor && NS.boxEditor.STYLE) || "")
+        + "\n" + ((NS.inspector && NS.inspector.STYLE) || "");
 
     // -- the full-screen viewer's style: in its own shadow root ------------------------------ //
 

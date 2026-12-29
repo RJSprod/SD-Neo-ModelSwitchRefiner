@@ -172,6 +172,7 @@ LORA_COMPARE_ROUTE = f"{PREFIX}/loras/compare"
 LORA_MACRO_ROUTE = f"{PREFIX}/loras/macro"
 LORA_USE_ROUTE = f"{PREFIX}/loras/use"
 BOXES_ROUTE = f"{PREFIX}/boxes"
+INSPECT_ROUTE = f"{PREFIX}/inspect"
 SAVE_MESSAGE_ROUTE = f"{PREFIX}/save"
 ATTACHED_ROUTE = f"{PREFIX}/attached"
 LEARN_ROUTE = f"{PREFIX}/learn"
@@ -188,7 +189,8 @@ RESUME_ROUTE = f"{PREFIX}/resume"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
-          LORA_COMPARE_ROUTE, LORA_MACRO_ROUTE, LORA_USE_ROUTE, BOXES_ROUTE, SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE,
+          LORA_COMPARE_ROUTE, LORA_MACRO_ROUTE, LORA_USE_ROUTE, BOXES_ROUTE, INSPECT_ROUTE, SAVE_MESSAGE_ROUTE,
+          ATTACHED_ROUTE,
           LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
           LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE, STRIP_ROUTE, TOKENS_ROUTE,
           MADE_NOTES_ROUTE, CARD_ROUTE, READY_ROUTE, RESUME_ROUTE)
@@ -1001,6 +1003,32 @@ def boxes(body: dict) -> tuple:
         return _error("Those boxes could not be changed; the log says why.")
     answer["boxes"] = mc_plus_boxes.view_of(key, history, asked)
     return 200, answer
+
+
+def inspect_notes(body: dict) -> tuple:
+    """What ``@inspect`` shows of a picture or a video (:func:`mc_plus_inspect.detail`):
+    ``of``, ``[[kind, number]]``. ``items``, each with ``error`` in its place when it is not
+    here any more."""
+    import mc_plus_inspect
+
+    body = body if isinstance(body, dict) else {}
+    try:
+        key = _key(body.get("character"), body.get("thread"))
+    except Refused as said:
+        return _error(str(said))
+    items = []
+    for one in (body.get("of") if isinstance(body.get("of"), list) else [])[:mc_plus_inspect.MOST]:
+        try:
+            kind, number = str(one[0]), int(one[1])
+            if kind not in ("image", "video"):
+                raise TypeError
+        except (TypeError, ValueError, IndexError, KeyError):
+            return _error("Which picture?")
+        try:
+            items.append(mc_plus_inspect.detail(key, kind, number))
+        except ValueError as said:
+            items.append({"word": f"@{kind}.{number}", "kind": kind, "number": number, "error": str(said)})
+    return 200, {"ok": True, "items": items}
 
 
 def save_message(body: dict) -> tuple:
@@ -1916,6 +1944,7 @@ def install(_demo=None, app=None) -> bool:
                                        (LORA_MACRO_ROUTE, lora_route(lora_macro), ["POST"]),
                                        (LORA_USE_ROUTE, lora_route(lora_use), ["POST"]),
                                        (BOXES_ROUTE, lora_route(boxes), ["POST"]),
+                                       (INSPECT_ROUTE, lora_route(inspect_notes), ["POST"]),
                                        (SAVE_MESSAGE_ROUTE, save_message_route, ["POST"]),
                                        (ATTACHED_ROUTE, attached_route, ["GET"]),
                                        (LEARN_ROUTE, learn_route, ["POST"]),
@@ -1937,7 +1966,7 @@ def install(_demo=None, app=None) -> bool:
     return True
 
 
-__all__ = ["ATTACHED_ROUTE", "BOXES_ROUTE", "boxes", "CLEARED", "GUIDE_DEFAULTS_ROUTE", "HISTORY_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
+__all__ = ["ATTACHED_ROUTE", "BOXES_ROUTE", "INSPECT_ROUTE", "boxes", "inspect_notes", "CLEARED", "GUIDE_DEFAULTS_ROUTE", "HISTORY_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
            "LANES", "LANE_ROUTE", "LEARN_CLOSE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE",
            "LORA_COMPARE_ROUTE", "LORA_MACRO_ROUTE", "LORA_PICTURE_ROUTE", "LORA_USE_ROUTE",
            "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "MADE_NOTES_ROUTE", "CARD_ROUTE",

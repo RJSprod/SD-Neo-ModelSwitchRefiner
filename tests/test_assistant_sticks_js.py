@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from test_assistant_js import run
 
 # A store on Ada's thread t1, its requests held until the scenario answers them.
@@ -583,3 +585,58 @@ class TestMovingToAnotherBranch:
         assert found["first"] == ["t2", ["Hi", "Hello", "Bigger"]]
         assert found["then"] == ["Hi", "Hello", "Bigger", "Done"]
         assert None not in [count for _, count in found["seen"]]
+
+    def test_a_thread_moved_to_is_asked_for_once(self):
+        """2026-12-29: "switching between sub threads ( from retries and send again ) is
+        very slow": it was read, and then the whole of it read again as it was shown."""
+        found = scenario(self.HERE + """
+            store.moveTo("Ada", "t2"); await settle(); await answer(1, other); await settle();
+            console.log(JSON.stringify({asked: asked.length, now: [store.selection.thread, drawn().rows.length]}));
+        """)
+        assert found == {"asked": 2, "now": ["t2", 4]}
+
+
+class TestReadAhead:
+    """The branches a turn away are read before they are looked at."""
+
+    HERE = TestMovingToAnotherBranch.HERE + """
+        store.ready = true; store.plusShown = true;
+        const paths = () => asked.slice(1).map((one) => one.path.match(/thread=([^&]*)/)[1]
+            + (one.path.indexOf("&ahead=1") > 0 ? "+" : ""));
+    """
+
+    def test_they_are_read_one_at_a_time_and_a_turn_shows_one_at_once(self):
+        found = scenario(self.HERE + """
+            store.readAhead("Ada", ["t2", "t1", "t3"]); await settle();
+            const first = paths();
+            await answer(1, other); await settle();
+            const second = paths();
+            store.moveTo("Ada", "t2");
+            console.log(JSON.stringify({first, second, at: [store.selection.thread, drawn().rows.length]}));
+        """)
+        # The thread on screen is not read for this.
+        assert found == {"first": ["t2+"], "second": ["t2+", "t3+"], "at": ["t2", 4]}
+
+    def test_one_read_lately_is_not_read_again(self):
+        found = scenario(self.HERE + """
+            store.readAhead("Ada", ["t2"]); await settle(); await answer(1, other); await settle();
+            store.readAhead("Ada", ["t2"]); await settle();
+            console.log(JSON.stringify(paths()));
+        """)
+        assert found == ["t2+"]
+
+    @pytest.mark.parametrize("why", ["store.plusShown = false;", "store.asleep = true;",
+                                     "store.needsFeed = () => true;"])
+    def test_none_is_read_out_of_sight_or_while_a_reply_is_on_its_way(self, why):
+        found = scenario(self.HERE + why + """
+            store.readAhead("Ada", ["t2"]); await settle();
+            console.log(JSON.stringify(paths()));
+        """)
+        assert found == []
+
+    def test_a_reading_ahead_never_changes_what_is_on_screen(self):
+        found = scenario(self.HERE + """
+            store.readAhead("Ada", ["t2"]); await settle(); await answer(1, other); await settle();
+            console.log(JSON.stringify([store.selection.thread, drawn().rows.length, store.error]));
+        """)
+        assert found == ["t1", 2, ""]

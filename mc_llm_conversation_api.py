@@ -266,8 +266,8 @@ async def _off_loop(call, *args):
 
 
 def snapshot(character: str, thread: str, selection_epoch: str = "",
-             cursor: int | None = None) -> dict:
-    return service.snapshot(character, thread, selection_epoch, cursor)
+             cursor: int | None = None, ahead: bool = False) -> dict:
+    return service.snapshot(character, thread, selection_epoch, cursor, ahead)
 
 
 def operation(operation_id: str) -> tuple[dict, int]:
@@ -762,9 +762,12 @@ def install(_demo=None, app=None) -> bool:
         query = request.query_params
         cursor = query.get("cursor")
         try:
-            return _json(snapshot(query.get("character") or "", query.get("thread") or "",
-                                  query.get("selection_epoch") or "",
-                                  int(cursor) if cursor not in (None, "") else None))
+            # Off the event loop: a long thread of a big family takes a while to read, and
+            # its pictures, the feed and every other page waited behind it.
+            return _json(await _off_loop(snapshot, query.get("character") or "", query.get("thread") or "",
+                                         query.get("selection_epoch") or "",
+                                         int(cursor) if cursor not in (None, "") else None,
+                                         query.get("ahead") == "1"))
         except Exception:
             return _failed("could not read a conversation",
                            "This conversation could not be read.")

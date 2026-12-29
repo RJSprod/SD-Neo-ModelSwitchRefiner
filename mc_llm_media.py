@@ -162,6 +162,29 @@ def copies(key, record: str) -> list:
     return [each for each, found in numbers.items() if found == number] or [record]
 
 
+def keep_upload(picture, key, conversation=None) -> str:
+    """Keep a picture uploaded into ``key``'s conversation: the record its message carries
+    (:func:`mc_llm_attachments.store_upload`). What the conversation holds already is what
+    ``conversation``'s messages carry and what any thread of its family has numbered -- a
+    picture a macro made there among them, uploaded from the file it was saved to."""
+    import mc_llm_attachments
+
+    held = set()
+    scope = str(key.thread_id)
+    for message in getattr(conversation, "messages", None) or ():
+        held.update(records_in(message))
+    try:
+        import mc_plus
+
+        for thread in mc_plus.family(key):
+            held.update(_state(type(key)(character=key.character, thread_id=thread)).get("pictures") or {})
+        scope = mc_plus.roots(key.character).get(key.thread_id) or scope
+    except Exception:
+        logger.debug("Model Chain: could not read which pictures a conversation holds",
+                     exc_info=True)
+    return mc_llm_attachments.store_upload(picture, key.character, held, scope)
+
+
 def records_by_number(key, kind: str) -> dict:
     """``{N: [records]}`` for every ``@kind.N`` of a thread, each list oldest first: one
     reading of the thread's numbers for many lookups (:func:`records_of`'s)."""

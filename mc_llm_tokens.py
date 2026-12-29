@@ -133,7 +133,10 @@ class Counter:
     def _post(self, route: str, body: dict):
         import httpx
 
-        with httpx.Client(timeout=httpx.Timeout(TIMEOUT, connect=2.0),
+        # llama-server is plain HTTP on this machine: no TLS context is made for it, which
+        # took longer than the count itself (10 ms of 11 for each message counted).
+        secure = not str(self.client.base_url).lower().startswith("http://")
+        with httpx.Client(timeout=httpx.Timeout(TIMEOUT, connect=2.0), verify=secure,
                           headers={"Authorization": f"Bearer {self.client.api_key}"}) as http:
             response = http.post(f"{self.client.base_url}{route}", json=body)
             response.raise_for_status()

@@ -2434,5 +2434,6 @@ window.mcMedia = window.mcMedia || (function () {
     }
 
     return {VERSION, attach, query, named, matching, nearest, list, forget, picture, detail, sawFold,
-            editDescription, deleteDescription, library, notesLibrary, spatialView, List};
+            editDescription, deleteDescription, library, notesLibrary, spatialView, List,
+            drawPose, turntable};
 })();
