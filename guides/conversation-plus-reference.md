@@ -233,7 +233,7 @@ A MOSS Ref macro makes a new picture of the character in one reference picture. 
 - A macro made before 2026-12-22 keeps its older prompt text. **Use system default** in its editor brings this one.
 - MOSS-Image's Reference Method on the Settings page has no part in it.
 - The macro keeps the accordion's settings: the adapter, its influence, the size and the rest.
-- The picture is sharpened, then resized up or down to the size chosen in the accordion, before it is read. A clear, bright picture facing the camera keeps the face best. If the face is not kept, take the snapshot again with **Adapter influence** at 0.4. The accordion's **Last image** shows the picture as the model last read it, and a press on it shows it full screen. Each one is kept, so the same picture at the same size is made ready only once.
+- The picture is sharpened, a blurry one made smaller before it so that it comes out sharp, then resized up or down to the size chosen in the accordion, before it is read. A clear, bright picture facing the camera keeps the face best. If the face is not kept, take the snapshot again with **Adapter influence** at 0.4. The accordion's **Last image** shows the picture as the model last read it, and a press on it shows it full screen. Each one is kept, so the same picture at the same size is made ready only once.
 - **Retake snapshot** needs the accordion on again:
 
 > @<NAME> makes <KIND>, and with MOSS Ref Fast <STATE> the tab makes something else. Turn it <STATE>, or save the snapshot as a new macro.
@@ -1517,6 +1517,7 @@ WORD is the name as written, such as `@image.3`; KIND is image or video, and THI
 - A message of nothing but such names is done at once, with no reply from the model.
 - It can follow a macro in one message: `@krea.cat a cat, then @upscale it`.
 - A picture over 1 megapixel is brought down to 1 megapixel first, so the result is never over about 16 megapixels. A smaller one is not enlarged before.
+- The upscaler only sharpens a blur a pixel or two wide. A picture that is blurrier than that for its size is made smaller first, then upscaled, so it comes back sharp and between one and four times its size, never smaller. Its card then says *It was blurry for its size, so it was made 220x220 first*, with the size.
 - The result is a new picture with a card, a number and the prompt and settings of the first. The first is kept.
 - It waits for no picture and holds none up. Upscales run one at a time, in order, with the pictures MOSS Ref Fast sharpens. Its card says where it runs and how far it is, such as *Upscaling on the NVIDIA GeForce RTX 5090*, or *Waiting to upscale*.
 - Where it runs is chosen in Settings → **Model Chain: Upscale** → **Run WinkyUpscaler 2 on**: *Automatic*, an NVIDIA card by name, *Intel Arc* or *Processor*. If the one chosen is busy, or a card has less than 1.5 GB free, the next one down this list is used, never one above it: the NVIDIA card with the most memory, the other NVIDIA cards, the Intel Arc, the processor. *Automatic* starts at the top. On an NVIDIA card it takes about 1 GB of memory and is much faster than the processor, which can take a minute or more. The Intel Arc needs Enhanced deep vision set up.

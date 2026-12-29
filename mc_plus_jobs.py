@@ -4133,8 +4133,11 @@ def _run_upscale(job: dict, pictures: dict, stop) -> list:
                                         time.time() - where["began"]))
         return stop is not None and stop.is_set()
 
+    def blurred(words: str) -> None:
+        _set(job, note=" ".join(filter(None, (job.get("note"), words))))
+
     try:
-        made = mc_plus_upscale.upscaled(picture, tick, on)
+        made = mc_plus_upscale.upscaled(picture, tick, on, blurred)
     except winky.Stopped:
         raise _Cancelled()
     except Exception as error:

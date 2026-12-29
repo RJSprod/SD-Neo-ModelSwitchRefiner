@@ -294,7 +294,7 @@ installs. It has one tile size, so it is compiled once.
 
 **Checked** on the real weights and a real photograph: half precision differs from full by at most 1
 level of 255; the OpenVINO graph at full precision by at most 1. A tile carried out to 448 differs
-at the picture's own right and bottom edge, where the author's network pads with zeros. OpenVINO's
+at the picture's own right and bottom edge, where the author's network pads with zeros (until §14). OpenVINO's
 CPU chose a coarser precision by itself and was up to 6 levels off; the Arc's default is half.
 Not run on an NVIDIA card, on an Arc or on Windows.
 
@@ -303,3 +303,38 @@ what the process holds is `_off_card`'s too, and the card is not read while a ti
 
 Checks: `tests/test_winky_queue.py`. Its last test compares the two networks at random weights and
 needs OpenVINO and PyTorch.
+
+## 14. A soft picture brought down first (2026-12-29)
+
+"I question the performance of Winky ... The upscale is really weak on my side", then "Build shrink
+first". The user's 160 x 160 test picture came out of the author's script and of ours alike, to the
+number, and sharp. The same picture saved at 640 came out as soft as it went in: the model was trained
+on blurs of 0.5 to 2.2 pixels and leaves a wider one. The author's examples all start at 160.
+
+`mc_winky_blur.py` measures the blur and brings the picture down until it is one the model can mend.
+Both `@upscale` and the reference go through it; never by more than four times, so the result is
+never smaller than what was given.
+
+**The measure** is each strong edge blurred once more: a sharp one loses much of its slope, a soft one
+little. The sharper quarter of the edges speaks for the picture; where the sharpest tenth disagree by
+more than blurring all over explains, they do, or a portrait would be brought down with its face. A
+wide blur under grain is read on the picture made smaller.
+
+**Checked** on six photographs whose sharp originals are known, blurred by 0 to 6 pixels, saved as
+JPEG at 40 and with grain, and on sixty pictures made by the image models: none that was sharp was
+touched. Blurred by 3 pixels or more, the detail that came back was about double. How far down was
+settled by eye on the user's picture: 0.9 is sharper than 1.2. Not caught: a blur under heavy grain
+(left as it is), and a sharp subject that fills under about 3% of a blurred picture, once in six.
+
+**A reference kept from before** is made again: `MADE_BY` is in its name.
+
+**The Arc's edges** (§13) are the author's now. What a tile is carried out by is made zero before
+each step that looks round itself (`worker.inside`): on the user's picture 163 levels off at the
+right edge became 1.
+
+**Noise added first does not help** ("random noise and then upscale", the same day). At 2, 4, 8 and 16
+levels of 255, on the same six photographs, every one scored further from its original with each step,
+and at 16 an eye fell apart. The model was trained to take noise away; it does not make detail of it,
+as a diffusion upscaler does.
+
+Checks: `tests/test_winky_blur.py`.

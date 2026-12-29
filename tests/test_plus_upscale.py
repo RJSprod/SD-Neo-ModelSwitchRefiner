@@ -244,3 +244,11 @@ class TestTheRun:
         assert jobs._next(jobs.FORGE)["macro"] == "krea.bird"
         assert jobs._next(jobs.UPSCALE)["macro"] == "upscale"
         assert set(jobs.LANES) == {"forge", "wangp", "upscale"}
+
+    def test_a_blurry_one_says_what_was_done_on_its_card(self, plus, monkeypatch):
+        import mc_winky_blur
+
+        job = self.started(plus, monkeypatch)
+        monkeypatch.setattr(mc_winky_blur, "mendable", lambda picture: picture.resize((7, 5)))
+        jobs._work(job)
+        assert job["state"] == "done" and "made 7x5 first" in job["note"]

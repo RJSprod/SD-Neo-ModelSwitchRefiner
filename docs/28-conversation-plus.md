@@ -7499,7 +7499,7 @@ the newest.
 
 **The size.** "First scale the image to 1mp and then perform the upscale", to cap it. A smaller
 picture is not enlarged first: that would soften it before it is sharpened. 1 megapixel comes back
-as 16.
+as 16. One too soft for its size is brought down further, and its card says so (docs/31 §14).
 
 **A lane of its own.** On Forge's lane it would hold up pictures, and wait for a language model it
 may not share a card with. Since later the same day the lane hands it to the one line every upscale

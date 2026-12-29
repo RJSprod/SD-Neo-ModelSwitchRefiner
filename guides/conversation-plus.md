@@ -506,6 +506,7 @@ With **Switch**:
 - Or name it: `@upscale.image2`. That alone is done at once, without the model.
 - It comes back four times as wide and tall, sharp, as a new picture.
 - A picture over 1 megapixel is brought down to that first.
+- A blurry one is made smaller first, so it comes out sharp but not as large. Its card says so.
 - It needs one file: Settings → **Model Chain: MOSS Ref Fast**.
 - Settings → **Model Chain: Upscale** says where it runs. If that is busy, the next one down is used.
 

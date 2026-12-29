@@ -534,7 +534,11 @@ class TestTheWorker:
         save({name: each.contiguous() for name, each in net.state_dict().items()}, str(tmp_path / "w"))
         model = openvino.Core().compile_model(worker.graph(worker.tensors(str(tmp_path / "w")), 64), "CPU",
                                               {"INFERENCE_PRECISION_HINT": "f32"})
-        given = torch.rand(1, 3, 64, 64)
-        with torch.inference_mode():
-            wanted = net(given).clamp(0, 1).numpy()
-        assert numpy.abs(model({0: given.numpy()})[0] - wanted).max() < 1e-3
+        # A smaller tile, an odd one too, is carried out to the Arc's one size and is his to its edge.
+        for down, across in ((64, 64), (40, 52), (33, 27)):
+            given = torch.rand(1, 3, down, across)
+            with torch.inference_mode():
+                wanted = net(given).clamp(0, 1).numpy()
+            whole = numpy.pad(given.numpy(), ((0, 0), (0, 0), (0, 64 - down), (0, 64 - across)), mode="edge")
+            made = model({0: whole, 1: worker.inside(down, across, 64)})[0]
+            assert numpy.abs(made[..., :down * 4, :across * 4] - wanted).max() < 1e-3
