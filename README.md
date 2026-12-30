@@ -8315,9 +8315,14 @@ be followed. The filter every line goes through puts the tag in place of a name 
 prompt's `<lora:…>`, in a message's `@forge.lora…`, and of any name Forge has for one of
 its LoRAs, tracebacks included. One gap: a LoRA whose whole name could be an ordinary
 word (*portrait*) is found there, in quotation marks or with its file's ending, and not
-bare in a sentence. This is about what this extension writes: Forge prints lines of its
-own on its console, `[LORA] Loaded …` among them, which name the file and are not in
-`model_chain.log`. A log written before this keeps the names it has: delete
+bare in a sentence.
+
+Forge's own console lines are held to it too (2026-12-30: "Mask Forge console too"):
+*[LORA] Loaded lora-3f2a for KModel-UNet with 228 keys at weight 0.8*, the same tag as
+in `model_chain.log`, and so for a LoRA that does not fit the model, is missing or cannot be
+read, or is being hashed (`mc_host_console.py`, put on by `preload.py` before Forge reads
+the LoRA folders). Nothing of Forge's is changed on disk, and Forge's page still names
+them. Not covered: a traceback that Forge or Gradio prints on its own. A log written before this keeps the names it has: delete
 `model_chain.log` and its `.1` to `.3` before sharing one.
 
 Conversation+'s macros are not named: their names are yours. A log line says

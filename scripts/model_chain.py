@@ -39,6 +39,7 @@ import mc_wildcards_api
 import mc_moss_ref_setup
 import mc_wildcards_fill
 import mc_hint
+import mc_host_console
 import mc_infotext
 import mc_literal_report
 import mc_llm_conversation_api
@@ -4677,6 +4678,9 @@ def _on_cfg_denoiser(_params) -> None:
 try:
     from modules import script_callbacks
 
+    # Forge's own console lines name no LoRA either. On since preload.py; again for
+    # what was not loaded by then.
+    mc_host_console.install()
     # Forge has started: the start's stall report is cancelled, first of all.
     script_callbacks.on_app_started(mc_startup_watch.disarm)
     script_callbacks.on_script_unloaded(mc_startup_watch.disarm)
