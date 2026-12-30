@@ -2407,7 +2407,8 @@ def _only_your_pictures(job: dict, record: dict, pictures: list) -> None:
     job["inputs"] = inputs
     if named:
         logger.info("Model Chain: Conversation+ job for @%s edits %s, the pictures your message "
-                    "carried, where its call named %s", _logged(job["macro"]), inputs["picture"], raw)
+                    "carried, where its call named %s", _logged(job["macro"]), inputs["picture"],
+                    " ".join(named))
 
 
 def _your_reference(job: dict, pictures: list) -> None:

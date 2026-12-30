@@ -48,6 +48,7 @@ import threading
 import time
 from dataclasses import dataclass
 
+import mc_log_privacy
 import mc_lora
 import mc_memory
 
@@ -595,13 +596,15 @@ def before_pass(p) -> str:
             asked = describe(next(part for part in sets[0] if part != blob.composite))
             where = "the prompt"
         reason = f"{where} asks for {asked} and the model carries {describe(blob.composite)} baked in"
-    parked = mc_memory.drop_image_model(f"Cold LoRA — {reason}")
+    # The page names the LoRAs; a log line never does.
+    logged = mc_log_privacy.unlora(reason)
+    parked = mc_memory.drop_image_model(f"Cold LoRA — {logged}")
     if parked:
         logger.info("Model Chain: Cold LoRA — %s; the checkpoint reloads from disk for this "
-                    "generation rather than merging on top of a blob", reason)
+                    "generation rather than merging on top of a blob", logged)
     else:
         logger.warning("Model Chain: Cold LoRA — %s, and the model could not be dropped; the "
-                       "host's LoRA state is being checked again before sampling", reason)
+                       "host's LoRA state is being checked again before sampling", logged)
     return reason
 
 
@@ -662,7 +665,8 @@ def before_sampling(p) -> str:
     logger.warning(
         "Model Chain: Cold LoRA — %s. The new patches were taken away before any weight "
         "moved, this generation is stopped rather than finished on the wrong weights, and "
-        "the checkpoint reloads from disk at the next one. Press Generate again", reason)
+        "the checkpoint reloads from disk at the next one. Press Generate again",
+        mc_log_privacy.unlora(reason))
     _stop(p, reason)
     return reason
 

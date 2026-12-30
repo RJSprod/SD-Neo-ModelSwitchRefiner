@@ -2234,10 +2234,10 @@ def set_system_prompt(character, text=None, restore: bool = False) -> dict:
         try:
             _characters().save(replace(loaded, system=wanted))
         except Exception as exc:
-            logger.warning("Model Chain: could not save %s's system prompt", loaded.name,
+            logger.warning("Model Chain: could not save a character's system prompt",
                            exc_info=True)
-            raise Refused(SAVE_FAILED, f"{loaded.name} could not be saved.") from exc
-        logger.info("Model Chain: %s's system prompt %s from the editor", loaded.name,
+            raise Refused(SAVE_FAILED, f'"{loaded.name}" could not be saved.') from exc
+        logger.info("Model Chain: a character's system prompt %s from the editor",
                     "override saved" if wanted else "put back to the default")
     found = system_prompt(loaded.name)
     found["saved"] = saved
@@ -2253,7 +2253,7 @@ def _character(character):
     try:
         return _characters().load(name)
     except FileNotFoundError:
-        raise Refused(NOT_FOUND, f"There is no character called {name}.") from None
+        raise Refused(NOT_FOUND, f'There is no character called "{name}".') from None
 
 
 def _built_prompt(loaded) -> str:

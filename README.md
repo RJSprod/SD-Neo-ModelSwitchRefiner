@@ -8301,12 +8301,24 @@ pictures the Gallery Quadrant copies and where it copies them, the Voice Box's
 samples, renders and outputs, LLM Studio's attachments and conversations, and
 every prompt and message. A line that needs a location says which folder in
 words (*the logs folder of the LLM data directory*); a line about something you
-saved says what happened without naming it. Models and LoRAs are still named,
+saved says what happened without naming it. Checkpoints are still named,
 because a log that cannot say which model was loaded explains nothing -- by their
 file alone, never the folder it is in under the models folder (2026-12-21: "remove the
 checkpoint folder from that log line"; `mc_log_privacy.model_file`, and the filter takes
-any such folder off a line that names a model's file, `unfolder`); presets, profiles,
-layouts and characters are named, being choices from a list.
+any such folder off a line that names a model's file, `unfolder`); presets, profiles
+and layouts are named, being choices from a list.
+
+LoRAs are not named (2026-12-30: "lora names are appearing in my logs. This is
+violation of PII"). A line gives their number, or a tag, `lora-3f2a`: the same tag for
+the same LoRA until Forge starts again and another after, so the lines about one can
+be followed. The filter every line goes through puts the tag in place of a name in a
+prompt's `<lora:…>`, in a message's `@forge.lora…`, and of any name Forge has for one of
+its LoRAs, tracebacks included. One gap: a LoRA whose whole name could be an ordinary
+word (*portrait*) is found there, in quotation marks or with its file's ending, and not
+bare in a sentence. This is about what this extension writes: Forge prints lines of its
+own on its console, `[LORA] Loaded …` among them, which name the file and are not in
+`model_chain.log`. A log written before this keeps the names it has: delete
+`model_chain.log` and its `.1` to `.3` before sharing one.
 
 Conversation+'s macros are not named: their names are yours. A log line says
 `@macro-3f2a` where it would have said the macro, the same tag for the same macro
