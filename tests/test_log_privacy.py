@@ -301,6 +301,8 @@ class TestTheLinesThatUsedToCarryOne:
         root = pathlib.Path(mc_log_privacy.__file__).parent
         strays = []
         for path in sorted(root.glob("mc_*.py")) + sorted((root / "scripts").glob("*.py")):
+            if path.name == "mc_host_console.py":
+                continue  # Logs nothing: it puts a filter on Forge's own loggers.
             text = path.read_text(encoding="utf-8")
             for found in re.findall(r"logging\.getLogger\(([^)]*)\)", text):
                 if found.strip() != '"model_chain"':
