@@ -98,7 +98,7 @@ class TestTheStripListsTheWholeFamily:
         outputs = {f"job{n}": {"id": f"job{n}", "macro": "krea.cat", "outputs": [
             {"number": 10 + n, "kind": "image", "url": f"/out/job{n}/0", "index": 0}]}
             for n in range(3)}
-        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key: list(outputs.values()))
+        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key, conversation=None: list(outputs.values()))
 
         groups = mc_llm_media.strip(key_of(plus))
 

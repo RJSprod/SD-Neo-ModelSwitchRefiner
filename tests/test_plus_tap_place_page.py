@@ -108,9 +108,9 @@ def test_a_double_tap_counts_across_a_run_that_ends(page):
     assert first == "image.2"
 
 
-def test_a_press_holds_the_row_and_it_goes_to_the_new_run_once_let_go(page):
-    """The row brings the run being made into view as ever (docs/28 §32), once the
-    reader's press on it is over."""
+def test_a_press_let_go_of_leaves_the_row_where_it_is(page):
+    """The row went to the run that had started once the press was over; since 2026-12-30
+    nothing that starts or comes moves it (docs/28 §131)."""
     opened(page, count(done=2, now=3), thread(after=0))
     before = page.evaluate(SPOT, "image.2")
     spot = centre_of_media(page, "image.2")
@@ -121,14 +121,14 @@ def test_a_press_holds_the_row_and_it_goes_to_the_new_run_once_let_go(page):
     settle(page, 120)
     held = page.evaluate(SPOT, "image.2")
     # Let go of off the picture, over the words of a message: no tap, and over.
-    words = page.evaluate("() => { const r = $('.transcript').getBoundingClientRect();"
-                          " return {x: r.left + 40, y: r.top + 20}; }")
-    page.mouse.move(words["x"], words["y"], steps=4)
+    # Straight up, or it would be a drag of the row.
+    top = page.evaluate("$('.transcript').getBoundingClientRect().top")
+    page.mouse.move(spot["x"], top + 20, steps=4)
     page.mouse.up()
     settle(page, 500)
 
     assert held["row"] == before["row"]
-    assert page.evaluate(SPOT, "image.2")["row"] > before["row"]
+    assert page.evaluate(SPOT, "image.2")["row"] == before["row"]
     assert page.evaluate(f"!{VIEWER}") is True
 
 

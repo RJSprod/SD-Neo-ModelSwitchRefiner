@@ -126,7 +126,8 @@ def test_the_gallery_shows_each_threads_pictures_and_videos_a_thread_at_a_time(p
                 (tile.querySelector('.mc-plus-gallery-mark') || {{}}).textContent || ''])}})),
         asked: requests('GET', '/plus/gallery').map((call) => call[2])}})""")
     assert found["title"] == "Gallery"
-    assert found["asked"] == ["/plus/gallery?character=Ada"]
+    # The conversation on screen; what else there is, is named in its answer.
+    assert found["asked"] == ["/plus/gallery?character=Ada&thread=t1"]
     assert found["groups"] == [
         {"title": "Cats", "count": "2 pictures, 1 video", "open": "Open thread",
          "tiles": [["image", "image.1", ""], ["video", "video.1", "▶"], ["image", "image.2", ""]]},
@@ -423,7 +424,7 @@ def test_a_gallery_that_cannot_be_read_says_why(page):
     found = page.evaluate(f"""() => ({{said: {LAYER}.querySelector('.mc-sheet-message').textContent,
         loading: {LAYER}.querySelector('.mc-plus-gallery').textContent}})""")
     assert "The gallery route went away." in found["said"]
-    assert found["loading"] == ""
+    assert found["loading"] == "Try again"
 
 
 def test_a_gallery_put_away_before_its_answer_says_nothing_of_it(page):

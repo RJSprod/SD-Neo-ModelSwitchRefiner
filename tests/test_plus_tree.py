@@ -292,7 +292,7 @@ def test_the_gallery_has_a_thread_and_its_branches_in_one_group(talked, monkeypa
     import mc_llm_media
 
     made = edited(talked, 2, "one, bigger")
-    monkeypatch.setattr(mc_llm_media, "listing", lambda found, most=0, identities=False: [
+    monkeypatch.setattr(mc_llm_media, "listing", lambda found, most=0, identities=False, urls=None: [
         {"number": 1, "kind": "image", "same": found.thread_id}])
 
     (group,) = mc_llm_media.gallery("Ada")

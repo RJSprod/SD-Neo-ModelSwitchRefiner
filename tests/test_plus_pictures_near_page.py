@@ -287,6 +287,18 @@ def test_moving_on_starts_again_from_there(room):
     assert views(room) == ["j8", "j9", "j10"]
 
 
+def test_one_made_while_full_screen_shows_is_had_before_it_is_moved_to(room):
+    """2026-12-30: "I want the full screen view to know when new content is arrived"."""
+    row_of(room, 3)
+    room.evaluate("window.free = true")
+    opened(room, "j2")
+    room.wait_for_function("asked.filter((one) => one.endsWith('view=1')).length === 2")
+    room.evaluate("""(j9) => { const plus = fake.view.conversation.plus; plus.jobs.j9 = j9;
+        const rows = fake.view.conversation.messages; rows[1].plus_jobs = rows[1].plus_jobs.concat(['j9']);
+        setPlus(plus, rows); }""", run("j9", 9, call="j9"))
+    room.wait_for_function("asked.some((one) => one.indexOf('/output/j9/') !== -1 && one.endsWith('view=1'))")
+
+
 def test_the_one_moved_to_is_not_kept_waiting_by_the_ones_around_the_last(room):
     row_of(room)
     opened(room, "j8")

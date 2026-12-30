@@ -690,7 +690,8 @@ def test_a_tap_in_the_row_makes_its_run_the_cards_and_the_row_stays_where_it_was
     assert found["scroll"] == 120
 
 
-def test_a_new_run_while_it_is_open_is_shown_at_the_end(room):
+def test_a_new_run_while_it_is_open_is_at_the_end_and_moves_nothing(room):
+    """2026-12-30: "I should not be scrolled when new content arrives. Stay in view"."""
     runs(room, 6)
     at_start(room)
     room.evaluate("""(j7) => { const plus = fake.view.conversation.plus; plus.jobs.j7 = j7;
@@ -700,7 +701,7 @@ def test_a_new_run_while_it_is_open_is_shown_at_the_end(room):
     found = room.evaluate(STRIP)
     assert found["labels"][-1] == "Picture 7 · @image.7"
     assert found["current"] == ["j7"]
-    assert found["scroll"] >= found["room"] - 1
+    assert found["scroll"] == 0 < found["room"]
 
 
 def test_a_sideways_wheel_moves_the_row_along_and_an_upright_one_never_does(room):

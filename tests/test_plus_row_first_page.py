@@ -174,21 +174,18 @@ def test_a_row_whose_card_shows_its_first_run_opens_at_its_start(page):
     assert found["current"] == ["j1"] and found["scroll"] == 0 and found["seen"]
 
 
-def test_each_run_of_a_count_that_starts_is_brought_into_view_by_as_little_as_it_takes(page):
+def test_no_run_of_a_count_that_starts_moves_the_row(page):
+    """It followed the run being made until 2026-12-30: "I should not be scrolled when new
+    content arrives. Stay in view". The mark says where it is."""
     # Three across and not four: square cells (docs/28 §105).
     page.evaluate("forgeAssistant.plus.setGalleryHeight(160)")
     count_of(page, made=1)
-    # The second and third start where the row shows them: it stays where it is.
     jobs_now(page, j2=counted("j2", 2, True), j3=making("j3", 3))
     found = page.evaluate(ROW, 0)
     assert found["current"] == ["j3"] and found["scroll"] == 0
-    # A script's scroll is no hand of the reader's.
-    at_start(page)
-    # The fourth starts out of view: the row moves until it is in view, and no further.
     jobs_now(page, j3=counted("j3", 3, True), j4=making("j4", 4))
     found = page.evaluate(ROW, 0)
-    assert found["current"] == ["j4"] and found["seen"] and found["mark"] is False
-    assert found["scroll"] == found["edge"] > 0
+    assert found["current"] == ["j4"] and found["scroll"] == 0 and found["mark"] is True
 
 
 @pytest.mark.parametrize("how", HANDS)
@@ -202,7 +199,7 @@ def test_a_row_moved_by_hand_stays_where_the_reader_put_it_until_the_mark(page, 
     jobs_now(page, j4=counted("j4", 4, True), j5=making("j5", 5))
     found = page.evaluate(ROW, 0)
     assert found["current"] == ["j5"] and found["scroll"] == 0 and found["mark"] is True
-    # The mark brings it into view, and the row follows the card's run again.
+    # The mark brings it into view, and the next to start moves nothing either.
     page.evaluate("""() => $('.strip-mark').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true,
         composed: true, pointerId: 1, pointerType: 'mouse', button: 0}))""")
     settle(page, 120)
@@ -210,7 +207,7 @@ def test_a_row_moved_by_hand_stays_where_the_reader_put_it_until_the_mark(page, 
     at_start(page)
     jobs_now(page, j5=counted("j5", 5, True), j6=making("j6", 6))
     found = page.evaluate(ROW, 0)
-    assert found["current"] == ["j6"] and found["seen"] and found["scroll"] == found["room"]
+    assert found["current"] == ["j6"] and found["scroll"] == 0
 
 
 def cut_spot(page, run_id):
@@ -328,9 +325,10 @@ def test_a_run_that_made_nothing_says_why_in_its_frame(page):
 # -- the row in the page ----------------------------------------------------------- #
 
 
-def test_a_run_that_starts_while_the_row_is_out_of_sight_is_in_view_once_it_shows(page):
+def test_a_run_that_starts_while_the_row_is_out_of_sight_leaves_it_where_it_was(page):
     count_of(page, made=3, now=4)
-    assert page.evaluate(ROW, 0)["seen"] is True
+    placed = page.evaluate(ROW, 0)
+    assert placed["seen"] is True and placed["scroll"] > 0
     # Out of sight -- the room put away -- the fourth ends and the fifth starts (one
     # lane: one run of a count is made at a time, and the card follows it).
     page.evaluate("document.getElementById('mc-plus-room').style.display = 'none'")
@@ -338,7 +336,7 @@ def test_a_run_that_starts_while_the_row_is_out_of_sight_is_in_view_once_it_show
     page.evaluate("document.getElementById('mc-plus-room').style.display = ''")
     jobs_now(page)
     found = page.evaluate(ROW, 0)
-    assert found["current"] == ["j5"] and found["seen"] and found["scroll"] == found["edge"] > 0
+    assert found["current"] == ["j5"] and found["scroll"] == placed["scroll"]
     # A new revision draws its reply again: the row stays where it was put.
     jobs_now(page)
     assert page.evaluate(ROW, 0)["scroll"] == found["scroll"]
@@ -376,13 +374,14 @@ def test_a_runs_whole_batch_is_brought_into_view(page):
 
 def test_where_the_row_is_moved_to_holds_through_a_redraw_in_the_same_moment(page):
     count_of(page, made=3, now=4)
+    placed = page.evaluate(ROW, 0)["scroll"]
     # The fourth ends, the fifth starts and a new revision draws the reply again, with no
     # frame between.
     page.evaluate("""([j4, j5]) => { const plus = fake.view.conversation.plus; plus.jobs.j4 = j4;
         plus.jobs.j5 = j5; setPlus(plus); setPlus(plus); }""", [counted("j4", 4, True), making("j5", 5)])
     settle(page, 150)
     found = page.evaluate(ROW, 0)
-    assert found["current"] == ["j5"] and found["seen"] and found["scroll"] == found["edge"]
+    assert found["current"] == ["j5"] and found["scroll"] == placed > 0
     # The same for the mark's: moved by hand, the sixth started, then the mark and a revision.
     by_hand(page, "wheel")
     jobs_now(page, j5=counted("j5", 5, True), j6=making("j6", 6))

@@ -690,7 +690,7 @@ class TestTheList:
         mine = still()
         thread_with([user("make one", mine), reply("done")])
         mc_plus.alias(KEY, "image", "plus:j0123456789abcdef:0", 2)
-        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key: [
+        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key, conversation=None: [
             {"id": "j0123456789abcdef", "macro": "krea.cat", "outputs": [
                 {"number": 2, "kind": "image", "url": "/made/picture"},
                 {"number": 1, "kind": "video", "url": "/made/video"}]}])
@@ -710,7 +710,7 @@ class TestTheList:
         thread_with([user("make one"), reply("made it"), user("and this", later), reply()])
         monkeypatch.setattr(mc_plus, "kept_jobs", lambda conversation: {
             mc_plus.digest("made it"): ["j0123456789abcdef"]})
-        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key: [
+        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key, conversation=None: [
             {"id": "j0123456789abcdef", "macro": "krea.cat", "outputs": [
                 {"number": 2, "kind": "image", "url": "/made/picture"}]}])
         assert [item["name"] for item in media.listing(KEY)] == ["image.1", "image.2"], \
@@ -769,7 +769,7 @@ class TestTheGallery:
 
         mine, clip = still(), fake_video()
         thread_with([user("look", mine), reply(), user("watch", clip), reply("done")])
-        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key: [
+        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key, conversation=None: [
             {"id": "j0123456789abcdef", "macro": "krea.cat", "outputs": [
                 {"number": 2, "kind": "image", "url": "/made/picture"},
                 {"number": 2, "kind": "video", "url": "/made/video"}]}])
@@ -794,7 +794,7 @@ class TestTheGallery:
         clip = fake_video()
         thread_with([user("make one"), reply("made it"), user("this again", clip), reply()])
         mc_plus.alias(KEY, "video", clip, 1)
-        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key: [
+        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key, conversation=None: [
             {"id": "j0123456789abcdef", "macro": "ltx.move", "outputs": [
                 {"number": 1, "kind": "video", "url": "/made/video?x=1"}]}])
         (item,) = media.listing(KEY)

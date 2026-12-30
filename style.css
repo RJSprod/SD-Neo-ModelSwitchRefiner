@@ -17401,8 +17401,9 @@ div.form > div.mc-lv-launch {
     font-size: 0.9em;
     color: var(--body-text-color-subdued, inherit);
 }
-.mc-sheet-plus .mc-plus-gallery-open {
-    margin-left: auto;
+.mc-sheet-plus .mc-plus-gallery-open { margin-left: auto; }
+.mc-sheet-plus .mc-plus-gallery-open,
+.mc-sheet-plus .mc-plus-gallery-retry {
     min-height: 32px;
     padding: 0 12px;
     border-radius: 999px;

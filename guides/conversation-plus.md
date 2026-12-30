@@ -284,7 +284,9 @@ its macros make, left to right.
   picture is whole inside its cell.
 - A video shows its first frame and **▶**. Tap it to play it there. Tap again to
   pause. The video itself loads only then.
-- The gallery follows the picture being made until you move it yourself.
+- New pictures fill their places. The gallery never scrolls by itself.
+- **Two rows**, in the reply's buttons, shows more at once. **One row** goes
+  back. One slider and one scrubber work on both rows. Every reply follows.
 - A single picture or video is that tall too. **Settings** has the same slider.
 - **Stop all images** stays on the card while any picture of the reply is still
   to be made.
@@ -375,6 +377,8 @@ With **Switch**:
 - **Swipe**, or press **← →**, to move to the next or the one before. A swipe
   never presses a zone. It goes through every picture and video on your screen,
   in order. Other branches are in the strip and the Gallery. The corner says where you are, like *3 of 17*.
+- Pictures made while you are in full screen join the end. The corner says
+  *1 new ›*. Press it to go to the newest.
 - A video has no zones. A tap plays or pauses it, a double tap or **✕** leaves,
   and **‹ ›** move. Its bar has a scrubber and the sound. **Hide controls**
   puts the bar away.
@@ -384,7 +388,9 @@ With **Switch**:
 ## The Gallery
 
 - **⋯** → **Gallery** shows every picture and
-  video of your Conversation+ threads, a thread at a time.
+  video of your Conversation+ threads, a thread at a time. The one you are in
+  comes first, all its branches with it. Then the others load, one by one.
+- If some cannot be read, press **Try again** at the end.
 - **Per row** sets how many show in a row.
 - A video shows its first frame and **▶**. Tap it to play it right there. Tap
   again to pause.
@@ -720,7 +726,7 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 - In the Forge Assistant's panel, **⋯** → **Conversation+** turns the open thread
   on or off.
 - **Tap a message** for its buttons. A reply has Retry, Continue, Branch, New
-  thread, Copy, Delete and Delete from here. Yours has Edit and the same, without
+  thread, Copy, Two rows, Delete and Delete from here. Yours has Edit and the same, without
   Retry and Continue. The two deletes need a second press.
 - **Retry** writes the newest reply again, in its place. **‹ ›** beside it turns
   between the old and the new. An earlier reply keeps what came after it too.

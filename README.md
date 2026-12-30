@@ -5765,8 +5765,8 @@ cache when the model's own start runs again ([docs/28 §43 and §56](docs/28-con
    - **Pin:** one macro, used for every message in the thread.
    - **BBox:** Krea 2 and MOSS-Image macros are called with a layout, a box for
      each person, thing or text in the picture.
-6. **Tap a message** for Continue, Branch, New thread, Copy, Delete and Delete
-   from here.
+6. **Tap a message** for Continue, Branch, New thread, Copy, Two rows, Delete
+   and Delete from here.
 7. **More at once.** **Batch size** and **Batch count** on the bar make up to
    10 × 10 pictures for every Forge macro's run in the thread, every one in the
    reply's gallery.
@@ -6561,7 +6561,7 @@ the panel and Conversation+ alike. **Aa** in Conversation+'s composer has its ow
 **A message's actions.** Tap a message in Conversation+ for its row: **Retry** and
 **Continue** on a reply (an earlier reply is carried on in a branch of its own),
 **Edit** on a message of yours, then **Branch** (a branch of everything up to
-it), **New thread**, **Copy**, **Delete** and **Delete from here**. The two deletes
+it), **New thread**, **Copy**, **Two rows** (a reply with a gallery), **Delete** and **Delete from here**. The two deletes
 ask for a second press within three seconds (*Delete 2? Press again*). Branch, and
 Continue on an earlier reply, open the new branch.
 
@@ -6649,6 +6649,14 @@ browser ("Lets just put a smooth size scrubber"). Every cell is a square, a pict
 whole inside it at its own shape: a 21:9 one runs the cell's width with bars over and under
 it, a tall one has them at its sides (2026-12-23: "The media should all live in square cells
 and fit into them"; [docs/28 §105](docs/28-conversation-plus.md)).
+**Nothing that comes scrolls it** (2026-12-30: "I want to see the content populated in place, I
+should not be scrolled when new content arrives. Stay in view"): a picture fills its own frame and
+the row stays where you have it, until you swipe, tap one cut by its edge, or press Again; it
+followed the run being made until then. **Two rows**, among a reply's buttons (the same day: "I'd
+like a "row" button that toggle two rows of gallery so I can see more content"), lays every reply's
+gallery out in two rows, down each column and then along, with the one slider and the one scrubber
+for both, and **One row** puts it back; this browser keeps it
+([docs/28 §131](docs/28-conversation-plus.md)).
 The card's macro, status, prompt and buttons show while its reply shows its own
 actions, and hide with them ("The reply and the message media gallery options should
 show / hide at the same time"): a tap on the reply's words, or on its card anywhere but
@@ -6915,7 +6923,11 @@ has the whole screen already, and there is no ⛶
 moves through every picture and video in the conversation on screen, in its order -- this branch
 alone, one you shared twice in both its places; the strip and the Gallery step through everything
 (2026-12-11): swipe, press ← or → (a remote's D-pad too), or press ‹ › on the
-screen, and *3 of 17* in the corner says where you are. A video there plays and
+screen, and *3 of 17* in the corner says where you are. **What is made while it shows** joins
+its end, and *1 new ›* in the corner goes to the newest (2026-12-30: "I want the full screen view to
+know when new content is arrived"); a reply whose new version takes its place, by Count or Retry,
+leaves you on the picture you are on with the new ones after it
+([docs/28 §131](docs/28-conversation-plus.md)). A video there plays and
 pauses by a tap, with Play/Pause, a scrubber, the time and the sound in a bar, and
 **Hide controls** / **Show controls** to put the bar away or back, which the browser
 remembers; Shift with ← → moves five seconds (the arrows alone used to). On a card,
@@ -7048,8 +7060,12 @@ edges, over 18 px. LLM Studio's Conversation keeps its own header. Your own pict
 while it is drawn again for a new revision.
 
 **The Gallery** (2026-12-11). **Gallery**, under the top bar's ⋯, shows every
-picture and video of the character's Conversation+ threads, a group a thread: the
-newest thread first, and each thread's oldest first. A group's head says its title,
+picture and video of the character's Conversation+ threads, a group a conversation: the one the
+room is on first, every branch of it, and then the others, the newest first, each drawn as it is
+read (2026-12-30: "I also keep getting signal is aborted without reason when I try to open gallery"
+-- all of them in one answer took longer than the page waits;
+[docs/28 §131](docs/28-conversation-plus.md)). One that cannot be read is said, with **Try
+again**. Each group's oldest is first. A group's head says its title,
 how many pictures and videos it has, and **Open thread**, which takes you to it. A
 video is its first frame marked ▶, and a clip of yours is marked *Clip*. **Per row**
 sets how many tiles a row holds, 1 to 10, as the Clipboard's does, and this browser
@@ -7068,7 +7084,7 @@ action that attaches that image"); taken off by a second hold, a thinner soft re
 ring does the same ("a different color border for removing it ... Make it subtle");
 opening one that is attached already draws nothing around it
 ([docs/28 §92.3](docs/28-conversation-plus.md)). Each picture and
-video is listed once, in the oldest thread it is in: a branch copies the messages and
+video of a conversation is listed once, in the oldest branch it is in: a branch copies the messages and
 replies before it, which are the same files on disk. Only one video plays at a time -- in the room, the Gallery
 and full screen: one that starts stops the one that was playing, back at its start.
 

@@ -685,15 +685,26 @@ def for_ids(ids) -> list:
     return shown
 
 
-def for_thread(key) -> list:
+def maker_of(record) -> str | None:
+    """The thread whose job made the output ``record`` names, ``""`` when that is not known;
+    ``None`` for a record no job made."""
+    record = str(record or "")
+    if not record.startswith(OUTPUT_PREFIX):
+        return None
+    job = _known(record[len(OUTPUT_PREFIX):].split(":", 1)[0])
+    return str((job or {}).get("thread_id") or "")
+
+
+def for_thread(key, conversation=None) -> list:
     """Every job of a thread, oldest first: its own, and those of the replies it copied
     from the thread it was branched from, whose cards it shows (:func:`mc_plus.reply_jobs`).
-    Older ones are read from their own files, and those lost made again (:func:`_recall`)."""
+    Older ones are read from their own files, and those lost made again (:func:`_recall`).
+    ``conversation``: the thread's, for a caller that has just read it."""
     import mc_plus
     import mc_plus_old_jobs
 
     _load()
-    conversation = _conversation_of(key)
+    conversation = _conversation_of(key) if conversation is None else conversation
     shown = _shown_by(conversation)
     old = _recall(key, conversation,
                   list(shown) + mc_plus_old_jobs.job_ids(mc_plus.made_in(key, {})))

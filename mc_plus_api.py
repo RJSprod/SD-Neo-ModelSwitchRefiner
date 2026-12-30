@@ -44,7 +44,9 @@ wrote into it), each a request and its answer -- nothing is held open
                                             (``mc_llm_media.strip``)
     GET    {PREFIX}/gallery?character       the Gallery: every picture and video of the
                                             character's Conversation+ threads, a group a
-                                            thread (``mc_llm_media.gallery``)
+                                            conversation; with ``thread`` that one alone and
+                                            ``rest``, the others to ask for with ``family``
+                                            (``mc_llm_media.gallery_opened``)
     GET    {PREFIX}/objects                 the files a message can name, ``@object.NAME``:
                                             ``{name, kind}`` each (``mc_plus_objects``)
     GET    {PREFIX}/objects/picture?name    a small picture of one of them, for its row
@@ -1193,13 +1195,20 @@ def _samples(replies, made_here) -> list:
 
 
 def gallery(query: dict) -> tuple:
-    """Every picture and video of a character's Conversation+ threads, a group a thread
-    (:func:`mc_llm_media.gallery`): the room's Gallery."""
+    """The room's Gallery (:mod:`mc_llm_media`), a conversation at a time: with ``thread``,
+    the one on screen, whole, and ``rest``, the others to ask for one after another with
+    ``family``. With neither, every one of them in one answer."""
     import mc_llm_media
 
     character = str(query.get("character") or "").strip()
     if not character:
         return _error("Whose gallery?")
+    if "family" in query:
+        found = mc_llm_media.gallery_of(character, query.get("family"))
+        return 200, {"ok": True, "groups": [found] if found else []}
+    if "thread" in query:
+        found, rest = mc_llm_media.gallery_opened(character, str(query.get("thread") or ""))
+        return 200, {"ok": True, "groups": [found] if found else [], "rest": rest}
     return 200, {"ok": True, "groups": mc_llm_media.gallery(character)}
 
 
