@@ -338,3 +338,55 @@ and at 16 an eye fell apart. The model was trained to take noise away; it does n
 as a diffusion upscaler does.
 
 Checks: `tests/test_winky_blur.py`.
+
+## 15. SeedVR2 in WinkyUpscaler 2's place (2026-12-30)
+
+"I want to replace winky with SeedVR2 ... this is just a complete swap out", then "make seedVR2 nvidia
+gpu only, no fall back to intel arc or cpu. Also, no fall back to winky ... if processors are busy, than
+we wait! It should simply delay what ever we are doing and complete when a GPU frees up", and "Build
+with unloading". §11, §13 and §14 are what it replaced; the line, the setting's rule (never one above
+the one chosen) and the process of its own are kept.
+
+**The network** is `vendor/seedvr2/still.py`: the 3B model for one still picture, rewritten from numz's
+ComfyUI copy (its README there says what was changed), with cmeka's Q5_K_M transformer (2.4 GB) and
+numz's half-precision autoencoder (0.5 GB), both pinned by revision and SHA-256. It is one step. The
+transformer's windows are worked one after another in place, so the whole picture goes through it at once
+and only the autoencoder is tiled, 1024 pixels at a time with 128 shared and blended.
+
+**Memory.** 2.4 GB of weights, 2.6 more at most while it works, reached at 4096 x 4096, and the
+driver's share: `NEED` is 6 GB for every size. Measured as the peak of the live tensors, on the processor.
+
+**Which card, and the wait** (`mc_seedvr2_queue.py`). `busy_on` says what works on a card. An idle one
+is asked for alone, one with room before one that must be cleared. When none is idle it takes a place
+in line on every card it may use and the first to be given to it wins, the others withdrawn: looking
+once a second instead would never find the gap between two pictures of a queue. A card another program
+works on has no line, so that one is looked at.
+
+**The turn** is `mc_turns`' own, SeedVR2 a guest there beside the Voice Box, with two things new:
+
+- `gentle`: nothing is moved that it has room beside, and what is moved is looked at after each step:
+  another idle guest, the idle language model, the image model, WanGP. WanGP on a Mini Paint that
+  offers no lease is waited for, and left as it is where there is room.
+- `inside_job`: a reference is asked for from inside Forge's own generation. A turn on that card would
+  wait for the generation, and the generation for the turn. So it does not wait for that job, goes before
+  a turn that does, keeps the image model in system RAM whatever the setting says (dropped, it would not
+  come back for a generation already begun), warms nothing up after, and its process is gone before the
+  generation goes on.
+
+It is told to the broker as the other guests are, so WanGP's figures need nothing of their own.
+
+**It stays loaded only for a picture that is waiting now.** Idle models come back the sooner.
+
+**A soft picture** (`mc_upscale_blur.py`). SeedVR2 is given the picture already at the size it is to be,
+so it is the blur there that counts: 5 pixels came out sharp, 10 did not, and the same picture made at
+0.4 of the size did. A sharp picture of 64 pixels made ten times as large in one go was as good as made
+smaller and resized, so a sharp one has no such limit.
+
+**Checked** with the real weights, on a processor. Against numz's own modules at full precision: the
+autoencoder to 5e-7 and 2e-7, twelve of 32 blocks to 4e-7, the unpacking of the weights to the last bit.
+Tiled against whole, no join to be seen. The worker's own process: started, stopped half way, asked again
+at an odd size, ended. **Not run on an NVIDIA card, on Windows or in a running Forge**: the time a
+picture takes there, and that the memory is what was measured here, are the user's first run's to say.
+
+Checks: `tests/test_seedvr2_queue.py`, with the cards' real drivers and a made-up process, and a real
+process with a made-up worker; `tests/test_upscale_blur.py`.

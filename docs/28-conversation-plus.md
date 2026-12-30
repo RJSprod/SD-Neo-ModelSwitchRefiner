@@ -7499,12 +7499,15 @@ the newest.
 
 **The size.** "First scale the image to 1mp and then perform the upscale", to cap it. A smaller
 picture is not enlarged first: that would soften it before it is sharpened. 1 megapixel comes back
-as 16. One too soft for its size is brought down further, and its card says so (docs/31 §14).
+as 16. One too soft for its size is brought down further, and its card says so (docs/31 §14, §15).
 
 **A lane of its own.** On Forge's lane it would hold up pictures, and wait for a language model it
 may not share a card with. Since later the same day the lane hands it to the one line every upscale
 waits in, which chooses the device (docs/31 §13). *Stop all images* stops it
 too. A done card has no Again: the same picture would come out.
+
+**SeedVR2 since 2026-12-30** (docs/31 §15): an NVIDIA card alone, waited for as long as it takes, and
+a picture too soft is made less than four times as large.
 
 Checks: `tests/test_plus_upscale.py`, `tests/test_plus_upscale_page.py` (Chromium). The real network
 was run on one 1600 x 1200 picture. Not run in a running Forge or with a real chat model.

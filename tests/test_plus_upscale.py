@@ -3,7 +3,7 @@
 2026-12-29: "I can just pass that call to have the LLM upscale an image based on context of
 conversation, or I can do something like @upscale.image2 and get a upscaled image returned".
 The conversation, the store and the jobs are the real ones; the model is a list of events and
-WinkyUpscaler 2 a plain resize that ticks as it does.
+SeedVR2 a plain resize that ticks as it does.
 """
 
 from __future__ import annotations
@@ -13,12 +13,13 @@ import logging
 import pytest
 from PIL import Image
 
-import mc_moss_ref_upscale as winky
+import mc_moss_ref_upscale as network
 import mc_plus
 import mc_plus_history
 import mc_plus_jobs as jobs
 import mc_plus_macros as macros
 import mc_plus_upscale as upscale
+import mc_seedvr2_runtime as runtime
 from test_plus_attach import made_picture as made_job, refused
 from test_plus_conversation import Model, chats, key_of, macro, plus, send, snapshot, store, thread  # noqa: F401
 
@@ -27,17 +28,17 @@ from test_plus_conversation import Model, chats, key_of, macro, plus, send, snap
 def quick(monkeypatch):
     given = []
 
-    def enlarged(picture, tick=None, on=None):
+    def enlarged(picture, size, tick=None, say=None):
         given.append(picture.size)
         for done in range(5):
             if tick is not None and tick(done, 4):
-                raise winky.Stopped()
-            if on is not None:
-                on("NVIDIA GeForce RTX 5090")  # its turn has come
-        return picture.resize((picture.width * 4, picture.height * 4))
+                raise runtime.Stopped()
+            if say is not None:
+                say("Upscaling on the NVIDIA GeForce RTX 5090")  # its turn has come
+        return picture.resize(size)
 
-    monkeypatch.setattr(winky, "enlarged", enlarged)
-    monkeypatch.setattr(winky, "ready", lambda: True)
+    monkeypatch.setattr(network, "enlarged", enlarged)
+    monkeypatch.setattr(network, "ready", lambda: True)
     return given
 
 
@@ -165,7 +166,7 @@ class TestAMessage:
         Model(monkeypatch)
         number = made_picture(plus)
         assert refused(plus, {"text": "@upscale.image99"})["message"] == "There is no @image.99 in this conversation."
-        monkeypatch.setattr(winky, "ready", lambda: False)
+        monkeypatch.setattr(network, "ready", lambda: False)
         assert refused(plus, {"text": f"@upscale.image{number}"}, "op-r2")["message"] == upscale.NOT_READY
 
     def test_in_an_ordinary_conversation_it_is_a_word(self, thread, monkeypatch):
@@ -197,7 +198,7 @@ class TestTheRun:
         picture.info["parameters"] = "a cat\nSteps: 8, Seed: 5"
         made = upscale.upscaled(picture)
         assert made.info["parameters"] == ("a cat\nSteps: 8, Seed: 5, Postprocess upscale by: 4, "
-                                           "Postprocess upscaler: WinkyUpscaler 2 Detailed")
+                                           "Postprocess upscaler: SeedVR2 3B")
         assert made.getpixel((10, 10)) == (255, 255, 255)
         assert "parameters" not in upscale.upscaled(Image.new("RGB", (8, 8))).info
 
@@ -230,11 +231,22 @@ class TestTheRun:
             raise MemoryError("no")
 
         job = self.started(plus, monkeypatch)
-        monkeypatch.setattr(winky, "enlarged", broken)
+        monkeypatch.setattr(network, "enlarged", broken)
         with caplog.at_level(logging.WARNING, logger="model_chain"):
             jobs._work(job)
         assert job["state"] == "failed" and "could not be upscaled (MemoryError)" in job["error"]
         assert "upscale failed (MemoryError)" in caplog.text
+
+    def test_what_kept_it_from_a_card_is_said_as_it_is(self, plus, monkeypatch):
+        def broken(*_, **__):
+            raise runtime.Failed("SeedVR2 needs an NVIDIA graphics card, and none was found.")
+
+        job = self.started(plus, monkeypatch)
+        monkeypatch.setattr(network, "enlarged", broken)
+        jobs._work(job)
+        assert job["state"] == "failed" and job["error"] == (
+            "The picture could not be upscaled. SeedVR2 needs an NVIDIA graphics card, and none was found. "
+            "model_chain.log has the details.")
 
     def test_it_waits_for_no_picture_and_holds_none_up(self, plus, monkeypatch):
         macro("krea.bird")
@@ -246,9 +258,9 @@ class TestTheRun:
         assert set(jobs.LANES) == {"forge", "wangp", "upscale"}
 
     def test_a_blurry_one_says_what_was_done_on_its_card(self, plus, monkeypatch):
-        import mc_winky_blur
+        import mc_upscale_blur
 
         job = self.started(plus, monkeypatch)
-        monkeypatch.setattr(mc_winky_blur, "mendable", lambda picture: picture.resize((7, 5)))
+        monkeypatch.setattr(mc_upscale_blur, "made_at", lambda picture, size, least: (picture.width * 2, picture.height * 2))
         jobs._work(job)
-        assert job["state"] == "done" and "made 7x5 first" in job["note"]
+        assert job["state"] == "done" and "it was made 2 times" in job["note"]

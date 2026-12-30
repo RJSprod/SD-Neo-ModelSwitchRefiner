@@ -12,8 +12,9 @@ of it: neither the author's repository nor that page names a licence, so it is t
 to fetch. It goes into ``models/moss_ref``, where the accordion looks
 (:func:`mc_moss_ref.adapters`).
 
-A second file beside it, since 2026-12-29, sharpens the reference
-(:mod:`mc_moss_ref_upscale`). One press fetches whichever of the two are missing.
+SeedVR2's two files, which sharpen the reference and are what ``@upscale`` runs
+(:mod:`mc_moss_ref_upscale`), go into ``models/seedvr2``. One press fetches whichever of the three
+are missing.
 
 The accordion's **Last image** is served from here too (:mod:`mc_moss_ref_pictures`), to
 whoever is signed in where the WebUI asks for a login: it is the user's own photo.
@@ -90,18 +91,23 @@ def component():
                      destination=FILE, size=SIZE, sha256=SHA256, version="v2")
 
 
-def sharpener():
+def sharpener() -> list:
+    """SeedVR2's files that are not here."""
     from prompt_master.provisioning.manifest import Component
 
-    base = upscale.SOURCE.replace("https://github.com/", "https://raw.githubusercontent.com/")
-    return Component(component_id="moss-ref-sharpener", url=f"{base}/{upscale.REVISION}/weights/{upscale.FILE}",
-                     destination=upscale.FILE, size=upscale.SIZE, sha256=upscale.SHA256, version="2")
+    return [Component(component_id=f"seedvr2-{what}", url=f"{each.source}/{each.file}", destination=each.file,
+                      size=each.size, sha256=each.sha256, version="3b")
+            for what, each in zip(("transformer", "autoencoder"), upscale.WEIGHTS) if not upscale.here(each)]
+
+
+def folder_of(component) -> str:
+    return mc_moss_ref.own_folder() if component.destination == FILE else upscale.folder()
 
 
 def missing(found=None) -> list:
-    """What one press downloads: the newest adapter and the sharpener, less what is here."""
+    """What one press downloads: the newest adapter and SeedVR2, less what is here."""
     names = mc_moss_ref.adapters() if found is None else found
-    return ([] if FILE in names else [component()]) + ([] if upscale.ready() else [sharpener()])
+    return ([] if FILE in names else [component()]) + sharpener()
 
 
 def status() -> dict:
@@ -129,24 +135,24 @@ def start() -> tuple:
         if _now["state"] == RUNNING:
             return 200, None
         try:
-            folder = Path(mc_moss_ref.own_folder())
-            folder.mkdir(parents=True, exist_ok=True)
-            wanted = missing()
+            wanted = [(each, Path(folder_of(each))) for each in missing()]
             if not wanted:
                 return 200, None
-            total = sum(each.size for each in wanted)
-            parts = [folder / (each.destination + ".part") for each in wanted]
+            for _each, folder in wanted:
+                folder.mkdir(parents=True, exist_ok=True)
+            total = sum(each.size for each, _folder in wanted)
+            parts = [folder / (each.destination + ".part") for each, folder in wanted]
             held = sum(part.stat().st_size for part in parts if part.is_file())
-            if shutil.disk_usage(folder).free < total - held + SPARE:
+            if shutil.disk_usage(wanted[-1][1]).free < total - held + SPARE:
                 return 507, ("There is not enough room on the models folder's drive for it: "
                              f"{total // 1_000_000} MB.")
         except Exception as error:
             logger.warning("Model Chain: MOSS Ref Fast's folder could not be made (%s)",
                            type(error).__name__)
-            return 500, "Its folder, models/moss_ref, could not be made."
+            return 500, "Its folder in Forge's models folder could not be made."
         cancel = threading.Event()
         _now.update(state=RUNNING, done=held, message="", cancel=cancel, total=total)
-    threading.Thread(target=_work, args=(folder, wanted, cancel), name="moss-ref-download",
+    threading.Thread(target=_work, args=(wanted, cancel), name="moss-ref-download",
                      daemon=True).start()
     return 200, None
 
@@ -158,7 +164,7 @@ def cancel() -> None:
         event.set()
 
 
-def _work(folder, wanted, stop) -> None:
+def _work(wanted, stop) -> None:
     before = 0
 
     def tick(done, _total):
@@ -171,8 +177,8 @@ def _work(folder, wanted, stop) -> None:
     try:
         from prompt_master.provisioning.downloader import download
 
-        for each in wanted:
-            what = "adapter" if each.destination == FILE else "sharpener for references"
+        for each, folder in wanted:
+            what = "adapter" if each.destination == FILE else "sharpener for references (SeedVR2)"
             logger.info("Model Chain: MOSS Ref Fast's %s is being downloaded (%d MB)", what,
                         each.size // 1_000_000)
             download(each, folder / each.destination, tick)

@@ -12,11 +12,11 @@ perform the upscale."
 * **It is called** as a macro is (``<macro name="upscale" picture="@image.2"/>``), so its
   picture has a card, a number, a place in the Gallery and full screen like any other. It is
   none of your macros: nothing lists it, and :func:`record` is what stands for it.
-* **It runs** WinkyUpscaler 2 (:mod:`mc_moss_ref_upscale`) on whatever device is free, in the
-  one line every upscale waits in (:mod:`mc_winky_queue`), so no picture or reply waits for it.
-  A picture over :data:`MOST` pixels is brought down to that first, so none comes back larger
-  than 16 megapixels; a smaller one is not enlarged before, which would only soften it.
-  One too soft for its size is brought down further (:mod:`mc_winky_blur`), and its card says so.
+* **It runs** SeedVR2 (:mod:`mc_moss_ref_upscale`) on an NVIDIA card, waiting for one as long as
+  that takes, in the one line every upscale waits in (:mod:`mc_seedvr2_queue`). A picture over
+  :data:`MOST` pixels is brought down to that first, so none comes back larger than 16 megapixels.
+  One too soft for that is made less than four times as large (:mod:`mc_upscale_blur`), and its
+  card says so.
 
 Nothing here logs a picture's name or a word of yours.
 """
@@ -28,7 +28,7 @@ import logging
 import math
 import re
 
-import mc_moss_ref_upscale as winky
+import mc_moss_ref_upscale as upscale
 
 logger = logging.getLogger("model_chain")
 
@@ -86,7 +86,7 @@ def refusal(key, text) -> str:
     """Why a message that names it cannot go, or ``""``."""
     if not names_in(text):
         return ""
-    if not winky.ready():
+    if not upscale.ready():
         return NOT_READY
     import mc_plus
 
@@ -124,7 +124,7 @@ def capped(picture):
     """``picture`` on white, brought down to :data:`MOST` pixels when it has more."""
     from PIL import Image
 
-    picture = winky.on_white(picture)
+    picture = upscale.on_white(picture)
     width, height = picture.size
     if width * height <= MOST:
         return picture
@@ -132,24 +132,25 @@ def capped(picture):
     return picture.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.LANCZOS)
 
 
-BLURRED = ("It was blurry for its size, so it was made {0}x{1} first: the upscaler only sharpens a "
-           "blur a pixel or two wide.")
+BLURRED = ("It was too blurry to be sharp four times as large, so it was made {0} times: the "
+           "upscaler only takes away a narrow blur.")
 
 
-def upscaled(picture, tick=None, on=None, blurred=None):
-    """``picture`` four times as large each way, from :func:`capped`: ``tick`` and ``on`` as
+def upscaled(picture, tick=None, say=None, blurred=None):
+    """``picture`` four times as large each way, from :func:`capped`: ``tick`` and ``say`` as
     :func:`mc_moss_ref_upscale.enlarged` calls them. ``blurred(words)`` is told when it was too
-    soft for its size and brought down for it. The infotext it was made with goes on with it,
-    with the two entries Forge's Extras adds."""
-    import mc_winky_blur
+    soft for that and is made smaller. The infotext it was made with goes on with it, with the two
+    entries Forge's Extras adds."""
+    import mc_upscale_blur
 
     said = str((getattr(picture, "info", None) or {}).get("parameters") or "").rstrip()
-    whole = capped(picture)
-    given = mc_winky_blur.mendable(whole)
-    if given is not whole and blurred is not None:
-        blurred(BLURRED.format(*given.size))
-    made = winky.enlarged(given, tick, on=on)
+    given = capped(picture)
+    whole = tuple(side * upscale.TIMES for side in given.size)
+    size = mc_upscale_blur.made_at(given, whole, 1.0)
+    if size != whole and blurred is not None:
+        blurred(BLURRED.format(f"{size[0] / given.width:.2g}"))
+    made = upscale.enlarged(given, size, tick, say=say)
     if said:
         made.info["parameters"] = (f"{said}, Postprocess upscale by: {made.width / picture.width:.4g}, "
-                                   "Postprocess upscaler: WinkyUpscaler 2 Detailed")
+                                   f"Postprocess upscaler: {upscale.NAME}")
     return made

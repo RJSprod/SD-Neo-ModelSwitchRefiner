@@ -89,7 +89,7 @@
             } else if (older) {
                 words = found.message || "You have an older adapter. A newer one, trained far longer, is ready to download.";
             } else if (extra) {
-                words = found.message || "One more file is ready to download: it sharpens the reference picture. Everything else is here.";
+                words = found.message || "SeedVR2 is ready to download: it sharpens the reference picture and is what @upscale runs. Everything else is here.";
             } else if (found.installed && (found.adapters || []).length > 1) {
                 words = "Ready. On Txt2Img, press ↻ beside Adapter in MOSS Ref Fast and choose the newest one.";
             } else if (found.installed) {

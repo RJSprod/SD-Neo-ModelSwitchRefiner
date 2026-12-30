@@ -1313,7 +1313,7 @@
             : [];
     }
 
-    // @upscale (mc_plus_upscale.py): WinkyUpscaler 2 on a picture of the conversation, the
+    // @upscale (mc_plus_upscale.py): SeedVR2 on a picture of the conversation, the
     // model choosing it from what you say, or the one written after it.
     const UPSCALE_WORD = "upscale";
 
@@ -6642,7 +6642,7 @@
     /** "Krea 2 · New picture", "MOSS-Image · Reference to image · ImageStitch": the
      *  macro's words where it is still kept, the kinds' otherwise. */
     function jobLabel(job) {
-        if (job.target === UPSCALE_WORD) return "WinkyUpscaler 2";
+        if (job.target === UPSCALE_WORD) return "SeedVR2";
         const macro = macroNamed(job.macro);
         const family = catalog.families[job.family] || "";
         const kind = (macro && macro.kind_label) || catalog.kinds[job.kind] || "";

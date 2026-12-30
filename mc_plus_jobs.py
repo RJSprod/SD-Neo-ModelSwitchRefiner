@@ -82,8 +82,8 @@ STATE_TEXT = {
 FORGE = "forge"
 WANGP = "wangp"
 UPSCALE = "upscale"
-"""``@upscale``'s own lane (:mod:`mc_plus_upscale`): it is the processor's work, so it waits
-for no picture and holds none up."""
+"""``@upscale``'s own lane (:mod:`mc_plus_upscale`): it waits for a graphics card by itself
+(:mod:`mc_seedvr2_queue`), whichever comes free, so it stands in neither queue."""
 LANES = (FORGE, WANGP, UPSCALE)
 
 WROTE_REPLY = "reply"
@@ -4124,11 +4124,11 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
 def _run_upscale(job: dict, pictures: dict, stop) -> list:
     """``@upscale``: the picture its call names, or the newest when it names none, made four
     times as large (:mod:`mc_plus_upscale`), kept as any other a macro makes."""
-    import mc_moss_ref_upscale as winky
-
+    import mc_moss_ref_upscale
     import mc_plus_upscale
+    from mc_seedvr2_runtime import Failed, Stopped
 
-    if not winky.ready():
+    if not mc_moss_ref_upscale.ready():
         raise Refused(mc_plus_upscale.NOT_READY)
     picture = pictures.get("picture")
     if picture is None:
@@ -4140,11 +4140,11 @@ def _run_upscale(job: dict, pictures: dict, stop) -> list:
     _set(job, RUNNING, status="Upscaling…")
     where = {"words": "Waiting to upscale", "began": time.time()}
 
-    def on(name: str) -> None:
-        where.update(words=f"Upscaling on the {name}", began=time.time())
+    def say(words: str) -> None:
+        where.update(words=words, began=time.time())
 
-    def tick(done: int, tiles: int) -> bool:
-        _live(job, progress=progress_of({"fraction": done / tiles, "text": where["words"]},
+    def tick(done: int, steps: int) -> bool:
+        _live(job, progress=progress_of({"fraction": done / steps, "text": where["words"]},
                                         time.time() - where["began"]))
         return stop is not None and stop.is_set()
 
@@ -4152,13 +4152,14 @@ def _run_upscale(job: dict, pictures: dict, stop) -> list:
         _set(job, note=" ".join(filter(None, (job.get("note"), words))))
 
     try:
-        made = mc_plus_upscale.upscaled(picture, tick, on, blurred)
-    except winky.Stopped:
+        made = mc_plus_upscale.upscaled(picture, tick, say, blurred)
+    except Stopped:
         raise _Cancelled()
     except Exception as error:
         logger.warning("Model Chain: a Conversation+ upscale failed (%s)", type(error).__name__,
                        exc_info=True)
-        said = f"The picture could not be upscaled ({type(error).__name__}). model_chain.log has the details."
+        why = f". {error}" if isinstance(error, Failed) else f" ({type(error).__name__})."
+        said = f"The picture could not be upscaled{why} model_chain.log has the details."
         _explained(said)
         raise Refused(said)
     _live(job, progress=None, status="Keeping the picture…")

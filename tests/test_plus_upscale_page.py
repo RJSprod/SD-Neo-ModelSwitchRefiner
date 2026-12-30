@@ -38,7 +38,7 @@ def test_its_card_says_how_far_it_is_and_what_it_made(page):
     page.evaluate("openPlus()")
     said = card(page, state="running", outputs=[],
                 progress={"fraction": 0.44, "text": "Upscaling", "elapsed": 20, "left": 25})
-    for words in ("@upscale", "WinkyUpscaler 2", "Upscaling \u00b7 44%", "Cancel", "Stop all images"):
+    for words in ("@upscale", "SeedVR2", "Upscaling \u00b7 44%", "Cancel", "Stop all images"):
         assert words in said, words
     done = card(page, state="done", over=True, seq=3, progress=None,
                 outputs=[{"kind": "image", "number": 3, "width": 4096, "height": 4096, "url": OUT.format("u1")}])
