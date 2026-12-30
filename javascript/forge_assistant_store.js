@@ -184,15 +184,18 @@
         let timer = null;
         const expired = new Promise((resolve, reject) => {
             timer = window.setTimeout(() => {
-                if (owned) {
-                    try {
-                        owned.abort();
-                    } catch (error) { /* already gone */ }
-                }
+                // Said before the request is let go of: the first of the two to fail is what
+                // the page shows, and the browser's own is "signal is aborted without reason"
+                // (2026-12-30).
                 const error = new Error(why || "The server did not answer in time.");
                 error.code = "TIMEOUT";
                 error.timeout = true;
                 reject(error);
+                if (owned) {
+                    try {
+                        owned.abort();
+                    } catch (failed) { /* already gone */ }
+                }
             }, ms);
         });
         const request = start(owned ? owned.signal : undefined);

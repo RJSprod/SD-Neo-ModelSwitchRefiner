@@ -279,7 +279,7 @@ class TestWhatTheGuideSays:
         # what works while a reply is written (2026-12-28). And for every picture in the
         # strip, and Go to message from the Gallery (2026-12-29). And for @inspect, and an
         # upload's own notes (the same day).
-        assert len(GUIDE.split()) < 8250
+        assert len(GUIDE.split()) < 8400
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

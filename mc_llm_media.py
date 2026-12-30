@@ -39,6 +39,7 @@ Nothing here logs a message's words, a file's name or a description.
 from __future__ import annotations
 
 import copy
+import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
@@ -842,7 +843,7 @@ def let_go(found: Found | None) -> None:
 # ------------------------------------------------------------- the list --
 
 
-def listing(key, most: int | None = MOST_LISTED, identities: bool = False) -> list:
+def listing(key, most: int | None = MOST_LISTED, identities: bool = False, urls: dict | None = None) -> list:
     """The thread's pictures and videos as the page lists them, newest first:
     ``{name, kind, number, label, thumb, seconds, span, tokens, described, cut, url,
     tile, playable}``, at most ``most``.
@@ -864,6 +865,15 @@ def listing(key, most: int | None = MOST_LISTED, identities: bool = False) -> li
     import mc_llm_conversation_store as store_module
     import mc_plus
     import mc_plus_jobs
+
+    # Each kept file looked for once, however many branches carry it.
+    urls = {} if urls is None else urls
+
+    def served_at(record, whole=True):
+        if (record, whole) not in urls:
+            urls[(record, whole)] = mc_llm_attachments.serving_url(record) if whole else \
+                mc_llm_attachments.serving_url(record, whole=False)
+        return urls[(record, whole)]
 
     conversation, _ = store_module.read(service.chats(), key)
     messages = list(conversation.messages)
@@ -894,7 +904,7 @@ def listing(key, most: int | None = MOST_LISTED, identities: bool = False) -> li
                 if not number:
                     continue
                 found = described_for(character, record)
-                served = mc_llm_attachments.serving_url(record)
+                served = served_at(record)
                 first = served + "?first=1" if served else ""
                 put(VIDEO, number, index, label="Your video", thumb=first, url=first, tile=first,
                     seconds=meta.get("seconds"),
@@ -906,18 +916,18 @@ def listing(key, most: int | None = MOST_LISTED, identities: bool = False) -> li
                     continue
                 # Shown as attached; a list's or a gallery's tile the record, at most
                 # 640 pixels, so a grid of them is not a grid of originals to fetch.
-                served = mc_llm_attachments.serving_url(record)
-                small = mc_llm_attachments.serving_url(record, whole=False)
+                served = served_at(record)
+                small = served_at(record, False)
                 put(IMAGE, number, index, label="Your picture", thumb=small, url=served,
                     tile=small)
     replies = _replies_of(conversation)
-    jobs = mc_plus_jobs.for_thread(key)
+    jobs = mc_plus_jobs.for_thread(key, conversation)
     # Where Go to message takes you, for the Gallery (:func:`_places`).
     places = _places(conversation, jobs) if identities else {}
     for job in jobs:
         order = replies.get(str(job.get("id") or ""), len(messages))
         place = places.get(str(job.get("id") or ""))
-        for output in job.get("outputs") or []:
+        for position, output in enumerate(job.get("outputs") or [], start=1):
             number = int(output.get("number") or 0)
             if not number:
                 continue
@@ -930,6 +940,8 @@ def listing(key, most: int | None = MOST_LISTED, identities: bool = False) -> li
             # it is shown from what the macro made -- a video as itself, never the
             # frames a message of yours carried it to the model as.
             made = items[f"{kind}.{number}"]
+            if identities:
+                made.setdefault("same", f"{mc_plus_jobs.OUTPUT_PREFIX}{job.get('id')}:{position}")
             made["label"] = "Made by " + ("@" + str(job["macro"]) if job.get("macro") else "a macro")
             if place is not None:
                 made["index"], made["version"] = place
@@ -946,9 +958,10 @@ def listing(key, most: int | None = MOST_LISTED, identities: bool = False) -> li
                 recorded[kind].setdefault(int(number or 0), []).append(str(record))
         prefix = mc_plus_jobs.OUTPUT_PREFIX
         for item in shown:
-            records = sorted(recorded[item["kind"]].get(item["number"]) or [])
-            made = [record for record in records if record.startswith(prefix)]
-            item["same"] = (made or records or [f"{key.thread_id}/{item['name']}"])[0]
+            if not item.get("same"):
+                records = sorted(recorded[item["kind"]].get(item["number"]) or [])
+                made = [record for record in records if record.startswith(prefix)]
+                item["same"] = (made or records or [f"{key.thread_id}/{item['name']}"])[0]
             item.setdefault("index", item["order"])
             item.setdefault("version", 0)
     for item in shown:
@@ -960,64 +973,105 @@ def listing(key, most: int | None = MOST_LISTED, identities: bool = False) -> li
 
 def gallery(character) -> list:
     """Every picture and video of ``character``'s Conversation+ threads, a group a
-    thread (2026-12-11: "a media gallery view for all the media grouped by its
-    thread"): ``[{thread_id, title, updated, items}]``, the threads newest first as
-    the room lists them, and each one's media in the order they came, oldest first --
-    :func:`listing`'s items, each with the ``thread`` it came in and the ``index`` and
-    ``version`` of its message there (Go to message): a thread's branches are one group,
-    and every one of them is listed (2026-12-29: "need to contain every image created in
-    that thread, regardless if it was internally branched"). A thread with none is left out, and so is one that
-    cannot be read."""
+    conversation (2026-12-11: "a media gallery view for all the media grouped by its
+    thread"), the newest first: :func:`gallery_of` for each of :func:`gallery_families`.
+    A conversation with none is left out, and a picture of yours sent in two is in the older."""
+    families = _gallery_threads(character)
+    groups = [group for group in (gallery_of(character, family, families=families) for family in families)
+              if group is not None]
+    seen: set = set()
+    for group in sorted(groups, key=lambda group: min(item["thread"] for item in group["items"])):
+        group["items"] = [item for item in group["items"]
+                          if not item.get("same") or not (item["same"] in seen or seen.add(item["same"]))]
+        for item in group["items"]:
+            item.pop("same", None)
+    return [group for group in groups if group["items"]]
+
+
+def _gallery_threads(character) -> dict:
+    """``{family's first thread: [its threads as the room lists them]}``, the family that
+    changed last first."""
     import mc_llm_conversation_service as service
-    import mc_llm_conversation_store as store_module
     import mc_plus
 
     character = str(character or "").strip()
     mine = set(mc_plus.threads_of(character))
-    listed = []
+    families: dict = {}
     for thread in service.threads(character):
         thread_id = str(thread.get("thread_id") or "")
-        if thread_id not in mine:
-            continue
+        if thread_id in mine:
+            families.setdefault(str(thread.get("family") or thread_id), []).append(thread)
+    return dict(sorted(families.items(), reverse=True,
+                       key=lambda found: max(thread.get("updated") or 0 for thread in found[1])))
+
+
+def gallery_opened(character, thread) -> tuple:
+    """What the Gallery opens with: the conversation ``thread`` is in, whole
+    (:func:`gallery_of`), and the others by their first threads, the one that changed last
+    first, for the page to ask for one at a time (2026-12-30: all of them in one answer took
+    longer than a request may)."""
+    families = _gallery_threads(character)
+    here = gallery_of(character, thread, whole=True, families=families)
+    rest = [family for family, threads in families.items()
+            if str(thread) not in {str(one["thread_id"]) for one in threads}]
+    return here, rest
+
+
+def gallery_of(character, thread, whole: bool = False, families: dict | None = None) -> dict | None:
+    """The pictures and videos of the conversation ``thread`` is in, every branch of it, or
+    ``None`` when it has none: ``{thread_id, title, updated, items}``, under the branch that
+    changed last. The items are :func:`listing`'s in the order they came, oldest first, each
+    with the ``thread`` it came in and the ``index`` and ``version`` of its message there (Go
+    to message): every branch's (2026-12-29: "need to contain every image created in that
+    thread, regardless if it was internally branched"), and each file once -- a branch
+    copies the messages and replies before it, so what they carry is listed by the thread it
+    first came in, the oldest, a thread's id being the time it was made (2026-12-14: "When I
+    look into Gallery, I see the same media over and over").
+
+    What a macro made in another conversation, which this one was sent or copied, is in that
+    one, unless it is gone; ``whole``: here too, for the conversation on screen. An item of
+    yours says which file it is (``same``), so that one sent in two conversations is shown
+    once. A thread that cannot be read is left out. ``families``: :func:`_gallery_threads`',
+    for a caller that has them."""
+    import mc_llm_conversation_store as store_module
+    import mc_plus_jobs
+
+    character, thread = str(character or "").strip(), str(thread or "")
+    members, elsewhere = [], set()
+    for found in (_gallery_threads(character) if families is None else families).values():
+        names = [str(one["thread_id"]) for one in found]
+        if thread in names:
+            members = found
+        else:
+            elsewhere.update(names)
+    seen: set = set()
+    items: list = []
+    urls: dict = {}
+    for thread_id in sorted(str(one["thread_id"]) for one in members):
         try:
-            items = listing(store_module.Key(character=character, thread_id=thread_id),
-                            most=None, identities=True)
+            listed = listing(store_module.Key(character=character, thread_id=thread_id),
+                             most=None, identities=True, urls=urls)
         except Exception:
             logger.debug("Model Chain: a thread's pictures could not be listed for the gallery",
                          exc_info=True)
             continue
-        listed.append((thread, thread_id, items))
-    # Each picture or video once (2026-12-14: "When I look into Gallery, I see the same
-    # media over and over"): a branch copies the messages and replies before it, so what
-    # they carry is listed by the thread it first came in -- the oldest, a thread's id
-    # being the time it was made -- and by none after.
-    seen = set()
-    kept = {}
-    for thread, thread_id, items in sorted(listed, key=lambda entry: entry[1]):
-        mine_now = []
-        for item in items:
+        for item in reversed(listed):
             same = item.pop("same", "")
-            if same and same in seen:
+            if same in seen:
                 continue
-            if same:
-                seen.add(same)
-            mine_now.append(item)
-        kept[thread_id] = mine_now
-    # A thread's branches are one conversation (mc_plus_tree), so they are one group: under
-    # the one that changed last, each item with the thread it came in, whose number it has.
-    families = {}
-    for thread, thread_id, _ in listed:
-        families.setdefault(str(thread.get("family") or thread_id), []).append(thread)
-    groups = []
-    for members in families.values():
-        items = [{**item, "thread": thread_id}
-                 for thread_id in sorted(str(thread["thread_id"]) for thread in members)
-                 for item in (kept.get(thread_id) or [])[::-1]]
-        if items:
-            newest = max(members, key=lambda thread: thread.get("updated") or 0)
-            groups.append({"thread_id": str(newest["thread_id"]), "title": str(newest.get("title") or ""),
-                           "updated": newest.get("updated") or 0, "items": items})
-    return groups
+            seen.add(same)
+            home = mc_plus_jobs.maker_of(same)
+            if home is None:
+                # Never the file's own name: only whether two are one.
+                item["same"] = hashlib.sha256(same.encode("utf-8")).hexdigest()[:16]
+            elif not whole and home in elsewhere:
+                continue
+            items.append({**item, "thread": thread_id})
+    if not items:
+        return None
+    newest = max(members, key=lambda one: one.get("updated") or 0)
+    return {"thread_id": str(newest["thread_id"]), "title": str(newest.get("title") or ""),
+            "updated": newest.get("updated") or 0, "items": items}
 
 
 def _places(conversation, jobs) -> dict:
@@ -1092,7 +1146,7 @@ def strip(key) -> list:
             conversation, _ = store_module.read(service.chats(), thread)
             messages = list(conversation.messages)
             state = mc_plus.state(thread)
-            jobs = mc_plus_jobs.for_thread(thread)
+            jobs = mc_plus_jobs.for_thread(thread, conversation)
             places = _places(conversation, jobs)
         except Exception:
             logger.debug("Model Chain: a thread's pictures could not be read for the strip",

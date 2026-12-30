@@ -1139,6 +1139,21 @@ class TestEveryRequestHasADeadline:
 
         assert found == {"deadline": 1, "timeout": True, "code": "TIMEOUT", "aborted": True}
 
+    def test_it_is_said_in_words_and_not_the_browsers(self):
+        """A browser ends the request as it is aborted, with "signal is aborted without
+        reason", which the page showed (2026-12-30, of the Gallery)."""
+        found = run(self.READY + """
+            globalThis.fetch = (url, options) => new Promise((resolve, reject) => {
+                options.signal.addEventListener("abort", () => reject(new Error("signal is aborted without reason")));
+            });
+            let failed = null;
+            store.request("/snapshot?character=c").catch((error) => { failed = error; });
+            fire(20000);
+            settle().then(() => console.log(JSON.stringify({said: failed && failed.message})));
+        """, sources=("store",))
+
+        assert found == {"said": "The server did not answer in time."}
+
     def test_the_deadline_is_let_go_of_when_the_answer_comes(self):
         found = run(self.READY + """
             const cleared = [];

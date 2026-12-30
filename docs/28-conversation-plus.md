@@ -7782,3 +7782,73 @@ way either way:
 Checks: `tests/test_plus_whole_screen_page.py`; `tests/test_plus_versions_page.py` and
 `tests/test_plus_fast_switch_page.py` translated to a view in the window. Not run on the user's
 machine, on Windows, over a remote session, or on a phone.
+
+## 131. What comes while the reader is looking (2026-12-30)
+
+> "if I'm in full screen while new images are being generated for a reply, I can't get to the newest
+> image. I have to exit and then return for the new images to be next"
+>
+> "when new media finally gets generated, it causes an auto scroll to the first in the reply gallery,
+> I want to see the content populated in place, I should not be scrolled when new content arrives.
+> Stay in view."
+>
+> "I also keep getting signal is aborted without reason when I try to open gallery ... ensure it is
+> able to get content from all the sub branches of current conversation?"
+>
+> "in the reply message media gallery, I would like a toggle to enable two row mode ... I'd like a
+> "row" button that toggle two rows of gallery so I can see more content. The scale scrubber should
+> work on both as one control."
+
+### 131.1 Full screen
+
+A run that came was already in the view's list, and two cases left the reader with no way on:
+
+* **The reply gave way to a new version of itself** -- the Count's next reply, Retry. The picture
+  shown was no longer in the conversation, and `readList` showed one that is not there alone. One
+  that *was* there keeps its place now: after what was before it, before what came instead
+  (`placeOf`, `found`). It goes from the list as the reader moves off it.
+* **Opened from the strip**, the view moved through the strip as it was when the tile was tapped. It
+  reads the strip as it is now (`stripItems`), and is told when that is drawn again (`place`).
+
+What came since the view opened and has not been seen is counted in the corner, *1 new ›*, and a
+press goes to the newest (`noteFresh`, `toFresh`); the Gallery's older conversations, which come as it
+is read, are not news (`counts`). What came is loaded ahead as the rest is (`refresh`).
+
+### 131.2 The row is the reader's
+
+Since §32 the row brought the card's run into view as each started or came. It does so now only as it
+opens -- on the selected run, a reply being written on its first -- and when the reader asks: a tap on
+a tile its edge cuts, Again, Re-roll prompt (`pressed`), the scrubber's mark. The card under it still
+follows the run being made until one is tapped. Do not put a scroll of the row's own back.
+
+### 131.3 Two rows
+
+**Two rows** / **One row** among a reply's buttons in the room, one choice for every gallery in every
+place, kept by the browser (`setGalleryRows`, `plus-gallery-rows`). A grid filled down each column and
+then along, so what comes is put in at the end and moves nothing before it; one scroller, so one
+scrubber, and one cell size, so one slider, whose most is halved so that two rows together stay within
+the window's four fifths (`galleryHighest`). The picture at the left edge stays there as it is turned.
+
+### 131.4 The Gallery
+
+*signal is aborted without reason* is Chromium's own text for a request the page gives up on:
+`bounded` aborted before it said why, so the browser's error was the first of the two. It says *The
+server did not answer in time.* now, everywhere.
+
+It gave up because the Gallery asked for every branch of every conversation in one answer, within ten
+seconds: each branch's whole list built, then the copies thrown away. In a stand-in library of 106
+threads and 2,520 runs that is 1.9 s on this machine with nothing else running, and the user's has
+more, a slower file system and Forge's own threads beside it. The page reads one conversation at a time
+now (`readGallery`): `?thread=` answers the one on screen, whole -- every branch of its family -- and
+names the others, and `?family=` one of those; 0.4 s for the largest there, thirty branches. Each is
+drawn as it comes, one that fails is said and can be asked again, and a file is looked for once however
+many branches carry it.
+
+Each file is once in its conversation, in the oldest branch. Across conversations, what a macro made is
+in the one it was made in (`maker_of`), and in the one on screen too when that shows it; a picture of
+yours sent in two is known by a digest (`same`), never by its file's name, and shown once.
+
+Checks: `tests/test_plus_stays_live_page.py`, `tests/test_plus_gallery_reads.py`,
+`tests/test_assistant_recovery_js.py`; the tests of the row that followed its runs translated. The
+user's own library was not read: that its size is what passed ten seconds is an inference from the
+message and the measure. Not run on the user's machine, in a Gecko build or on a phone.

@@ -75,6 +75,8 @@
     const JOBS_EVERY_MS = 2000;
     const PROGRESS_EVERY_MS = 1500;
     const REQUEST_MS = 10000;
+    // One conversation of the Gallery's, all its branches: read while a line says so.
+    const GALLERY_MS = 60000;
     const PROGRESS_MS = 4000;
     const SNAPSHOT_MS = 30000;
     const SAVE_FORM_MS = 4000;
@@ -192,6 +194,10 @@
     const GALLERY_HEIGHT_MIN = 64;
     const GALLERY_HEIGHT_MAX = 720;
     const GALLERY_HEIGHT_WINDOW = 0.8;
+    // How many rows a reply's gallery is laid out in, one or two, kept by this browser
+    // (2026-12-30: "a toggle to enable two row mode ... so I can see more content. The scale
+    // scrubber should work on both as one control").
+    const GALLERY_ROWS_KEY = "plus-gallery-rows";
     const GALLERY_GAP = 6;
     const SCRUB_MIN_HANDLE = 32;
     // A card shows its runs in that row from the first (2026-12-11: "lets make the
@@ -2172,6 +2178,14 @@
         // A picture's lighter copy, which it opens with (`viewOf`).
         this.look = from && typeof from.look === "function" ? from.look
             : (this.cards ? (url) => viewOf(this.cards.store(), url, true) : null);
+        // The place whose list it moves through is still growing (`refresh`): the cards of
+        // a conversation, or the strip over its composer.
+        this.place = this.cards || (from && from.place) || null;
+        // What came since it opened that the reader has not been to, in the list's order: a
+        // conversation's, never the Gallery's, whose older conversations come as it is read.
+        this.counts = !!(this.cards || (from && from.counts));
+        this.fresh = [];
+        this.met = null;
         // One picture with nothing of a conversation's to do to it (MOSS Ref Fast's Last
         // image): no zones over it, and the ✕ shows.
         this.alone = !!(from && from.alone);
@@ -2274,6 +2288,11 @@
         const count = make(doc, "span", "count");
         count.setAttribute("aria-live", "polite");
         corner.appendChild(count);
+        // What came while it shows, and the way to the newest of it.
+        const fresh = button(doc, "fresh", "", "Go to the newest, made since you opened this");
+        fresh.hidden = true;
+        fresh.setAttribute("aria-live", "polite");
+        corner.insertBefore(fresh, count);
         // Go to message: from the strip over the composer, where it appeared (2026-12-17:
         // "make it possible to go straight from gallery to the message it appeared in").
         const whole = button(doc, "whole", "", "");
@@ -2290,7 +2309,7 @@
         viewer.appendChild(loading);
         root.appendChild(viewer);
         this.host = host;
-        this.nodes = {host, viewer, stage, tap, zones, cells, back, next, corner, count, close, goto, loading, whole};
+        this.nodes = {host, viewer, stage, tap, zones, cells, back, next, corner, count, close, goto, loading, whole, fresh};
         this.before = doc.activeElement;
         // Where it was opened from is where the reader comes back to, whatever came
         // in, was drawn again or moved meanwhile and whichever one the view moved on
@@ -2408,16 +2427,69 @@
         const shown = this.item || this.first;
         const items = (this.list ? this.list() : []).map((item) => (item.url === this.first.url
             ? Object.assign({}, item, {opened: true}) : item));
-        let at = shown.key ? items.findIndex((item) => item.key === shown.key && item.url === shown.url) : -1;
-        if (at === -1) at = items.findIndex((item) => item.url === shown.url);
+        let at = placeOf(items, shown);
+        if (at === -1 && this.found && items.length) {
+            // It was one of them and is no longer: its reply gave way to a new version of
+            // itself -- the Count's next reply, Retry -- while the reader looked at it. It
+            // keeps its place, after what was before it and before what came instead; alone,
+            // there was no way on to the new ones but to leave and come back (2026-12-30).
+            at = 0;
+            for (let back = this.at - 1; back >= 0; back -= 1) {
+                const before = placeOf(items, this.items[back]);
+                if (before === -1) continue;
+                at = before + 1;
+                break;
+            }
+            items.splice(at, 0, shown);
+        } else if (at !== -1) {
+            this.found = true;
+        }
         this.items = at === -1 ? [shown] : items;
         this.at = Math.max(at, 0);
+        this.noteFresh();
     };
 
-    /** A run that came or went: ‹ ›, and where it is, as the conversation is now. */
+    /** Where `one` is among `items`: by its place in the conversation, else its address. */
+    function placeOf(items, one) {
+        const at = one.key ? items.findIndex((item) => item.key === one.key && item.url === one.url) : -1;
+        return at !== -1 ? at : items.findIndex((item) => item.url === one.url);
+    }
+
+    /** What came since it opened, in a conversation's list (`counts`): each until
+     *  the reader has been to it (2026-12-30: "I want the full screen view to know when new
+     *  content is arrived"). */
+    Viewer.prototype.noteFresh = function () {
+        const first = !this.met;
+        if (first) this.met = new Set();
+        const came = this.items.filter((item) => !this.met.has(item.url));
+        came.forEach((item) => this.met.add(item.url));
+        if (first || !this.counts) return;
+        const waiting = new Set(this.fresh.concat(came.filter((item) => !item.own)).map((item) => item.url));
+        const shown = this.items[this.at];
+        this.fresh = this.items.filter((item) => waiting.has(item.url) && item !== shown);
+    };
+
+    /** The newest of what came since it opened. */
+    Viewer.prototype.toFresh = function () {
+        if (this.closed) return false;
+        this.readList();
+        const last = this.fresh[this.fresh.length - 1];
+        if (!last) return false;
+        this.fresh = [];
+        this.item = last;
+        this.readList();
+        this.show(this.items[this.at], false);
+        return true;
+    };
+
+    /** A run that came or went: ‹ ›, and where it is, as the conversation is now, and what
+     *  came had before it is moved to. */
     Viewer.prototype.refresh = function () {
+        if (this.closed) return;
+        const was = this.items.map((item) => item.url).join("\n");
         this.readList();
         this.paint();
+        if (!this.waiting && this.items.map((item) => item.url).join("\n") !== was) this.lookAhead();
     };
 
     /** The next of the conversation's pictures and videos (`step` 1), or the one
@@ -2428,7 +2500,9 @@
         const next = this.at + step;
         if (next < 0 || next >= this.items.length) return false;
         this.at = next;
-        this.show(this.items[next], false);
+        this.item = this.items[next];
+        this.readList();                 // one no longer in the conversation goes as it is left
+        this.show(this.items[this.at], false);
         return true;
     };
 
@@ -2703,6 +2777,7 @@
         });
         nodes.close.addEventListener("click", () => this.close());
         nodes.whole.addEventListener("click", () => this.pressWhole());
+        nodes.fresh.addEventListener("click", () => this.toFresh());
         nodes.goto.addEventListener("click", () => {
             const go = this.item && typeof this.item.goTo === "function" ? this.item.goTo : null;
             this.close();
@@ -3409,6 +3484,9 @@
         const count = this.items.length;
         const where = (this.at + 1) + " of " + count;
         if (nodes.count.textContent !== where) nodes.count.textContent = where;
+        const came = this.fresh.length ? this.fresh.length + " new \u203a" : "";
+        if (nodes.fresh.textContent !== came) nodes.fresh.textContent = came;
+        nodes.fresh.hidden = !came;
         nodes.goto.hidden = !(this.item && typeof this.item.goTo === "function");
         [nodes.back, nodes.next, nodes.count].forEach((node) => {
             node.hidden = count < 2;
@@ -4633,9 +4711,8 @@
     // run is in the middle while it is held, and a mark where the card's own run is
     // while it is out of view, which a press brings back -- and over it how many
     // pictures it shows at once, kept by this browser. It opens with the card's run in
-    // view, and brings the card's run into view whenever it changes -- a run of a count
-    // that starts, one turned to -- or the row is drawn again, until the reader moves
-    // the row by hand; the mark, or a turn, has it do so again. The run being made keeps
+    // view, and is the reader's from then: nothing that starts or comes scrolls it (2026-12-30),
+    // only a tap on a run its edge cuts, Again and the mark. The run being made keeps
     // its waiting frame until its picture is there. A tap on a picture makes its run the
     // card's, a double tap shows it full screen, and a hold attaches it to your next message.
 
@@ -4697,12 +4774,26 @@
         return GALLERY_HEIGHT_DEFAULT;
     }
 
-    /** The tallest the gallery is drawn in a window: GALLERY_HEIGHT_WINDOW of it, within
-     *  the gallery's least and most. */
+    /** How many rows a reply's gallery has: 1 or 2. */
+    function galleryRows() {
+        return stored(GALLERY_ROWS_KEY, "") === "2" ? 2 : 1;
+    }
+
+    /** One row or two, kept by this browser: every gallery in every place at once. */
+    function setGalleryRows(rows) {
+        const kept = Number(rows) === 2 ? 2 : 1;
+        keep(GALLERY_ROWS_KEY, String(kept));
+        EVERY_CARDS.forEach((cards) => cards.layRows());
+        return kept;
+    }
+
+    /** The tallest a picture of the gallery is drawn in a window: its rows together within
+     *  GALLERY_HEIGHT_WINDOW of it, and the picture within the gallery's least and most. */
     function galleryHighest(win) {
         const tall = Number(win && win.innerHeight) || 0;
         if (!tall) return GALLERY_HEIGHT_MAX;
-        return Math.max(GALLERY_HEIGHT_MIN * 2, Math.min(GALLERY_HEIGHT_MAX, Math.floor(tall * GALLERY_HEIGHT_WINDOW)));
+        return Math.max(GALLERY_HEIGHT_MIN * 2, Math.min(GALLERY_HEIGHT_MAX,
+                                                         Math.floor(tall * GALLERY_HEIGHT_WINDOW / galleryRows())));
     }
 
     /** The height a row `width` wide in `win` is drawn at. */
@@ -4745,6 +4836,41 @@
         if (card.style.getPropertyValue("--job-tile") === tile) return false;
         card.style.setProperty("--job-tile", tile);
         return true;
+    }
+
+    /** Every gallery laid out in one row or two, as the reader chose: what was at its left
+     *  edge stays there, and its card is its own height again. */
+    Cards.prototype.layRows = function () {
+        this.strips.forEach((kept) => {
+            const row = kept.node.querySelector(".strip-row");
+            if (!row) return;
+            const items = Array.prototype.slice.call(row.children);
+            const first = row.clientWidth > 0
+                ? items.find((item) => item.offsetLeft + item.offsetWidth / 2 >= row.scrollLeft) : null;
+            layStrip(kept.node);
+            if (!kept.node.isConnected) return;
+            this.fitStrip(kept);
+            if (!first) return;
+            const room = Math.max(0, row.scrollWidth - row.clientWidth);
+            row.scrollLeft = row.scrollLeft > 0 || first !== items[0] ? Math.min(room, first.offsetLeft) : 0;
+            kept.scroll = row.scrollLeft;
+            this.drawScrubber(kept);
+        });
+        this.drawnCards.forEach((entry) => {
+            if (entry.node.style.minHeight) entry.node.style.minHeight = "";
+            entry.shape = null;
+        });
+        this.fitMedia();
+        this.noteCardShapes();
+        this.ask("drawn");
+    };
+
+    /** A gallery's row as one line of pictures or two, down each column and then along: a
+     *  picture that comes is put in at the end and moves none before it. */
+    function layStrip(strip) {
+        const row = strip.querySelector(".strip-row");
+        const two = galleryRows() === 2 && !!row && row.children.length > 1;
+        if (strip.classList.contains("two-rows") !== two) strip.classList.toggle("two-rows", two);
     }
 
     /** Every row, and every card's lone picture, sized to the gallery's height again. */
@@ -4845,26 +4971,27 @@
         let kept = this.strips.get(call);
         if (!kept || kept.node.ownerDocument !== doc) {
             if (kept) dropStrip(kept);
-            kept = {node: this.strip(group, doc), key: "", ids: [], call, scroll: 0, laid: false,
-                    moved: false};
+            kept = {node: this.strip(group, doc), key: "", call, scroll: 0, laid: false,
+                    moved: false, opened: false, pressed: false};
             this.strips.set(call, kept);
             this.wireStrip(kept);
         }
         if (kept.key !== key) {
-            const grew = kept.ids.length && kept.ids.length < group.ids.length;
             this.fillStrip(kept, group, doc);
             kept.key = key;
-            kept.ids = group.ids.slice();
-            // A run that came is shown: the row goes to it -- unless the reader has moved
-            // the row, which only they move again.
-            if (grew && !kept.moved) kept.reveal = true;
         }
-        // Another run the card's -- the one being made, one tapped: the row brings it
-        // into view, unless the reader has moved it by hand since (`settleStrips`).
+        // The row is the reader's: nothing that starts, is made or comes scrolls it
+        // (2026-12-30: "I want to see the content populated in place, I should not be
+        // scrolled when new content arrives. Stay in view"). It opens on the run its card
+        // shows, a reply being written on its first; after that a tap on a picture cut at
+        // its edge, or Again and Re-roll prompt, bring their run into view.
         if (kept.current !== id) {
-            if (!kept.moved) kept.reveal = true;
+            if (!kept.moved && (kept.pressed || (!kept.opened && !group.provisional))) kept.reveal = true;
             kept.current = id;
         }
+        kept.pressed = false;
+        // Opened once its runs are known: before the thread's jobs were read it was on the first.
+        if (group.provisional || group.ids.every((run) => this.jobs.has(run) || !this.starting(run))) kept.opened = true;
         if (kept.node.parentNode !== card || card.firstChild !== kept.node) {
             card.insertBefore(kept.node, card.firstChild);
             kept.laid = false;
@@ -5127,6 +5254,7 @@
         const choose = (item) => () => {
             const runId = item.getAttribute("data-run");
             if (runId) this.chosen.set(kept.call, runId);
+            kept.pressed = true;
             this.paint();
         };
         let before = null;
@@ -5157,6 +5285,7 @@
         const strip = kept.node;
         const many = row.children.length > 1;
         if (strip.classList.contains("many") !== many) strip.classList.toggle("many", many);
+        layStrip(strip);
     };
 
     /** One tile drawn for what it is now: a picture or video, a frame waiting for one, or
@@ -5590,8 +5719,7 @@
         bubble.style.left = Math.round(left + size / 2) + "px";
     };
 
-    /** The card's own run brought into the middle of the row, which brings it into
-     *  view again as it changes. */
+    /** The card's own run brought into the middle of the row. */
     Cards.prototype.showCurrent = function (kept) {
         kept.moved = false;
         const row = kept.node.querySelector(".strip-row");
@@ -6326,6 +6454,8 @@
             if ((action === "again" || action === "reroll") && found && found.job && found.job.id) {
                 // The gallery's selection follows the run it makes, at the right end.
                 if (entry && entry.call) this.chosen.delete(entry.call);
+                const row = entry && this.strips.get(entry.call);
+                if (row) row.pressed = true;
                 // A run of the same call: shown in its reply's gallery at once, before the
                 // reply is read again with it.
                 const call = String(found.job.call || job.call || id);
@@ -8205,14 +8335,31 @@
                 + (live ? stops : ""));
             add("new", "New thread", "Start a new Conversation+ thread");
             add("copy", "Copy", reply ? "Copy the reply" : "Copy your message");
+            if (reply && (live || (row.plus_jobs || []).length)) {
+                add("rows", "", "");
+                sayRows(bar.lastChild);
+            }
             add("delete", "Delete", "Delete this message" + stops, true);
             add("delete_from", "Delete from here", "Delete this message and every one after it" + stops, true);
             return bar;
         };
 
+        /** The gallery's rows button, saying what a press does. */
+        function sayRows(node) {
+            const two = galleryRows() === 2;
+            node.textContent = two ? "One row" : "Two rows";
+            node.title = two ? "Every reply's pictures in one row again"
+                : "Every reply's pictures in two rows, to see more of them at once";
+        }
+
         /** An action pressed. Delete and Delete from here ask for a second press. */
         Plus.prototype.doAct = function (name, row, node) {
             if (name === "copy") return this.copy(row);
+            if (name === "rows") {
+                setGalleryRows(galleryRows() === 2 ? 1 : 2);
+                Array.prototype.forEach.call(this.nodes.transcript.querySelectorAll(".act.rows"), sayRows);
+                return Promise.resolve(true);
+            }
             if (name === "new") return this.newThread();
             if (name === "continue") return this.command("continue", row, {}, true);
             if (name === "branch") return this.command("branch", row, {}, true);
@@ -8927,8 +9074,10 @@
                                            "No pictures or videos in this conversation yet."));
                     return;
                 }
-                const list = () => items.map(({item, group}) => ({
-                    kind: item.playable ? "video" : "image", url: item.url,
+                // As the strip is now, not as it was when a tile was tapped.
+                this.stripItems = items;
+                const list = () => (this.stripWhose === whose ? this.stripItems : items).map(({item}) => ({
+                    kind: item.playable ? "video" : "image", url: item.url, key: galleryKey(item),
                     attacher: galleryAttacher(item, {thread_id: item.thread, title: "another branch"}, this),
                     goTo: () => this.goToMessage(item)}));
                 groups.forEach((group, place) => {
@@ -8940,7 +9089,7 @@
                     strip.appendChild(mark);
                     shown.forEach((item) => {
                         const tile = galleryItem(Object.assign({name: (item.kind === "video" ? "video." : "image.")
-                            + item.number}, item), store, list);
+                            + item.number}, item), store, list, strip);
                         tile.classList.add("strip-tile");
                         tile.setAttribute("role", "listitem");
                         pressHolds(tile, () => {
@@ -8952,6 +9101,7 @@
                 });
                 strip.scrollLeft = ended ? strip.scrollWidth : left;
             });
+            if (viewing && viewing.place === strip) viewing.refresh();
         };
 
         /** Go to message, from the strip and the Gallery: the thread it appeared in, that reply's version shown, and the
@@ -10135,6 +10285,10 @@
         // whole inside it whatever its shape: a wide one has bars over and under it.
         ".strip-item { position: relative; flex: 0 0 auto; width: min(var(--strip-tile), 100%);",
         "  min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-bottom: 5px; }",
+        // Two rows (`setGalleryRows`): the same cells, filled down each column and then along.
+        ".two-rows > .strip-row { display: grid; grid-auto-flow: column; justify-content: start; align-items: start;",
+        "  grid-template-rows: repeat(2, auto); grid-auto-columns: min(var(--strip-tile), 100%); }",
+        ".two-rows > .strip-row > .strip-item { width: 100%; }",
         ".strip-item .job-out { width: 100%; }",
         // A picture that came, behind the frame it waited in until it has loaded (`fillTile`).
         ".strip-item.arriving > .job-out { position: absolute; left: 0; top: 0; opacity: 0; pointer-events: none; }",
@@ -10241,7 +10395,9 @@
         ".count { display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px;",
         "  font-size: 0.9em; font-variant-numeric: tabular-nums; white-space: nowrap;",
         "  background: rgba(0, 0, 0, 0.55); }",
-        ".move[hidden], .count[hidden], .goto[hidden], .whole[hidden] { display: none; }",
+        ".move[hidden], .count[hidden], .goto[hidden], .whole[hidden], .fresh[hidden] { display: none; }",
+        ".fresh { white-space: nowrap; border-color: var(--color-accent, #2563eb);",
+        "  box-shadow: 0 0 0 1px var(--color-accent, #2563eb); }",
         ".whole { width: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }",
         ".missing { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);",
         "  text-align: center; color: rgba(255, 255, 255, 0.75); }",
@@ -11511,6 +11667,11 @@
         };
     }
 
+    /** One of the strip's or the Gallery's: the thread and message it is in. */
+    function galleryKey(item) {
+        return [item.thread, item.index, item.kind, item.number].join(":");
+    }
+
     /** One tile: a picture's small copy, or a video's first frame marked ▶ -- a clip of
      *  yours, kept for the model as frames no browser plays, its first frame marked
      *  Clip. A tap plays a video in its tile and pauses it again; a tap on a picture,
@@ -11518,7 +11679,7 @@
      *  arrows move through the whole Gallery. */
     // Not `galleryTile`: that is the size of Again's row's pictures, above, and a second
     // declaration of a name in this one scope is the one every caller gets.
-    function galleryItem(item, store, list) {
+    function galleryItem(item, store, list, place) {
         const playable = !!item.playable;
         const tile = docMake("figure", "mc-plus-gallery-tile");
         tile.setAttribute("data-kind", playable ? "video" : (item.kind === "video" ? "clip" : "image"));
@@ -11544,6 +11705,8 @@
             film.rest();
             // Its video goes on full screen from where it is, and waits in its tile.
             return openViewer(film.video() || still, {list, load: (url) => store.picture(url), url: item.url,
+                                                      key: galleryKey(item), place,
+                                                      counts: !!place && place.classList.contains("strip"),
                                                       film: (url) => videoOf(store, url), store,
                                                       look: (url) => viewOf(store, url, true),
                                                       quick: !playable && event ? {x: event.clientX, y: event.clientY}
@@ -11560,22 +11723,16 @@
     }
 
     /** The Gallery's groups on its sheet: a thread's title, how many, Open thread, and
-     *  its tiles, in the order they came. */
-    function drawGallery(sheet, box, groups, room) {
-        while (box.firstChild) box.removeChild(box.firstChild);
+     *  its tiles, in the order they came. `{add(groups), end()}`: put in as each comes, over
+     *  the line that says how many are still to come; `end`, once there are no more. */
+    function drawnGallery(sheet, box, room) {
         const store = room.store();
         const items = [];
         // What a hold in the full view does to each (`galleryAttacher`).
         const attaching = new Map();
-        groups.forEach((group) => (group.items || []).forEach((item) => {
-            items.push(item);
-            attaching.set(item, galleryAttacher(item, group, room));
-        }));
-        if (!items.length || !store) {
-            box.appendChild(docMake("p", "mc-plus-note", "No pictures or videos yet. What your macros make, "
-                + "and the pictures you send, show here, a thread at a time."));
-            return;
-        }
+        // One of yours sent again in another conversation is one file: shown once, in the
+        // first it came in here.
+        const seen = new Set();
         // What the full view moves through: every one, a thread after another.
         // Go to message puts the Gallery away and shows it where it was made, whichever
         // branch of its thread that is.
@@ -11585,9 +11742,15 @@
                 room.goToMessage(item);
             } : null);
         const list = () => items.map((item) => ({kind: item.playable ? "video" : "image", url: item.url,
-                                                 attacher: attaching.get(item), goTo: goTo(item)}));
-        groups.forEach((group) => {
-            const shown = group.items || [];
+                                                 key: galleryKey(item), attacher: attaching.get(item),
+                                                 goTo: goTo(item)}));
+        const put = (group) => {
+            const shown = (group.items || []).filter((item) => !item.same || !seen.has(item.same));
+            shown.forEach((item) => {
+                if (item.same) seen.add(item.same);
+                items.push(item);
+                attaching.set(item, galleryAttacher(item, group, room));
+            });
             if (!shown.length) return;
             const section = docMake("section", "mc-plus-gallery-group");
             const head = docMake("div", "mc-plus-gallery-head");
@@ -11605,10 +11768,22 @@
             head.appendChild(open);
             section.appendChild(head);
             const grid = docMake("div", "mc-plus-gallery-grid");
-            shown.forEach((item) => grid.appendChild(galleryItem(item, store, list)));
+            shown.forEach((item) => grid.appendChild(galleryItem(item, store, list, box)));
             section.appendChild(grid);
-            box.appendChild(section);
-        });
+            box.insertBefore(section, box.querySelector(".mc-plus-gallery-more"));
+        };
+        return {
+            add: (groups) => {
+                if (!store) return;
+                groups.forEach(put);
+                if (viewing && viewing.place === box) viewing.refresh();
+            },
+            end: () => {
+                if (items.length) return;
+                box.appendChild(docMake("p", "mc-plus-note", "No pictures or videos yet. What your macros make, "
+                    + "and the pictures you send, show here, a thread at a time."));
+            },
+        };
     }
 
     // -- Settings: the character's Conversation+ settings (2026-12-12: "I want this to be
@@ -12395,14 +12570,75 @@
         const done = docButton("mc-sheet-done", "Done");
         done.addEventListener("click", () => sheet.close("done"));
         sheet.end.appendChild(done);
-        api("/gallery?character=" + encodeURIComponent(character)).then((found) => {
-            drawGallery(sheet, box, (found && found.groups) || [], room);
-        }, (error) => {
-            if (sheet.closed) return;
-            while (box.firstChild) box.removeChild(box.firstChild);
-            sheet.say(failure(error, "The Gallery could not be read."), "warn");
-        });
+        readGallery(sheet, box, character, String((view.selection && view.selection.thread) || ""), room);
         return sheet;
+    }
+
+    /** The Gallery read a conversation at a time: the one on screen first, every branch of
+     *  it, and then the others, the newest first, each drawn as it comes. All of them in
+     *  one answer took longer than a request may, and none was shown (2026-12-30: "I also
+     *  keep getting signal is aborted without reason when I try to open gallery"). One that
+     *  cannot be read is left out, and said, with a press to try again. */
+    function readGallery(sheet, box, character, thread, room) {
+        const about = "/gallery?character=" + encodeURIComponent(character);
+        const said = docMake("p", "mc-plus-note mc-plus-gallery-more");
+        const words = docMake("span");
+        const retry = docButton("mc-plus-gallery-retry", "Try again");
+        said.appendChild(words);
+        said.appendChild(retry);
+        const drawn = drawnGallery(sheet, box, room);
+        let begun = false;               // the conversation on screen is there
+        let left = [];
+        let failed = [];
+        let total = 0;
+        const say = (text, again) => {
+            words.textContent = text;
+            retry.hidden = !again;
+            if (!text && !again) said.remove();
+            else if (!said.isConnected) box.appendChild(said);
+        };
+        const next = () => {
+            if (sheet.closed) return;
+            if (!left.length) {
+                say("", failed.length > 0);
+                if (failed.length) {
+                    sheet.say(failed.length + (failed.length === 1 ? " conversation" : " conversations")
+                        + " could not be read.", "warn");
+                } else drawn.end();
+                return;
+            }
+            say("Loading your other conversations… " + (total - left.length) + " of " + total);
+            const one = left.shift();
+            api(about + "&family=" + encodeURIComponent(one), {deadline: GALLERY_MS}).then((found) => {
+                if (!sheet.closed) drawn.add((found && found.groups) || []);
+            }, () => { failed.push(one); }).then(next);
+        };
+        const start = (rest) => {
+            sheet.say("");
+            left = rest;
+            total = left.length;
+            failed = [];
+            next();
+        };
+        const first = () => {
+            say("Loading the Gallery…");
+            api(about + "&thread=" + encodeURIComponent(thread), {deadline: GALLERY_MS}).then((found) => {
+                if (sheet.closed) return;
+                begun = true;
+                drawn.add((found && found.groups) || []);
+                start(((found && found.rest) || []).map(String));
+            }, (error) => {
+                if (sheet.closed) return;
+                say("", true);
+                sheet.say(failure(error, "The Gallery could not be read."), "warn");
+            });
+        };
+        retry.addEventListener("click", () => {
+            if (begun) start(failed);
+            else first();
+        });
+        while (box.firstChild) box.removeChild(box.firstChild);
+        first();
     }
 
     /** Learn: the guide on the pop-over, read afresh; the one open already when it is.
@@ -13734,6 +13970,8 @@
         // The gallery's height, kept by this browser, and every row and lone picture sized
         // to it at once (docs/28 §97).
         setGalleryHeight,
+        setGalleryRows,
+        galleryRows,
         galleryHeight: () => galleryShown(window, 0),
         guideParts,
         current,
