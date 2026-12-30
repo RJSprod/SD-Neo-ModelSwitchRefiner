@@ -80,7 +80,8 @@ def do_mix(first, first_strength, second, second_strength, folder, name):
     try:
         job = mc_lora_mix.submit(first, first_strength, second, second_strength, folder, name)
     except mc_lora_mix.MixError as exc:
-        return (mc_lora_render.notice(mc_lora_render.escape(f"Not mixed: {exc}."), kind="error"),
+        return (mc_lora_render.notice(mc_lora_render.escape(f"Not mixed: {exc}."), kind="error",
+                                      logged="Not mixed; the LoRA tab says why."),
                 gr.update(), 0, False)
     except Exception:
         report("could not queue a LoRA mix")
@@ -102,7 +103,8 @@ def job_answer(job_id):
         return mc_lora_render.notice(mc_lora_render.escape(snapshot.summary) + ". Press refresh in the extra "
                                      "networks to see its card.", kind="ok"), True
     text = snapshot.summary or snapshot.error or snapshot.message or "The mix did not finish."
-    return mc_lora_render.notice(mc_lora_render.escape(text), kind="error"), True
+    return mc_lora_render.notice(mc_lora_render.escape(text), kind="error",
+                                 logged="The mix was not made; the LoRA tab says why."), True
 
 
 def on_tick(job_id):

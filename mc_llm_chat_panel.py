@@ -6583,8 +6583,8 @@ def _save_character(editing, name, context, greeting, face=None, voice="",
     try:
         store.set_avatar(character.name, face)
     except Exception:
-        logger.warning("Model Chain: %s was saved but its picture could not be",
-                       character.name, exc_info=True)
+        logger.warning("Model Chain: a character was saved but its picture could not be",
+                       exc_info=True)
 
     # ``editing`` becomes the saved name, so pressing Save a second time edits
     # what was just created rather than trying to create it again.

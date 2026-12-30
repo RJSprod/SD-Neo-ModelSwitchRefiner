@@ -2836,10 +2836,11 @@ class ScriptModelChain(scripts.Script):
 
         self._dropped_networks = unique
         logger.info(
-            "Model Chain: %s in the Stage 1 prompt %s not carried into Stage 2 — they are "
-            "Stage-1-architecture-specific. Add a Stage 2 LoRA with <lora:name:weight> in "
+            "Model Chain: %d extra-network tag%s in the Stage 1 prompt %s not carried into Stage 2 — "
+            "they are Stage-1-architecture-specific. Add a Stage 2 LoRA with <lora:name:weight> in "
             "Append or Replace mode.",
-            ", ".join(unique),
+            len(unique),
+            "" if len(unique) == 1 else "s",
             "was" if len(unique) == 1 else "were",
         )
 
