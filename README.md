@@ -522,8 +522,9 @@ checkpoint. It is dawn66668888's *ComfyUI-MOSS-Ref-Fast*, made to run on Forge's
 MOSS-Image. Its file is not an ordinary LoRA: as `<lora:...>` it does nothing. Your MOSS-Image
 LoRAs work beside it.
 
-1. **Settings → Model Chain: MOSS Ref Fast → Download (3343 MB)**, once: the adapter into
-   `models/moss_ref`, and SeedVR2, which sharpens the reference (below), into `models/seedvr2`. An adapter
+1. **Settings → Model Chain: MOSS Ref Fast → Download (4240 MB)**, once: the adapter into
+   `models/moss_ref`, SeedVR2, which sharpens the reference (below), into `models/seedvr2`, and SAM2,
+   which [`@mask`](#a-part-of-a-picture) runs, into `models/sam2`. An adapter
    you put there, or in the LoRA folder with "moss" and "ref" in its name, is found too. Neither the author's repository nor their page carries a licence. With
    only an older adapter there, the row says so and offers **Download the newer one**; press ↻
    beside **Adapter** afterwards and choose it. A macro keeps the adapter it was snapped with:
@@ -551,7 +552,7 @@ Without the turbo LoRA it needs more steps, and CFG 4 kept the person in our own
 | **Adapter** | The file. ↻ lists them again. |
 | **Adapter influence** | How hard the adapter steers the new picture (the author's *strength*), not how much of the reference is read: that is always all of it. 1 is the author's. If the face is not kept, try 0.4; near 0 can lose the person. |
 | **Reference size (megapixels)** | The size the picture is read at, its shape kept, a larger one reduced and a smaller one enlarged: 1, as in the author's newest samples. Smaller takes less VRAM: about 2 GB at 1, 1 GB at 0.5. |
-| **Sharpen the reference picture first** | On. Every reference is made sharp by [SeedVR2](https://github.com/ByteDance-Seed/SeedVR) 3B (Apache-2.0, by ByteDance Seed) at the Reference size; one larger than that is brought down to it first, and one that is [blurry for its size](#a-blurry-picture-is-made-smaller) is sharpened smaller, then resized. It runs once a picture, on an NVIDIA card. The generation waits for it, and for a card to come free ([where SeedVR2 runs](#where-seedvr2-runs)); Forge's progress bar says what it waits for and how far it is, and Interrupt or Skip ends it. Without its files, or if it fails, the picture is resized plainly and the result says where to get it. |
+| **Sharpen the reference picture first** | On. Every reference is made sharp by [SeedVR2](https://github.com/ByteDance-Seed/SeedVR) 3B (Apache-2.0, by ByteDance Seed) at the Reference size; one larger than that is brought down to it first, and none goes in at over 1 megapixel, even with the Reference size above 1; one that is [blurry for its size](#a-blurry-picture-is-made-smaller) is sharpened smaller, then resized. It runs once a picture, on an NVIDIA card. The generation waits for it, and for a card to come free ([where SeedVR2 runs](#where-seedvr2-runs)); Forge's progress bar says what it waits for and how far it is, and Interrupt or Skip ends it. Without its files, or if it fails, the picture is resized plainly and the result says where to get it. |
 | **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
 | **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
 | **Last image** | The reference as the model last read it: sharpened, then resized. Press it to see it full screen: the wheel zooms, a drag moves it, and ✕, Escape or a double click leaves. |
@@ -4188,6 +4189,32 @@ about 16; a smaller one is not enlarged before. One that is [blurry for its size
 and the first one's prompt and settings. It waits for an NVIDIA card to come free,
 its card saying what it waits for, where it runs and how far it is ([where SeedVR2 runs](#where-seedvr2-runs)); Cancel and Stop all images stop it. It needs the files MOSS Ref Fast sharpens
 with (Settings → Model Chain: MOSS Ref Fast), and `upscale` is no macro's name.
+
+**@edit** (2026-12-31: "very basic functions, such as resize (by scale), add blur, add noise";
+"That edited image could be output or sent directly into an @upscale or even other macro!"). Exact
+changes to a picture of a Conversation+ thread, with no image model and no graphics card:
+`@edit.scale 50%` (half as wide and tall; also `to 1024 wide`, `to 1mp`), `crop` (`to the face`,
+`16:9`, `left half`), `rotate`, `flip.horizontal`, `flip.vertical`, `pad`, `blur`, `sharpen`, `noise`,
+`brightness`, `contrast`, `saturation`, `warmth` and `grayscale`. Steps run left to right, one card
+for a run of them, and on into anything that takes a picture: `@edit.scale 50% @edit.noise 10%
+@upscale.image2`, `@edit.crop to the face, then @krea.edit make her smile`. A message that says it
+all needs no reply from the model; a macro in it still has its prompt written from your words.
+`@edit make it a bit brighter` goes through the model, which writes the steps. The picture is the
+one named, else the one attached, else the newest, and it is always kept.
+
+#### A part of a picture
+
+**@mask** (2026-12-31: "I was thinking about segment anything (SAM2), could you? I could use that as
+a mask?"). `@mask the jacket`: the conversation's model says where it is and
+[SAM 2.1](https://github.com/facebookresearch/sam2) (large, Apache-2.0, by Meta) traces it, on the
+processor, in some seconds. Its card shows what it holds with the rest dark, and it is `@mask.1` from
+then on. `@krea.edit make it red leather @mask the jacket` runs the macro as usual and keeps what it
+made inside the mask alone: everywhere else is the first picture's own pixels. It is a composite, not
+Forge's inpainting: where the model moved the picture a little, the edge can show. `@edit.blur 30%
+outside @mask.1` keeps an edit to one side of it; `@mask.cutout the dog` makes a picture of the dog
+alone, on white or `on transparent`; `@mask.invert`, `grow`, `shrink` and `soften` rework one. It needs
+a model that sees pictures and one download (Settings → Model Chain: MOSS Ref Fast). Masks go with
+macros that edit a picture, not with MOSS Ref, new pictures or video.
 
 **@deepvision** (2026-12-15: "what if there is image of a guy wearing a red hat. The first
 pass doesnt see it's design well, so i say "@deepvision tell me about that red hat"").
@@ -12390,6 +12417,11 @@ mc_script_order.py    Style Variables' process before this extension draws a wil
 mc_seedvr2_queue.py   every SeedVR2 request in one line, the card each waits for and its turn there
 mc_seedvr2_runtime.py its process on that card (seedvr2_worker/worker.py): start, ask, end
 mc_upscale_blur.py    how soft a picture is, and the size it is no longer too soft at
+mc_plus_edit.py       @edit: a picture scaled, cropped, turned, blurred ... with Pillow, step by step
+mc_plus_mask.py       @mask: what to look for, where the model says it is, a macro kept to it
+mc_plus_chain.py      a message of @edit and @mask read as its calls, with no model
+mc_plus_tools.py      @upscale, @edit and @mask, found where a macro is
+mc_sam2.py            SAM 2.1 large on the processor (vendor/sam2/still.py)
 mc_plus_objects.py    @object: the objects folder, what a message names, reading once,
                       @object.info's macros
 mc_pipeline_panel.py  the Image Pipeline shell: four stage rows, the drawer

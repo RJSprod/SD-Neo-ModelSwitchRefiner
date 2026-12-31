@@ -7855,3 +7855,72 @@ Checks: `tests/test_plus_stays_live_page.py`, `tests/test_plus_gallery_reads.py`
 `tests/test_assistant_recovery_js.py`; the tests of the row that followed its runs translated. The
 user's own library was not read: that its size is what passed ten seconds is an inference from the
 message and the measure. Not run on the user's machine, in a Gecko build or on a phone.
+
+## 132. @edit, @mask, and a macro kept to a mask (2026-12-31)
+
+> "@edit could be used to denote a couple tools that are like very basic functions, such as resize (by
+> scale), add blur, add noise, flip horizontal or vertical, maybe more. So I could say @edit.scale by
+> 50% to reduce the image but keep the aspect ratio. Or @edit.noise 20% to add noise. That edited image
+> could be output or sent directly into an @upscale or even other macro! ... I was thinking about
+> segment anything (SAM2), could you? I could use that as a mask?"
+>
+> "Build all three stages as one giant pr"
+
+Every tool takes a picture and gives back a picture, so any of them can feed any other.
+
+### 132.1 One call a run of steps
+
+`<macro name="edit" picture="@image.3">scale 50%; noise 10%</macro>` and `<macro name="mask"
+picture="@image.3">the jacket; grow 10</macro>`, as `@upscale` is called: nobody's macros, found by
+`mc_plus_tools.record`, reserved names, a lane of their own (`QUICK`) that no graphics card's work
+holds. A step has one written form (`mc_plus_edit.said`), which is what a card shows and what is read
+back.
+
+### 132.2 A message that says it all is not asked about
+
+`mc_plus_chain.read` writes the calls of a message itself, each on the picture the one before made
+(`@step.K`), and answers None for anything it has not read to the last word: a chain is never half of
+what was asked. The model then answers with the tools' guides. A macro among them runs with your words
+as its draft and its prompt is written in its turn (`yours`, as a macro the reply forgot is). A reply
+that forgot `@edit` or `@mask` gets no call made of your words: they are not steps.
+
+Three rules that were easy to get wrong:
+
+* A mask is what comes before it keeps to, else what comes after. "... turn that square green. Use
+  @mask" says what to look for in the macro's own words, so it is the model's.
+* The one picture named anywhere in the message is the one it all begins with, `@upscale.image2` at
+  the end too.
+* `_only_your_pictures` gives a call the picture your message carried. A reply that edits or masks
+  passes its pictures on from call to call, so there they stand (`passed_on`).
+
+Noise on its way into `@upscale` goes after the picture is brought down to 1 megapixel
+(`before_upscale`): added first it would be averaged away. Whether noise helps SeedVR2 was not tested.
+
+### 132.3 A mask
+
+SAM2 takes a box, not words, so the conversation's own model is shown the picture and asked for boxes
+from 0 to 1000 in a fixed JSON form, and once more without the form where a server refuses it
+(`boxes_of`). `crop to the face` is that box alone and needs no SAM2.
+
+`vendor/sam2/still.py` is SAM 2.1 large for one still picture, as plain functions, on the processor: 7
+to 9 seconds a picture here on four cores, about 2.9 GB while it runs, nothing kept. On a card it would
+take a turn from Forge or the language model to save a few seconds. Against `transformers`' own
+`Sam2Model`, with the published weights, in float32 on a 1800 by 1200 photograph and three boxes, no
+number differs. Sources: the revision and SHA-256 in `mc_sam2.py`.
+
+A mask is kept with its job (`job["mask"]`, `<job>-mask.png` and what its card shows,
+`<job>-maskview.png`), served as output **0**, and never put among `outputs`: everything that reads
+those takes them for the conversation's pictures, and the newest picture would be a mask.
+
+### 132.4 A macro kept to it
+
+`mask="@mask.1"` or `mask="@step.1"` on a macro of kind Edit on Forge. It runs as always; what it made is
+brought to the first picture's size and laid over it through the mask, a little grown and softened
+(`put_back`), so everything outside is the first picture's pixels. This is a composite and not
+inpainting: a model that moves the picture shows at the edge. One that answers in another shape is
+shown whole, and its card says so. MOSS Ref, new pictures and video refuse a mask.
+
+Checks: `tests/test_plus_edit.py`, `tests/test_plus_mask.py`, `tests/test_plus_edit_page.py`,
+`tests/test_moss_ref.py`. The outline, cutout, dimmed view and `put_back` were also run with SAM2's real
+weights on a photograph. Not run on the user's machine, in a running Forge, with a real language model
+finding the boxes, or with a real macro's result put back.

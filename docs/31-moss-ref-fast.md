@@ -382,6 +382,11 @@ so it is the blur there that counts: 5 pixels came out sharp, 10 did not, and th
 0.4 of the size did. A sharp picture of 64 pixels made ten times as large in one go was as good as made
 smaller and resized, so a sharp one has no such limit.
 
+**Never more than 1 megapixel goes in** (`mc_moss_ref_upscale.capped`, 2026-12-31: "if we try to pass in
+a image greater that 1mp, then it would be down scaled before being fed into seedvr2"). `@upscale` had it;
+a reference read at more than 1 megapixel, which the slider allows up to 1.5, went in at that size. The
+cap is in `enlarged` now, the one way in, and the reference still comes out at the Reference size.
+
 **Checked** with the real weights, on a processor. Against numz's own modules at full precision: the
 autoencoder to 5e-7 and 2e-7, twelve of 32 blocks to 4e-7, the unpacking of the weights to the last bit.
 Tiled against whole, no join to be seen. The worker's own process: started, stopped half way, asked again

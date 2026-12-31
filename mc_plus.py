@@ -58,7 +58,7 @@ sentence by the digest of its text, as its jobs are, which the page shows where 
 cards would be (:func:`keep_note`)."""
 
 RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object", "deepvision",
-            "token", "upscale", "inspect")
+            "token", "upscale", "inspect", "edit", "mask")
 """First parts that name no macro, being the conversation's own words: as
 :data:`mc_plus_macros.RESERVED`, which refuses them as names -- here so that a
 macro saved before one was reserved is never what ``@media`` names."""
@@ -87,7 +87,10 @@ and "the second image" mean what you said (2026-12-14: "i need the LLM to know a
 in the order they were attached, so i can refer to them in my message, like "image 1", or
 "the second image")."""
 VIDEO_LABEL = "[@video.{n}]"
-INPUTS = ("picture", "first", "last")
+INPUTS = ("picture", "first", "last", "mask")
+MASK = re.compile(r"^@(?:mask\.\d{1,3}|step\.\d{1,2})$", re.IGNORECASE)
+"""What a call's ``mask`` names: a mask of the thread, or one an earlier call makes
+(:mod:`mc_plus_mask`)."""
 NO_PICTURE = "none"
 """``picture="none"``: a reference to video made with no reference picture (2026-12-23: "I
 need the LLM to have the ability to choose"). Its frames are said apart from it."""
@@ -770,7 +773,7 @@ def inputs_of(attributes) -> dict:
                 inputs[slot] = " ".join(refs)
             elif raw.lower() == NO_PICTURE:
                 inputs[slot] = NO_PICTURE
-        elif REFERENCE.match(raw):
+        elif (MASK if slot == "mask" else REFERENCE).match(raw):
             inputs[slot] = raw
     return inputs
 
@@ -822,6 +825,7 @@ def resolve(name, catalog=None) -> dict | None:
     name starts with it and a dot -- ``@moss`` when ``moss.image`` is the only MOSS
     macro there is. ``None`` for a name that means none, or more than one."""
     import mc_plus_macros
+    import mc_plus_tools
 
     wanted = str(name or "").strip().lstrip("@").rstrip(".").lower()
     every = mc_plus_macros.catalog() if catalog is None else catalog
@@ -830,8 +834,8 @@ def resolve(name, catalog=None) -> dict | None:
         # is in ``catalog`` only where its thread handed it in.
         return next((record for record in every if record.get("temporary")
                      and wanted in (record["name"], record["id"])), None)
-    if wanted == "upscale":
-        # Conversation+'s own tool (mc_plus_upscale), where the caller handed it in.
+    if wanted in mc_plus_tools.NAMES:
+        # Conversation+'s own tool (mc_plus_tools), where the caller handed it in.
         return next((record for record in every if record["name"] == wanted), None)
     if not wanted or wanted.split(".", 1)[0] in RESERVED:
         return None
@@ -1450,6 +1454,7 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     ``notes``: what was done, in a few words each, for the log -- never the reply's
     text, a prompt or the file a macro of an object was made of (:func:`logged`)."""
     import mc_plus_macros
+    import mc_plus_tools
 
     text = str(text or "")
     notes = []
@@ -1469,8 +1474,9 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         text = text[:start] + piece + text[end:]
     if not frames:
         text = _roles_kept(text, every, notes)
-    if each or "upscale" in text:
+    if each or any(name in text for name in mc_plus_tools.NAMES):
         text = _one_each(text, each or ((), ()), every, notes)
+    text = mc_plus_tools.before_upscale(text)
     refused = {}
     read = calls(text)
     cut_at = len(read) - 1 if cut and read and read[-1]["form"] == "open" else None
@@ -1513,6 +1519,13 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     for name, why in wanted:
         record = resolve(name, every)
         if record is None or record["name"] in called:
+            continue
+        if record["name"] in mc_plus_tools.QUICK:
+            # Its call is steps or what to look for, not your words: the reply says those or
+            # asks you for them.
+            notes.append(f"the reply did not call @{record['name']}, which {why}; nothing ran for it")
+            if said is not None and not found:
+                said.append(f"Nothing was made: the reply did not call @{record['name']}.")
             continue
         fixed = record["prompt"]["mode"] == mc_plus_macros.FIXED
         inputs = {}
@@ -1670,6 +1683,7 @@ def _one_each(text: str, each, every, notes: list) -> str:
     """``text`` with each call that should be one a picture written as several
     (:func:`settle`'s ``each``)."""
     import mc_plus_macros
+    import mc_plus_tools
 
     try:
         pictures, unnamed = each
@@ -1690,7 +1704,7 @@ def _one_each(text: str, each, every, notes: list) -> str:
         elif (not inputs.get("picture") and not inputs.get("first") and not inputs.get("last")
               and len(unnamed) >= 2):
             parts = unnamed
-        elif record["name"] == "upscale" and len(named) >= 2:
+        elif mc_plus_tools.is_one(record) and len(named) >= 2 and "@step." not in text.lower():
             parts = named
         else:
             continue
@@ -2464,10 +2478,10 @@ def guide_block(record: dict, settings: bool = True, key=None, asked=frozenset()
     (:func:`mc_plus_layout.reminder`)."""
     import mc_plus_layout
     import mc_plus_macros
-    import mc_plus_upscale
+    import mc_plus_tools
 
-    if mc_plus_upscale.is_one(record):
-        return mc_plus_upscale.guide()
+    if mc_plus_tools.is_one(record):
+        return mc_plus_tools.guide(record["name"], key)
     kind = mc_plus_macros.KIND_LABELS[record["kind"]].lower()
     family = mc_plus_macros.FAMILIES[record["family"]]
     fixed = record["prompt"]["mode"] == mc_plus_macros.FIXED
@@ -2883,7 +2897,9 @@ def decide(key, history, target_kind: str) -> dict:
     pins none, so the choice is the model's -- and when its reply calls nothing, the
     model is asked whether the message wanted something made (:func:`check_question`).
     """
+    import mc_plus_chain
     import mc_plus_macros
+    import mc_plus_tools
     import mc_plus_upscale
 
     found = {"plus": False, "named": [], "guided": [], "guides": "", "canned": None, "refine": False,
@@ -2971,6 +2987,14 @@ def decide(key, history, target_kind: str) -> dict:
         # @forge.lora.moss with no macro named asks for the MOSS-Image macro its LoRA went
         # to, as if it had named it: the thread's own model is what it overrides.
         objects_named = _macros_of_loras(key, last)
+    # @edit and @mask (mc_plus_chain): a message that says all there is to know is its calls,
+    # in its order, and the model is asked only for the prompts of the macros among them.
+    chained = _chained(key, last, picture, drawn)
+    if chained is not None:
+        names = list(dict.fromkeys([record["name"] for record in mc_plus_tools.records()] + chained["macros"]))
+        found.update(named=names, mentioned=[], canned="\n".join(chained["calls"]), chained=True)
+        return found
+    objects_named = list(objects_named) + [mc_plus_tools.record(name) for name in mc_plus_chain.named(last.text)]
     # @upscale (mc_plus_upscale): the pictures it is written with are its own, and the whole
     # message's when it names nothing else.
     upscales = mc_plus_upscale.names_in(last.text)
@@ -3025,6 +3049,8 @@ def decide(key, history, target_kind: str) -> dict:
     if upscales and not (refs and mc_plus_upscale.bare(last.text)):
         # Words with it, or no picture said: the model answers them, or chooses the picture.
         roles += [record for record in records if mc_plus_upscale.is_one(record)]
+    # What the chain could not read of @edit and @mask is the model's to read.
+    roles += [record for record in records if record["name"] in mc_plus_tools.QUICK]
     if not roles and all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
         lines = []
         for record in records:
@@ -3055,6 +3081,36 @@ def decide(key, history, target_kind: str) -> dict:
     if "tokens" in asked:
         blocks.append(tokens_line(key, media=media, records=guided))
     found["guides"] = "\n\n".join(block for block in blocks if block)
+    return found
+
+
+def _chained(key, message, picture: str, drawn) -> dict | None:
+    """The calls a message of ``@edit`` and ``@mask`` is (:func:`mc_plus_chain.read`), or None for
+    the model to answer it. Never raises: what cannot go was said at Send."""
+    import mc_plus_chain
+
+    if not mc_plus_chain.names_in(getattr(message, "text", "")):
+        return None
+    try:
+        import mc_plus_jobs
+        import mc_plus_loras
+        import mc_plus_upscale
+
+        text = spoken(message.text, drawn)
+        if mc_plus_loras.names_in(text):
+            text = mc_plus_loras.without(text)
+        kept = mc_plus_jobs.masks(key)
+        found = mc_plus_chain.read(text, picture_refs(picture), mc_plus_upscale.newest(key),
+                                   lambda number: (kept.get(number) or {}).get("of") or "")
+    except mc_plus_chain.ChainRefused:
+        return None
+    except Exception:
+        logger.warning("Model Chain: a message of @edit and @mask could not be read as its calls; the model "
+                       "answers it", exc_info=True)
+        return None
+    if found is not None:
+        logger.info("Model Chain: Conversation+: the message says its %d call(s) exactly; they were written "
+                    "without the model", len(found["calls"]))
     return found
 
 
@@ -3543,6 +3599,11 @@ def result_line(job: dict) -> str:
                             for key, value in list((job.get("changes") or {}).items())[:8]
                             if key not in ("size", "seed"))
         with_ = f" with {changed}" if changed else ""
+        mask = job.get("mask") if isinstance(job.get("mask"), dict) else None
+        if mask:
+            # @mask.N, usable by its number from then on (mc_plus_mask).
+            made = ", ".join(part for part in (made, f"@mask.{mask.get('number')}") if part)
+            with_ = f" of {mask['of']}" if mask.get("of") else ""
         if made:
             return f"[{made} made by {name}{with_}]"
         return f"[{name} made nothing]"

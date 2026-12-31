@@ -455,6 +455,24 @@ class TestThePicture:
         assert asked == [((100, 80), True), ((256, 192), False)]
 
 
+    def test_never_more_than_a_megapixel_goes_in(self, monkeypatch):
+        """2026-12-31: "if we try to pass in a image greater that 1mp, then it would be down scaled"."""
+        asked = []
+        monkeypatch.setattr(upscale, "ready", lambda: True)
+        monkeypatch.setattr(queue, "run", lambda picture, size, *_, **__: asked.append((picture.size, size)) or picture)
+        for size in ((4000, 3000), (1025, 1024), (6000, 500)):
+            upscale.enlarged(Image.new("RGB", size))
+            (wide, tall), made = asked.pop()
+            assert 0.99 * upscale.MOST < wide * tall <= upscale.MOST and made == (wide * 4, tall * 4)
+            assert wide / tall == pytest.approx(size[0] / size[1], rel=0.01)
+        # A reference read at more than that comes out at its own size all the same.
+        upscale.sharpened(Image.new("RGB", (1440, 1072)), (1440, 1072))
+        (wide, tall), made = asked.pop()
+        assert wide * tall <= upscale.MOST and made == (1440, 1072)
+        upscale.enlarged(Image.new("RGB", (1024, 1024)))
+        assert asked.pop()[0] == (1024, 1024)
+
+
 class TestTheSetting:
     @pytest.fixture
     def found(self, monkeypatch):

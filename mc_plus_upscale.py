@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import copy
 import logging
-import math
 import re
 
 import mc_moss_ref_upscale as upscale
@@ -34,7 +33,7 @@ logger = logging.getLogger("model_chain")
 
 WORD = "upscale"
 TARGET = "upscale"
-MOST = 1024 * 1024
+MOST = upscale.MOST
 
 AT = re.compile(r"(?<![\w@./-])@upscale(?:\.(?:@?image\.?)?(?P<number>\d{1,4}))?(?![\w-])", re.IGNORECASE)
 
@@ -122,14 +121,7 @@ def newest(key) -> str:
 
 def capped(picture):
     """``picture`` on white, brought down to :data:`MOST` pixels when it has more."""
-    from PIL import Image
-
-    picture = upscale.on_white(picture)
-    width, height = picture.size
-    if width * height <= MOST:
-        return picture
-    scale = math.sqrt(MOST / (width * height))
-    return picture.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.LANCZOS)
+    return upscale.capped(upscale.on_white(picture))
 
 
 BLURRED = ("It was too blurry to be sharp four times as large, so it was made {0} times: the "

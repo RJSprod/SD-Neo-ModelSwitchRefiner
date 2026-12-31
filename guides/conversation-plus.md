@@ -535,6 +535,28 @@ With **Switch**:
 - It runs on an NVIDIA card. If the cards are working it waits, then finishes by itself.
 - Settings → **Model Chain: Upscale** says which card.
 
+## Quick changes: @edit
+
+- `@edit.scale 50%` makes a picture half as wide and tall. `@edit.noise 10%` adds noise.
+- There are also `crop`, `rotate`, `flip.horizontal`, `flip.vertical`, `pad`, `blur`, `sharpen`,
+  `brightness`, `contrast`, `saturation`, `warmth` and `grayscale`.
+- It is done at once, on no graphics card. The first picture is kept.
+- Name the picture with `@image.2`, or attach it. With neither it is the newest one.
+- Steps run in order, into anything: `@edit.scale 50% @edit.noise 10% @upscale`, or
+  `@edit.crop to the face, then @krea.edit make her smile`.
+- In plain words it works too: `@edit make it a bit brighter`. The model writes the steps.
+
+## A part of a picture: @mask
+
+- `@mask the jacket` finds the jacket and shows its outline. It is `@mask.1` from then on.
+- **Change that part alone:** `@krea.edit make it red leather @mask the jacket`. The rest of the
+  picture stays exactly as it was.
+- **Or all but that:** `@edit.blur 30% outside @mask the dog`.
+- **Cut it out:** `@mask.cutout the dog`, on white, or `on transparent`.
+- `@mask.invert`, `@mask.grow 10`, `@mask.shrink 10` and `@mask.soften 10` change one you have:
+  `@mask.grow 10 @mask.1`.
+- It needs a model that sees pictures, and one download: Settings → **Model Chain: MOSS Ref Fast**.
+
 ## Pasting into the box
 
 - **Paste** pictures or a video into the box, as if you had attached them.

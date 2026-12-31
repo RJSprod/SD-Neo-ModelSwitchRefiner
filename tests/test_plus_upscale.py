@@ -189,7 +189,7 @@ class TestAMessage:
 
 class TestTheRun:
     def test_a_picture_is_brought_down_to_a_megapixel_and_never_up(self, quick):
-        for size, wanted in (((4000, 3000), (1182, 887)), ((1024, 1024), (1024, 1024)), ((400, 300), (400, 300))):
+        for size, wanted in (((4000, 3000), (1182, 886)), ((1024, 1024), (1024, 1024)), ((400, 300), (400, 300))):
             assert upscale.upscaled(Image.new("RGB", size)).size == (wanted[0] * 4, wanted[1] * 4)
             assert quick.pop() == wanted
 
@@ -255,7 +255,7 @@ class TestTheRun:
         send(plus, f"@upscale.{made_picture(plus)}", "op-2")
         assert jobs._next(jobs.FORGE)["macro"] == "krea.bird"
         assert jobs._next(jobs.UPSCALE)["macro"] == "upscale"
-        assert set(jobs.LANES) == {"forge", "wangp", "upscale"}
+        assert set(jobs.LANES) == {"forge", "wangp", "upscale", "quick"}
 
     def test_a_blurry_one_says_what_was_done_on_its_card(self, plus, monkeypatch):
         import mc_upscale_blur

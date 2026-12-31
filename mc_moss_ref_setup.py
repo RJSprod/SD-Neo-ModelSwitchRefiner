@@ -13,8 +13,8 @@ to fetch. It goes into ``models/moss_ref``, where the accordion looks
 (:func:`mc_moss_ref.adapters`).
 
 SeedVR2's two files, which sharpen the reference and are what ``@upscale`` runs
-(:mod:`mc_moss_ref_upscale`), go into ``models/seedvr2``. One press fetches whichever of the three
-are missing.
+(:mod:`mc_moss_ref_upscale`), go into ``models/seedvr2``, and SAM2, which outlines for ``@mask``
+(:mod:`mc_sam2`), into ``models/sam2``. One press fetches whichever of the four are missing.
 
 The accordion's **Last image** is served from here too (:mod:`mc_moss_ref_pictures`), to
 whoever is signed in where the WebUI asks for a login: it is the user's own photo.
@@ -33,6 +33,7 @@ import mc_gallery_quadrant
 import mc_moss_ref
 import mc_moss_ref_pictures as pictures
 import mc_moss_ref_upscale as upscale
+import mc_sam2
 
 logger = logging.getLogger("model_chain")
 
@@ -100,14 +101,25 @@ def sharpener() -> list:
             for what, each in zip(("transformer", "autoencoder"), upscale.WEIGHTS) if not upscale.here(each)]
 
 
+def outliner() -> list:
+    """SAM2's file, when it is not here."""
+    from prompt_master.provisioning.manifest import Component
+
+    return [] if mc_sam2.ready() else [Component(
+        component_id="sam2", url=mc_sam2.SOURCE, destination=mc_sam2.FILE, size=mc_sam2.SIZE,
+        sha256=mc_sam2.SHA256, version="2.1-large")]
+
+
 def folder_of(component) -> str:
+    if component.destination == mc_sam2.FILE:
+        return mc_sam2.folder()
     return mc_moss_ref.own_folder() if component.destination == FILE else upscale.folder()
 
 
 def missing(found=None) -> list:
-    """What one press downloads: the newest adapter and SeedVR2, less what is here."""
+    """What one press downloads: the newest adapter, SeedVR2 and SAM2, less what is here."""
     names = mc_moss_ref.adapters() if found is None else found
-    return ([] if FILE in names else [component()]) + sharpener()
+    return ([] if FILE in names else [component()]) + sharpener() + outliner()
 
 
 def status() -> dict:
@@ -122,7 +134,7 @@ def status() -> dict:
         now = {key: _now[key] for key in ("state", "done", "message")}
         total = _now.get("total") if _now["state"] == RUNNING else 0
     return {"ok": True, "installed": bool(found), "newest": FILE in found, "adapters": found,
-            "sharpener": upscale.ready(), "total": total or sum(each.size for each in missing(found)),
+            "sharpener": upscale.ready(), "masks": mc_sam2.ready(), "total": total or sum(each.size for each in missing(found)),
             "source": SOURCE, **now}
 
 
@@ -178,7 +190,8 @@ def _work(wanted, stop) -> None:
         from prompt_master.provisioning.downloader import download
 
         for each, folder in wanted:
-            what = "adapter" if each.destination == FILE else "sharpener for references (SeedVR2)"
+            what = {FILE: "adapter", mc_sam2.FILE: "outlines for @mask (SAM2)"}.get(
+                each.destination, "sharpener for references (SeedVR2)")
             logger.info("Model Chain: MOSS Ref Fast's %s is being downloaded (%d MB)", what,
                         each.size // 1_000_000)
             download(each, folder / each.destination, tick)

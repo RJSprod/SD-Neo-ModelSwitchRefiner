@@ -1333,6 +1333,70 @@
             .map((one) => ({name: prefix + one.name, kind: "tool", detail: "Make it larger \u00b7 " + one.detail}));
     }
 
+    // @edit and @mask (mc_plus_edit.py, mc_plus_mask.py): exact changes to a picture, and a
+    // part of one outlined for an edit or a macro to keep to.
+    const EDIT_WORD = "edit";
+    const MASK_WORD = "mask";
+    const EDIT_TOOLS = [
+        ["scale", "Smaller or larger: 50%, to 1024 wide, to 1mp"],
+        ["crop", "Keep a part: to the face, 1:1, 10%, left half"],
+        ["rotate", "Turn it: 90, 90 left, 5"],
+        ["flip.horizontal", "Mirror it, left to right"],
+        ["flip.vertical", "Turn it over, top to bottom"],
+        ["pad", "Add room round it: 10%, 200 px, 16:9, white"],
+        ["blur", "Blur it: 20%, or 20% outside @mask the jacket"],
+        ["sharpen", "Sharpen it: 20%"],
+        ["noise", "Add noise: 10%"],
+        ["brightness", "Lighter or darker: 20%, -20%"],
+        ["contrast", "More or less contrast: 20%, -20%"],
+        ["saturation", "Stronger or weaker colours: 20%, -20%"],
+        ["warmth", "Warmer or cooler: 20%, -20%"],
+        ["grayscale", "Take its colours away"]];
+    const MASK_TOOLS = [
+        ["", "Outline a part of a picture: the jacket"],
+        ["cutout", "Cut something out: the dog, on white or transparent"],
+        ["invert", "Everything but the mask: @mask.1"],
+        ["grow", "Make a mask larger: 10 @mask.1"],
+        ["shrink", "Make a mask smaller: 10 @mask.1"],
+        ["soften", "Soften a mask's edge: 10 @mask.1"]];
+
+    /** The @ list's rows for @edit and @mask: the word to go on from, then its tools, and a
+     *  conversation's masks by number, newest first. */
+    function editMatches(query, jobs) {
+        const wanted = String(query || "").toLowerCase();
+        if (!wanted) return [];
+        if (EDIT_WORD.indexOf(wanted) === 0) {
+            return [{name: EDIT_WORD + ".", kind: "tool-word", detail: "Scale, crop, blur, add noise and more, at once"}];
+        }
+        if (MASK_WORD.indexOf(wanted) !== 0 && wanted.indexOf(MASK_WORD + ".") !== 0) {
+            return EDIT_TOOLS.map(([tool, detail]) => ({name: EDIT_WORD + "." + tool, kind: "tool", detail: detail}))
+                .filter((row) => row.name.indexOf(wanted) === 0);
+        }
+        const made = [];
+        (jobs || new Map()).forEach((job) => {
+            if (job && job.state === "done" && job.mask) made.push(job.mask);
+        });
+        const kept = made.sort((a, b) => b.number - a.number).slice(0, 4)
+            .map((mask) => ({name: MASK_WORD + "." + mask.number, kind: "tool", detail: "The mask of " + (mask.of || "a picture")}));
+        return MASK_TOOLS.map(([tool, detail]) => ({name: MASK_WORD + (tool ? "." + tool : ""), kind: "tool", detail: detail}))
+            .concat(kept).filter((row) => row.name.indexOf(wanted) === 0);
+    }
+
+    /** What a job's tiles show: what it made, and after it its mask, which is none of the
+     *  conversation's pictures (`mc_plus_jobs.describe`). */
+    function shownOf(job) {
+        const made = (job && job.outputs) || [];
+        const mask = job && job.mask;
+        return mask && mask.url ? made.concat([{kind: "mask", url: mask.url, number: mask.number,
+                                                width: mask.width, height: mask.height}]) : made;
+    }
+
+    /** "@image.3", "@video.1" or "@mask.2": how a message names what a job made. */
+    function wordOf(output) {
+        const kind = output.kind === "video" || output.kind === "mask" ? output.kind : "image";
+        return "@" + kind + "." + (output.number || "?");
+    }
+
     /** The @ list's rows for your wildcards (2026-12-11: "@wildcard.kangles tells the LLM
      *  a wildcard is in play"): for "@", "@w" or "@wild", the word itself, to go on to a
      *  name; after "@wildcard." the names that start with what follows, then those that
@@ -4613,10 +4677,10 @@
             const job = self.jobs.get(id);
             if (!job) return;
             const made = {macro: job.macro, prompt: job.prompt};
-            (job.outputs || []).forEach((output) => {
+            shownOf(job).forEach((output) => {
                 if (!output.url) return;
                 const kind = output.kind === "video" ? "video" : "image";
-                const number = Number(output.number) || 0;
+                const number = output.kind === "mask" ? 0 : Number(output.number) || 0;
                 items.push({kind, url: output.url, ref: number ? {kind, number} : null, made, row: at});
             });
         }
@@ -5107,7 +5171,7 @@
                 || {id: runId, outputs: []};
             const first = group.callAt && group.callAt.has(runId);
             const base = first ? "c" + group.callAt.get(runId) : "r:" + runId;
-            const outputs = job.outputs || [];
+            const outputs = shownOf(job);
             const planned = plannedOf(job);
             const over = isOver(job) && !job.slot;
             const count = Math.max(outputs.length, over ? Math.max(outputs.length, 1) : planned);
@@ -5322,7 +5386,7 @@
             });
             item.setAttribute("data-state", tile.state);
             item.classList.remove("cancelled", "ended");
-            const named = run + " \u00b7 @" + (output.kind === "video" ? "video." : "image.") + (output.number || "?");
+            const named = run + " \u00b7 " + wordOf(output);
             item.setAttribute("aria-label", named);
             item.removeAttribute("title");
             // The frame taken out once the picture has loaded -- or could not be, said so
@@ -5336,7 +5400,7 @@
                 if (face && face.parentNode === item) item.removeChild(face);
                 item.classList.remove("empty", "waiting", "arriving");
             };
-            figure = this.output(output, doc, job, tile.n, {chosen: choose, small: !tile.lone, tile: true,
+            figure = this.output(output, doc, job, output.kind === "mask" ? 0 : tile.n, {chosen: choose, small: !tile.lone, tile: true,
                                                               title: named, arrived: face ? reveal : null});
             item.appendChild(figure);
             if (!face) {
@@ -5991,7 +6055,8 @@
             // The prompt as Forge was given it: the macro's literals round the words, told apart.
             const literals = literalsOf(job);
             const words = make(doc, "details", "job-words");
-            words.appendChild(make(doc, "summary", "", (job.fixed ? "Its fixed prompt" : "Its prompt")
+            words.appendChild(make(doc, "summary", "", ({edit: "Its steps", mask: "What it looked for"}[job.target]
+                || (job.fixed ? "Its fixed prompt" : "Its prompt"))
                 + (literals.positive || literals.negative ? ", with its literals" : "")));
             const shown = make(doc, "div", "job-words-text");
             if (literals.positive) {
@@ -6091,6 +6156,8 @@
             // An upscale that is done would only come out the same again.
             if (job.target === UPSCALE_WORD) {
                 if (job.state !== "done") act("again", "Again", "Upscale it once more");
+            } else if (job.target === EDIT_WORD || job.target === MASK_WORD) {
+                act("again", "Again", job.target === EDIT_WORD ? "Do its steps once more" : "Look for it once more");
             } else act("again", "Again", "Run it once more with the prompt it ran and a new seed: the bar's "
                 + "Batch size of pictures");
             // A new prompt from the same place in the conversation, with a new seed
@@ -6164,9 +6231,10 @@
         const tile = !!(options && (options.tile || options.small));
         const figure = make(doc, "figure", "job-out" + (video ? " video" : "") + (small ? " small" : "")
                             + (tile ? " tile" : ""));
-        const word = "@" + (video ? "video." : "image.") + (output.number || "?");
+        const word = wordOf(output);
         figure.title = (options && options.title) || word;
-        const ref = {kind: video ? "video" : "image", number: Number(output.number) || 0};
+        // A mask is used by its number and is nothing to attach or save (`index` 0).
+        const ref = {kind: video ? "video" : "image", number: output.kind === "mask" ? 0 : Number(output.number) || 0};
         if (ref.number) figure.setAttribute("data-media", ref.kind + "." + ref.number);
         const chosen = options && typeof options.chosen === "function" ? options.chosen : null;
         // `options.arrived`: told once, when it can be seen -- loaded, or said to be missing.
@@ -6596,7 +6664,7 @@
                                job.error || "",
                                job.prompt || "", job.note || "", literals.positive, literals.negative,
                                batchWords(job),
-                               (job.outputs || []).map((output) => output.url || "")]);
+                               shownOf(job).map((output) => output.url || "")]);
     }
 
     /** "1344×768 · 16:9 · seed 2210483 (kept)": the size and the seed a job ran at -- its
@@ -6643,6 +6711,8 @@
      *  macro's words where it is still kept, the kinds' otherwise. */
     function jobLabel(job) {
         if (job.target === UPSCALE_WORD) return "SeedVR2";
+        if (job.target === EDIT_WORD) return "Quick edit";
+        if (job.target === MASK_WORD) return "SAM2";
         const macro = macroNamed(job.macro);
         const family = catalog.families[job.family] || "";
         const kind = (macro && macro.kind_label) || catalog.kinds[job.kind] || "";
@@ -9370,6 +9440,7 @@
             const loraWord = loraMatches(found.query, [], loraFiles.fallback).concat(
                 deepMatches(found.query), tokenMatches(found.query),
                 upscaleMatches(found.query, allReferences(this.view, this.cards ? this.cards.jobs : new Map())),
+                editMatches(found.query, this.cards ? this.cards.jobs : new Map()),
                 loraCompare() ? loraCompare().wordRow(found.query) : [],
                 boxEditor() ? boxEditor().wordRow(found.query) : [],
                 inspector() ? inspector().rows(found.query, allReferences(this.view,
@@ -9620,7 +9691,8 @@
             // them, and the list stays. An object's name is put in whole, spaces and all; a
             // LoRA's and an attachment's in quotes where it holds a space (`written`), as
             // its full name however little of it was typed.
-            const going = row.kind === "wildcard-word" || row.kind === "object-word" || row.kind === "lora-word";
+            const going = row.kind === "wildcard-word" || row.kind === "object-word" || row.kind === "lora-word"
+                || row.kind === "tool-word";
             const word = "@" + row.name + (going || after.charAt(0) === " " ? "" : " ");
             input.value = input.value.slice(0, found.start) + word + after;
             const at = found.start + word.length;
