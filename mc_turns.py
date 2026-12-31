@@ -363,6 +363,15 @@ def _wangp_running() -> bool:
         return False
 
 
+def _wangp_working() -> bool:
+    try:
+        import mc_wangp
+
+        return mc_wangp.presence(fresh=True).generating is True or mc_wangp.busy() is True
+    except Exception:
+        return False
+
+
 def _free_on(target: Card, image_card: bool) -> int:
     """The driver's free figure for ``target``, without touching it needlessly.
 
@@ -397,13 +406,17 @@ class Turn:
     """
 
     def __init__(self, guest: str, target: Card, *, need_vram: int, need_ram: int,
-                 label: str):
+                 label: str, gentle: bool = False, job=None):
         self.id = next(_ids)
         self.guest = str(guest)
         self.card = target
         self.need_vram = max(int(need_vram), 0)
         self.need_ram = max(int(need_ram), 0)
         self.label = label or guest
+        self.gentle = bool(gentle)
+        """Whether only as much is moved off the card as it is short of: none where it fits."""
+        self.job = job
+        """The host job that asked, when one did and is waiting for this: it is not waited for."""
         self.phase = QUEUED
         self.reason = ""
         """What this turn is waiting for right now, as a sentence."""
@@ -545,13 +558,18 @@ def _wake(uuid: str) -> None:
 
 
 def request(guest: str, card_uuid: str, *, need_vram: int, need_ram: int = 0,
-            label: str = "") -> Turn:
+            label: str = "", gentle: bool = False, inside_job: bool = False) -> Turn:
     """Ask for ``card_uuid`` on behalf of the registered guest ``guest``.
 
     Returns at once; the caller waits on the :class:`Turn`. ``need_vram`` is the
     guest's own estimate of what it will hold at its peak on the card, and
     ``need_ram`` what its process needs in system RAM beyond what it already
     has; both are what the pagefile rule is checked against.
+
+    ``gentle`` moves nothing the guest has room beside. ``inside_job`` is for a
+    generation that asks for its own card and waits (MOSS Ref Fast's reference,
+    :mod:`mc_seedvr2_queue`): the turn does not wait for that job to end, which
+    would be for ever, and goes before one that is waiting for it to.
     """
     if _guest(guest) is None:
         turn = Turn(guest, card(card_uuid), need_vram=need_vram, need_ram=need_ram,
@@ -559,9 +577,18 @@ def request(guest: str, card_uuid: str, *, need_vram: int, need_ram: int = 0,
         turn._set(BLOCKED, warning=f"{label or guest} is not registered on this WebUI")
         return turn
     target = _state(card_uuid, create=True)
-    turn = Turn(guest, target.card, need_vram=need_vram, need_ram=need_ram, label=label)
+    turn = Turn(guest, target.card, need_vram=need_vram, need_ram=need_ram, label=label,
+                gentle=gentle, job=(_job_key() or True) if inside_job else None)
     with _lock:
-        target.queue.append(turn)
+        if turn.job is not None:
+            ahead = target.active
+            if ahead is not None and ahead.phase == CLEARING:
+                target.active = None
+                target.queue.appendleft(ahead)
+                ahead._set(QUEUED, "waiting for the image generation to finish")
+            target.queue.appendleft(turn)
+        else:
+            target.queue.append(turn)
     logger.info("Model Chain: %s asked for %s — next on the card", turn.label,
                 target.card.describe())
     _ensure_driver(target)
@@ -701,7 +728,7 @@ def _clear(target: _CardState, turn: Turn) -> tuple[str, str]:
     if running is not None:
         return "wait", f"waiting for {running.label} to finish"
 
-    if is_image_card(target.card):
+    if is_image_card(target.card) and turn.job is None:
         if not _image_card_quiet(target):
             return "wait", "waiting for the image generation to finish"
         if target.parked_job is None and target.queue_lock is None:
@@ -715,8 +742,29 @@ def _clear(target: _CardState, turn: Turn) -> tuple[str, str]:
                 target.queue_lock = lock
 
     if is_wangp_card(target.card):
-        return _clear_wangp(target, turn)
+        verdict, words = _clear_wangp(target, turn)
+        if verdict == "block" and turn.gentle:
+            # WanGP cannot be held; it can be waited for, and left as it is where there is room.
+            if _wangp_working():
+                return "wait", "waiting for WanGP to finish"
+            if _fits(target, turn):
+                return "go", ""
+        return verdict, words
     return "go", ""
+
+
+def _fits(target: _CardState, turn: Turn) -> bool:
+    """Whether ``turn``'s guest has room on the card as it is now."""
+    import mc_memory
+
+    image_card = is_image_card(target.card)
+    if image_card:
+        mc_memory.release_cached_vram()
+    guest = _guest(turn.guest)
+    already = _resident(guest, target.card.uuid) if guest is not None else 0
+    # On some machines the driver's reading never saw a llama-server that is there.
+    free = _free_on(target.card, image_card) - mc_broker.unseen_vram_bytes(card=target.card.index)
+    return free >= max(turn.need_vram - already, 0) + VRAM_MARGIN_BYTES
 
 
 def _image_card_quiet(target: _CardState) -> bool:
@@ -827,13 +875,19 @@ def _make_room(target: _CardState, turn: Turn) -> tuple[str, str]:
     image_card = is_image_card(target.card)
     already = _resident(guest, uuid) if guest is not None else 0
 
+    if turn.gentle and not target.flushing and _fits(target, turn):
+        return "go", ""
     with _lock:
         other = target.warm if target.warm and target.warm != turn.guest else ""
         target.warm = "" if other else target.warm
     if other:
         _evict(target, other, f"{turn.label}'s turn")
+        if turn.gentle and _fits(target, turn):
+            return "go", ""
 
     _stop_idle_llm(target, turn.guest)
+    if turn.gentle and not target.flushing and _fits(target, turn):
+        return "go", ""
 
     # RAM before anything is moved for the turn. A refusal here has to leave the
     # card as it found it: checked after the parking, a request short of RAM had
@@ -899,7 +953,8 @@ def _park_image_model(target: _CardState, turn: Turn) -> tuple[str, str]:
     resident = mc_memory.resident_vram_bytes()
     if resident <= 0:
         return "go", ""
-    mode = image_return_mode()
+    # A model dropped in the middle of its own generation would not come back for it.
+    mode = image_return_mode() if turn.job is None else RETURN_RAM
     free_ram = mc_memory.free_ram_bytes()
     fits = free_ram <= 0 or free_ram >= resident + turn.need_ram + RAM_MARGIN_BYTES
     if mode != RETURN_RECIPE and fits:
@@ -910,9 +965,9 @@ def _park_image_model(target: _CardState, turn: Turn) -> tuple[str, str]:
             f"Bringing the image model back from system RAM needs "
             f"{resident / _GB:.1f} GB of RAM for it, {turn.need_ram / _GB:.1f} GB for "
             f"{turn.label} and {RAM_MARGIN_BYTES / _GB:.0f} GB left free for Windows; "
-            f"{free_ram / _GB:.1f} GB is available. Nothing was moved. Choose "
-            f"Automatic or From its recipe in Settings → Model Chain to let it make "
-            f"room from its files instead")
+            f"{free_ram / _GB:.1f} GB is available. Nothing was moved"
+            + (". Choose Automatic or From its recipe in Settings → Model Chain to let it "
+               "make room from its files instead" if turn.job is None else ""))
     if not mc_memory.can_drop_image_model():
         # Dropping would fall back to parking in RAM -- the one thing RAM was just
         # measured too short for, or the one the user chose against.
@@ -1027,8 +1082,14 @@ def _conclude(target: _CardState, turn: Turn, phase: str, *, keep_warm,
     """
     guest = _guest(turn.guest)
     resident = _resident(guest, target.card.uuid) if guest is not None else 0
+    if turn.job is not None and resident > 0:
+        # Its generation goes on the moment this ends, before anything that waits here.
+        _evict(target, turn.guest, "its request finished")
+        resident = 0
     with _lock:
         more = bool(target.queue)
+        if turn.job is not None:
+            target.parked = ""
     if more:
         # Rule 3: the next VibeVoice request goes before anything that waited.
         # Whatever this card is holding stays held.
@@ -1533,6 +1594,9 @@ def snapshot() -> list[dict]:
             "card": target.card.describe(),
             "uuid": target.card.uuid,
             "active": active.describe() if active is not None else "",
+            "holding": bool(active is not None and active.phase in _HOLDING),
+            "guest": _display(active.guest if active is not None else queue[0].guest if queue
+                              else target.warm),
             "queued": [turn.describe() for turn in queue],
             "warm": target.warm,
             "parked": target.parked,

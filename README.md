@@ -522,8 +522,8 @@ checkpoint. It is dawn66668888's *ComfyUI-MOSS-Ref-Fast*, made to run on Forge's
 MOSS-Image. Its file is not an ordinary LoRA: as `<lora:...>` it does nothing. Your MOSS-Image
 LoRAs work beside it.
 
-1. **Settings → Model Chain: MOSS Ref Fast → Download (470 MB)**, once: the adapter, and a
-   41 MB file that sharpens the reference (below). They go into `models/moss_ref`; an adapter
+1. **Settings → Model Chain: MOSS Ref Fast → Download (3343 MB)**, once: the adapter into
+   `models/moss_ref`, and SeedVR2, which sharpens the reference (below), into `models/seedvr2`. An adapter
    you put there, or in the LoRA folder with "moss" and "ref" in its name, is found too. Neither the author's repository nor their page carries a licence. With
    only an older adapter there, the row says so and offers **Download the newer one**; press ↻
    beside **Adapter** afterwards and choose it. A macro keeps the adapter it was snapped with:
@@ -551,7 +551,7 @@ Without the turbo LoRA it needs more steps, and CFG 4 kept the person in our own
 | **Adapter** | The file. ↻ lists them again. |
 | **Adapter influence** | How hard the adapter steers the new picture (the author's *strength*), not how much of the reference is read: that is always all of it. 1 is the author's. If the face is not kept, try 0.4; near 0 can lose the person. |
 | **Reference size (megapixels)** | The size the picture is read at, its shape kept, a larger one reduced and a smaller one enlarged: 1, as in the author's newest samples. Smaller takes less VRAM: about 2 GB at 1, 1 GB at 0.5. |
-| **Sharpen the reference picture first** | On. Every reference is made four times as large and sharp by [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2) (Detailed; Apache-2.0, by Luca Castelli), then resized to the Reference size; one larger than that is brought down to it first, and one that is [blurry for its size](#a-blurry-picture-is-made-smaller-first) further. It runs once a picture, on a card with nothing to do or else the processor ([where WinkyUpscaler 2 runs](#where-winkyupscaler-2-runs)), and Forge's progress bar says how far it is; Interrupt or Skip ends it. Without its file the picture is resized plainly and the result says where to get it. |
+| **Sharpen the reference picture first** | On. Every reference is made sharp by [SeedVR2](https://github.com/ByteDance-Seed/SeedVR) 3B (Apache-2.0, by ByteDance Seed) at the Reference size; one larger than that is brought down to it first, and one that is [blurry for its size](#a-blurry-picture-is-made-smaller) is sharpened smaller, then resized. It runs once a picture, on an NVIDIA card. The generation waits for it, and for a card to come free ([where SeedVR2 runs](#where-seedvr2-runs)); Forge's progress bar says what it waits for and how far it is, and Interrupt or Skip ends it. Without its files, or if it fails, the picture is resized plainly and the result says where to get it. |
 | **Stop reading it after (share of the steps)** | 1 is every step. Lower leaves the last steps to the prompt. |
 | **Negative prompt reads it too (CFG above 1)** | Off, as the author has it. |
 | **Last image** | The reference as the model last read it: sharpened, then resized. Press it to see it full screen: the wheel zooms, a drag moves it, and ✕, Escape or a double click leaves. |
@@ -586,42 +586,44 @@ pictures in ImageStitch the first is read, and the result says so. With no pictu
 adapter the generation stops with a sentence. The controls are written into the picture and
 pasted back; the reference picture is not ([docs/31](docs/31-moss-ref-fast.md)).
 
-### A blurry picture is made smaller first
+### A blurry picture is made smaller
 
-WinkyUpscaler 2 sharpens a blur a pixel or two wide and leaves a wider one as it is. The same photo
-came out sharp from a 160-pixel file and hardly changed from a soft 640-pixel copy of it. So every
-picture's blur is measured before it is upscaled, by `@upscale` and by MOSS Ref Fast alike. One too
-soft is made smaller until its blur is one the upscaler can mend, and upscaled from there. It comes
-back sharp and between one and four times the size you gave, never smaller. `@upscale`'s card says
-the size it was made first. A picture that is sharp anywhere that counts, such as a face before a blurred
-background, is upscaled as it is. Very grainy pictures may read as sharp and are left alone too.
+SeedVR2 takes away about five pixels of blur at the size it makes and leaves half of a wider one. So
+every picture's blur is measured before it is upscaled, by `@upscale` and by MOSS Ref Fast alike,
+and one too soft for the size asked is made at a smaller one. With `@upscale` it comes back sharp and
+between one and four times the size you gave, never smaller, and its card says how many times. A
+reference is resized to the Reference size after. A picture that is sharp anywhere that counts, such
+as a face before a blurred background, is upscaled as it is. Very grainy pictures may read as sharp
+and are left alone too.
 
-### Where WinkyUpscaler 2 runs
+### Where SeedVR2 runs
 
-`@upscale` and MOSS Ref Fast's sharpening wait in one line and run one at a time, in the order they
-were asked for; a reference a generation is waiting for goes first. **Settings → Model Chain:
-Upscale → Run WinkyUpscaler 2 on** chooses the device: *Automatic* (the default), each NVIDIA card
-in this machine by name, *Intel Arc* or *Processor*. A change counts from the next picture, with no
-restart.
+`@upscale` and MOSS Ref Fast's sharpening run on an **NVIDIA card** and nowhere else. They wait in one
+line and run one at a time, in the order they were asked for; a reference a generation is waiting for
+goes first. **Settings → Model Chain: Upscale → Run SeedVR2 on** chooses the card: *Automatic* (the
+default), or one by name. A change counts from the next picture, with no restart.
 
-The devices are one list: the NVIDIA card with the most memory, the other NVIDIA cards, the Intel
-Arc, the processor. *Automatic* starts at the top, a device you choose starts there. When it is
-busy, or a card has less than 1.5 GB free, the next one **down** is used and never one above it: with
-an RTX 3090 chosen beside an RTX 5090, a busy 3090 means the Arc or the processor, not the 5090. A
-chosen card that is not there now means the Arc or the processor too. Busy means the language model writing there, Forge making a
-picture, WanGP working, the Voice Box speaking, deep vision on the Arc, or anything else that keeps
-a card at 40% or more. A model that is only loaded there does not count, and none is ever moved off
-a card for this. The processor always takes it, so *Processor* means the processor.
+- *Automatic* takes the card with the most memory if it is free, or another that is.
+- **When every card is working, it waits** and takes the first that comes free, however long that
+  is. `@upscale`'s card and Forge's progress bar say what it waits for. Cancel, Interrupt and Skip
+  end the wait.
+- A card chosen by name is where the list starts. With an RTX 3090 chosen beside an RTX 5090 it waits
+  for the 3090 and never goes to the 5090. With the 5090 chosen, a free 3090 may be used while the
+  5090 works.
+- Working means the language model writing there, Forge making a picture, WanGP or the Voice Box at
+  work, or any other program that keeps the card at 40% or more. A model that is only loaded does not count.
+- **Idle models are unloaded when there is no room beside them**, and only as many as it takes. It
+  needs about 6 GB, plus 1 GB kept free, whatever the picture's size. The Voice Box's model goes first,
+  then the language model, then the image model, then WanGP's if Mini Paint NEO can ask it. The image
+  model comes back by itself when the upscale ends; the language model with its next message.
+- Pictures, replies and voices asked for on that card meanwhile wait until it is done.
 
-| Device | What it needs |
-| --- | --- |
-| **NVIDIA card** | About 1 GB of its memory while it runs, whatever the picture's size, because the picture is made in tiles. It runs in a process of its own, which leaves the card half a minute after the last picture, or at once when a generation is about to begin on that card. |
-| **Intel Arc** | Enhanced deep vision set up once (Conversation+'s Settings), whose OpenVINO it uses. Its memory is system RAM. The first time, the Arc prepares the model, which takes longer. |
-| **Processor** | Nothing. A minute or more a picture; while one runs there, the next may go to a card that has come free. |
+It runs in a process of its own, which leaves the card as soon as no picture is waiting. Loading its
+2.9 GB is part of the first picture's time, so several asked for together are quicker.
 
-If a device fails, the picture goes to the next one down and that device is left alone for ten minutes.
-`model_chain.log` says where each picture ran, how long it took and which devices were passed over
-and why.
+If a card fails, or cannot be cleared, the picture goes to the next one it may use. When there is none,
+or no NVIDIA card at all, `@upscale`'s card says why and MOSS Ref Fast resizes the reference plainly.
+`model_chain.log` says where each picture ran, how long it took and what it waited for.
 
 ### Sampling
 
@@ -4178,13 +4180,13 @@ whole, and the one you tapped waited behind them. Now:
 
 **@upscale** (2026-12-29: "I should be able to tell the LLM to upscale an image winky with
 @upscale"). In a Conversation+ thread it makes a picture four times as wide and tall, and sharper,
-with [WinkyUpscaler 2](https://github.com/zyromay/WinkyUpscaler-2). `@upscale the one with the
+with [SeedVR2](https://github.com/ByteDance-Seed/SeedVR). `@upscale the one with the
 cat` lets the model choose the picture; `@upscale.image2` (or `.image.2`, or `.2`) names it, and a
 message of such names alone needs no model. With nothing said and no call in the reply it is the
 newest one. A picture over 1 megapixel is brought down to that first, so none comes back over
-about 16; a smaller one is not enlarged before. One that is [blurry for its size](#a-blurry-picture-is-made-smaller-first) is made smaller first, and its card says so. The result is a new picture with a card, a number
-and the first one's prompt and settings. It waits for no picture and holds none up, its card
-saying where it runs and how far it is ([where WinkyUpscaler 2 runs](#where-winkyupscaler-2-runs)); Cancel and Stop all images stop it. It needs the file MOSS Ref Fast sharpens
+about 16; a smaller one is not enlarged before. One that is [blurry for its size](#a-blurry-picture-is-made-smaller) is made less than four times as large, and its card says so. The result is a new picture with a card, a number
+and the first one's prompt and settings. It waits for an NVIDIA card to come free,
+its card saying what it waits for, where it runs and how far it is ([where SeedVR2 runs](#where-seedvr2-runs)); Cancel and Stop all images stop it. It needs the files MOSS Ref Fast sharpens
 with (Settings → Model Chain: MOSS Ref Fast), and `upscale` is no macro's name.
 
 **@deepvision** (2026-12-15: "what if there is image of a guy wearing a red hat. The first
@@ -12385,8 +12387,9 @@ mc_wildcards_api.py   the wildcards' settings, the folder's operations and their
 mc_raw_prompt.py      the four boxes as typed, written into every picture's infotext and
                       put back on a paste
 mc_script_order.py    Style Variables' process before this extension draws a wildcard
-mc_winky_queue.py     every WinkyUpscaler 2 request in one line, and the device each runs on
-mc_winky_runtime.py   its process on a graphics card (winky_worker/worker.py): start, ask, end
+mc_seedvr2_queue.py   every SeedVR2 request in one line, the card each waits for and its turn there
+mc_seedvr2_runtime.py its process on that card (seedvr2_worker/worker.py): start, ask, end
+mc_upscale_blur.py    how soft a picture is, and the size it is no longer too soft at
 mc_plus_objects.py    @object: the objects folder, what a message names, reading once,
                       @object.info's macros
 mc_pipeline_panel.py  the Image Pipeline shell: four stage rows, the drawer

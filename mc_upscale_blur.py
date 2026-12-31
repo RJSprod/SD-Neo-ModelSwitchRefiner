@@ -1,9 +1,10 @@
-"""How soft a picture is, and the size it is no longer too soft at for WinkyUpscaler 2.
+"""How soft a picture is, and the size it is no longer too soft at for SeedVR2.
 
-Asked for on 2026-12-29, of upscales that came out "really weak": the model takes away a blur of a
-pixel or two, which is what it was trained on, and leaves a wider one as it is. The same photo
-sharpened well at 160 pixels and hardly at all as a soft copy at 640. So a picture softer than it can
-mend is brought down until its blur is one it can, and enlarged from there (docs/31 §14).
+Asked for on 2026-12-29, of upscales that came out "really weak". The network is given the picture
+already at the size it is to be and takes away about five pixels of blur there; a wider one it
+leaves half as it is. Measured on 2026-12-30: a photo blurred by 5 pixels came out sharp and one
+blurred by 10 did not, and the second made at 0.4 of the size did (docs/31 §15). So a picture too
+soft for the size asked is made at a smaller one.
 
 :func:`softness` reads the width of the picture's own edges: an edge as wide as the blur it is given
 again loses much of its slope, a wide one little. A picture is as soft as its sharper edges, or a
@@ -17,12 +18,10 @@ from __future__ import annotations
 
 import math
 
-MENDED = 1.4
-"""The softest a picture may be read as and still be enlarged as it is, in pixels."""
-WANTED = 0.9
-"""What a softer one is brought down to: sharper by eye than 1.2, and no worse against sharp originals."""
-LEAST = 0.25
-"""The most it is brought down: four times as large again, it is never smaller than it came."""
+MENDED = 5.6
+"""The softest a picture may be at the size it is made at, in pixels there."""
+WANTED = 3.6
+"""What a softer one is made at: four times a picture's own size, 0.9 pixels of blur in it."""
 
 AGAIN = 1.0
 STRONGEST, FEWEST = 10, 30
@@ -94,14 +93,13 @@ def softness(picture) -> float:
     return sharper if sharpest >= ALIKE * sharper else sharpest
 
 
-def mendable(picture):
-    """``picture``, or a smaller one when it is too soft for the model to mend as it is."""
-    from PIL import Image
-
+def made_at(picture, size, least: float) -> tuple:
+    """``size`` (width, height), or a smaller one of its shape where ``picture`` is too soft for
+    it: never under ``least`` times ``picture``'s own."""
+    scale = max(size[0] / picture.width, size[1] / picture.height)
     soft = softness(picture)
-    if soft <= MENDED:
-        return picture
-    scale = max(LEAST, WANTED / soft)
-    # Rounded up, so four times it is never short of what was given.
-    size = tuple(max(1, math.ceil(side * scale)) for side in picture.size)
-    return picture.resize(size, Image.LANCZOS)
+    if soft * scale <= MENDED or scale <= least:
+        return tuple(size)
+    share = max(least, WANTED / soft) / scale
+    # Rounded up, so at one times it is never short of what was given.
+    return tuple(max(1, math.ceil(side * share)) for side in size) if share < 1 else tuple(size)

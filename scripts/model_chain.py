@@ -102,7 +102,7 @@ import mc_voice_sopro
 import mc_voice_sopro_profile
 import mc_voice_cleanup_runtime
 import mc_spatial_runtime
-import mc_winky_queue
+import mc_seedvr2_queue
 import mc_voice_sopro_runtime
 import mc_voice_pocket
 import mc_voice_pocket_profile
@@ -1296,10 +1296,10 @@ except Exception:
     errors.report("Model Chain: could not register the MOSS Ref Fast settings section",
                   exc_info=True)
 
-# Upscale: where WinkyUpscaler 2 runs, for @upscale and MOSS Ref Fast (mc_winky_queue).
+# Upscale: the card SeedVR2 runs on, for @upscale and MOSS Ref Fast (mc_seedvr2_queue).
 try:
     shared.options_templates.update(
-        shared.options_section(mc_winky_queue.SECTION, mc_winky_queue.settings(shared)))
+        shared.options_section(mc_seedvr2_queue.SECTION, mc_seedvr2_queue.settings(shared)))
 except Exception:
     errors.report("Model Chain: could not register the Upscale settings section", exc_info=True)
 
@@ -4531,7 +4531,7 @@ def _on_script_unloaded():
             # Enhanced deep vision's worker (docs/30 §10): pose and depth on the Arc
             # or the CPU, a process of its own holding up to 2 GB of system RAM.
             ("Enhanced deep vision's worker", mc_spatial_runtime.shutdown),
-            ("the upscaler's process", mc_winky_queue.shutdown)):
+            ("the upscaler's process", mc_seedvr2_queue.shutdown)):
         try:
             stop()
         except Exception:

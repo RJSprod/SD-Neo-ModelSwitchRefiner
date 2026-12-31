@@ -299,17 +299,15 @@ def reference_size(width: int, height: int, megapixels: float) -> tuple:
             max(TOKEN, int(height * scale + 1e-6) // TOKEN * TOKEN))
 
 
-UNSHARPENED = ("The reference picture was not sharpened. The file that does it can be downloaded under "
+UNSHARPENED = ("The reference picture was not sharpened. SeedVR2, which does it, can be downloaded under "
                "Settings, Model Chain: MOSS Ref Fast.")
 
 
-def fitted(picture, megapixels: float, sharpen: bool = False, tick=None) -> tuple:
+def fitted(picture, megapixels: float, sharpen: bool = False, tick=None, say=None) -> tuple:
     """``picture`` at :func:`reference_size`, and whether it was sharpened: scaled to cover it and cut at the middle,
     anything see-through on white. With ``sharpen`` every picture, whatever its size, is made
-    four times as large and sharp on the way (:mod:`mc_moss_ref_upscale`): "I want it to always
-    run a pass on the input image and size down if it has to". One larger than it is read at is
-    brought down to that first, or a photo of 12 megapixels would be made one of 192, and one too
-    soft for its size further (:mod:`mc_winky_blur`)."""
+    sharp at the size it is read at (:mod:`mc_moss_ref_upscale`): "I want it to always run a pass
+    on the input image and size down if it has to". One larger than that is brought down first."""
     from PIL import Image
 
     picture = mc_moss_ref_upscale.on_white(picture)
@@ -321,8 +319,8 @@ def fitted(picture, megapixels: float, sharpen: bool = False, tick=None) -> tupl
     if sharpen:
         if scale < 1.0:
             picture = picture.resize((wide, tall), Image.LANCZOS)
-        made = mc_moss_ref_upscale.sharpened(picture, tick)
-        sharpened, picture = made is not picture, made
+        made = mc_moss_ref_upscale.sharpened(picture, (wide, tall), tick, say)
+        sharpened, picture = made is not None, picture if made is None else made
     if picture.size != (wide, tall):
         picture = picture.resize((wide, tall), Image.LANCZOS)
     left, top = (wide - across) // 2, (tall - down) // 2
@@ -336,9 +334,10 @@ SHARPENING = "Sharpening the reference picture"
 def _progress():
     """The sharpening on Forge's own progress bar, which has nothing to show before the first
     sampling step (2026-12-29: "make sure winky progress is captured in progress bar"): the
-    bar filled a tile at a time under :data:`SHARPENING`, then given back as Forge begins a
-    generation, its clock started again so the time left is the pictures' own. Interrupt and
-    Skip end the sharpening, and the picture is resized plainly."""
+    bar filled a step at a time under :data:`SHARPENING` and what it waits for, then given back as
+    Forge begins a generation, its clock started again so the time left is the pictures' own.
+    Interrupt and Skip end the sharpening, and the wait for a card, and the picture is resized
+    plainly. Gives what :func:`mc_moss_ref_upscale.sharpened` calls: ``tick`` and ``say``."""
     try:
         from modules import shared
 
@@ -346,20 +345,24 @@ def _progress():
         held = {name: getattr(state, name) for name in ("job_count", "sampling_steps", "sampling_step",
                                                         "textinfo")}
     except Exception:
-        yield None
+        yield None, None
         return
-    began = False
+    began, words = False, SHARPENING
 
-    def tick(done: int, tiles: int) -> bool:
+    def say(doing: str) -> None:
+        nonlocal words
+        words = f"{SHARPENING}: {doing[:1].lower()}{doing[1:]}"
+
+    def tick(done: int, steps: int) -> bool:
         nonlocal began
         began = True
-        state.job_count, state.sampling_steps, state.sampling_step = 1, tiles, done
-        state.textinfo = SHARPENING
+        state.job_count, state.sampling_steps, state.sampling_step = 1, steps, done
+        state.textinfo = words
         return bool(getattr(state, "interrupted", False) or getattr(state, "skipped", False)
                     or getattr(state, "stopping_generation", False))
 
     try:
-        yield tick
+        yield tick, say
     finally:
         if began:
             for name, value in held.items():
@@ -381,8 +384,8 @@ def prepared(picture, source: str, megapixels: float, sharpen: bool) -> tuple:
         logger.info("Model Chain: MOSS Ref Fast had this reference ready from before, at %dx%d", *wanted)
         mc_moss_ref_pictures.keep(name, made)
         return made, name
-    with _progress() as tick:
-        made, sharpened = fitted(picture, megapixels, sharpen, tick)
+    with _progress() as (tick, say):
+        made, sharpened = fitted(picture, megapixels, sharpen, tick, say)
     name = named(sharpened)
     mc_moss_ref_pictures.keep(name, made, again=True)
     return made, name

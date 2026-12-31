@@ -1304,8 +1304,7 @@ def _our_cards() -> list:
 
 def _off_card(card: int) -> int:
     """What servers of ours placed off ``card`` still hold on it (their CUDA context and
-    the buffers llama.cpp keeps there), from each server's ``off_card_bytes``, and what the
-    upscaler's process holds there."""
+    the buffers llama.cpp keeps there), from each server's ``off_card_bytes``."""
     try:
         servers = list(mc_broker._reclaimer(mc_broker.FAMILY_LLM).running())
     except Exception:
@@ -1316,13 +1315,6 @@ def _off_card(card: int) -> int:
             held += int(server.off_card_bytes(card=card) or 0)
         except Exception:
             continue
-    try:
-        import mc_winky_runtime
-
-        # Nor is the upscaler's process WanGP, for the half minute it stays after a picture.
-        held += int(mc_winky_runtime.held_bytes(card))
-    except Exception:
-        pass
     return held
 
 
@@ -1330,9 +1322,9 @@ def _upscaling_on(card: int) -> bool:
     """Whether a picture is being upscaled on ``card`` this second: what it holds then is not
     measured yet, so the card is read on the next tick."""
     try:
-        import mc_winky_queue
+        import mc_seedvr2_queue
 
-        return mc_winky_queue.on_card(card)
+        return mc_seedvr2_queue.on_card(card)
     except Exception:
         return False
 

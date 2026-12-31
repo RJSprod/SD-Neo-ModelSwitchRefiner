@@ -1539,17 +1539,19 @@ A message that names more than 4 is refused too, in a sentence that says how man
 
 ## @upscale: a picture made larger
 
-`@upscale` makes a picture of the conversation four times as wide and as tall, and sharper, with WinkyUpscaler 2. Nothing else in it changes. It works only in a Conversation+ thread; anywhere else it is a word.
+`@upscale` makes a picture of the conversation four times as wide and as tall, and sharper, with SeedVR2. Nothing else in it changes. It works only in a Conversation+ thread; anywhere else it is a word.
 
 - `@upscale` with words lets the model choose the picture: `@upscale the one with the cat`. When nothing says which, it is the newest one.
 - `@upscale.image2`, `@upscale.image.2` and `@upscale.2` name the picture. So does a picture attached or named beside it. Several can be named: each is made on its own.
 - A message of nothing but such names is done at once, with no reply from the model.
 - It can follow a macro in one message: `@krea.cat a cat, then @upscale it`.
 - A picture over 1 megapixel is brought down to 1 megapixel first, so the result is never over about 16 megapixels. A smaller one is not enlarged before.
-- The upscaler only sharpens a blur a pixel or two wide. A picture that is blurrier than that for its size is made smaller first, then upscaled, so it comes back sharp and between one and four times its size, never smaller. Its card then says *It was blurry for its size, so it was made 220x220 first*, with the size.
+- The upscaler only takes away a narrow blur. A picture too blurry for four times its size is made between one and four times as large, never smaller. Its card then says *It was too blurry to be sharp four times as large, so it was made 2.1 times*, with the number.
 - The result is a new picture with a card, a number and the prompt and settings of the first. The first is kept.
-- It waits for no picture and holds none up. Upscales run one at a time, in order, with the pictures MOSS Ref Fast sharpens. Its card says where it runs and how far it is, such as *Upscaling on the NVIDIA GeForce RTX 5090*, or *Waiting to upscale*.
-- Where it runs is chosen in Settings → **Model Chain: Upscale** → **Run WinkyUpscaler 2 on**: *Automatic*, an NVIDIA card by name, *Intel Arc* or *Processor*. If the one chosen is busy, or a card has less than 1.5 GB free, the next one down this list is used, never one above it: the NVIDIA card with the most memory, the other NVIDIA cards, the Intel Arc, the processor. *Automatic* starts at the top. On an NVIDIA card it takes about 1 GB of memory and is much faster than the processor, which can take a minute or more. The Intel Arc needs Enhanced deep vision set up.
+- It runs on an NVIDIA card and nowhere else. Upscales run one at a time, in order, with the pictures MOSS Ref Fast sharpens.
+- If every card is working, it waits and finishes by itself when one is free. Its card says what it waits for, such as *Waiting for the NVIDIA GeForce RTX 3090 (Forge is making a picture)*, then *Making room on* or *Upscaling on* that card, and how far it is.
+- A model that is loaded but idle is unloaded if the card has no room beside it. It needs about 7 GB free. The image model comes back by itself; the language model with your next message. What you ask of that card meanwhile waits until the upscale is done.
+- Which card is chosen in Settings → **Model Chain: Upscale** → **Run SeedVR2 on**: *Automatic*, or one by name. *Automatic* takes the card with the most memory, or another that is free sooner. A card you choose is waited for; one with less memory may be used instead, never one above it.
 - **Cancel** stops it, and so does **Stop all images**.
 - Batch size, Reroll and LoRAs do nothing to it.
 - `upscale` is no macro's name.
