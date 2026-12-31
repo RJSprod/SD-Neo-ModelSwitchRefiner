@@ -1100,7 +1100,7 @@ In the room, `@` alone first lists your macros and `@output.last`; the pictures 
 ### The @ list's history
 
 - What the @ lists offer first is what your last 50 Conversation+ messages used, kept on the server, so every browser of yours sees the same.
-- Tools count across every conversation: your macros and their `.update` and `.new`, `@deepvision` and its tools, `@token`, `@upscale`, `@edit`, `@mask`, `@wildcard.NAME`, `@forge.lora.NAME` and `@object.FILE`. Pictures and videos count in their own thread: `@image.N` and `@video.N` (with `.again` or `.info` too).
+- Tools count across every conversation: your macros and their `.update` and `.new`, `@deepvision` and its tools, `@token`, `@upscale`, `@edit`, `@mask`, `@concatenate`, `@wildcard.NAME`, `@forge.lora.NAME` and `@object.FILE`. Pictures and videos count in their own thread: `@image.N` and `@video.N` (with `.again` or `.info` too).
 - A name's place is how often it is in those 50, the latest use breaking a tie. One not used lately keeps the list's own order above them.
 - A thread's list goes with it when it is deleted, and a branch keeps a copy. An ordinary thread keeps nothing.
 - **Clear @ history**, under **The @ list** in **⚙** Settings, erases every list. It asks "Clear it? Press again" first, then says:
@@ -1547,6 +1547,7 @@ A message that names more than 4 is refused too, in a sentence that says how man
 - It can follow a macro in one message: `@krea.cat a cat, then @upscale it`.
 - A picture over 1 megapixel is brought down to 1 megapixel first, so the result is never over about 16 megapixels. A smaller one is not enlarged before.
 - The upscaler only takes away a narrow blur. A picture too blurry for four times its size is made between one and four times as large, never smaller. Its card then says *It was too blurry to be sharp four times as large, so it was made 2.1 times*, with the number.
+- With a size after it, it is made exactly that: `@upscale to 4mp`, `@upscale.image2 to 2048 wide`, `@upscale 2x`. No upscale is over 16 megapixels. A size smaller than the picture works too. Where SeedVR2 cannot be sharp that large, its card says from which size *it was scaled plainly*.
 - The result is a new picture with a card, a number and the prompt and settings of the first. The first is kept.
 - It runs on an NVIDIA card and nowhere else. Upscales run one at a time, in order, with the pictures MOSS Ref Fast sharpens and `@mask`'s outlines.
 - If every card is working, it waits and finishes by itself when one is free. Its card says what it waits for, such as *Waiting for the NVIDIA GeForce RTX 3090 (Forge is making a picture)*, then *Making room on* or *Upscaling on* that card, and how far it is.
@@ -1568,7 +1569,7 @@ A message is refused with one of these:
 
 | Step | Examples |
 |---|---|
-| `@edit.scale` | `50%` (half as wide and half as tall), `2x`, `to 1024 wide`, `to 800 high`, `to 1mp` |
+| `@edit.scale` | `50%` (half as wide and half as tall), `2x`, `to 1024 wide`, `to 800 high`, `to 0.5mp` (how many megapixels it has then, its shape kept), `to at most 1mp` |
 | `@edit.crop` | `to the face` (anything you can name), `16:9`, `10%` (off each side), `left half`, `1024x768` |
 | `@edit.rotate` | `90`, `90 left`, `5` |
 | `@edit.flip.horizontal`, `@edit.flip.vertical` | none needed |
@@ -1602,7 +1603,10 @@ A message is refused with one of these:
 - With a macro that edits a picture: `@krea.edit make it red leather @mask the jacket`. The macro runs as always; then only what the mask holds is kept, and the rest of the picture is the first one's, to the pixel. Its card says *Only what the mask holds was changed.* If the model moved things a little, the edge can show: `@mask.grow 10 @mask.1` gives it room.
 - With @edit: `@edit.blur 30% outside @mask the jacket`. With neither word it is inside.
 - A mask you have: `@edit.grayscale outside @mask.1`. It goes with the picture it was made from.
-- `@mask.cutout the dog` also makes a picture of the dog alone, on white; say `on black`, `on gray` or `on transparent` for another. It can go on: `@mask.cutout the dog, then @krea.edit put it on a beach`.
+- `@mask.crop.fit the dog` also makes a picture of the dog alone and no larger than it, with at most 10 pixels round it; `@mask.crop.fit 20px the dog` or `0px` changes that. It is on white; say `on black`, `on gray` or `on transparent` for another. It can go on: `@mask.crop.fit the dog, then @krea.edit put it on a beach`.
+- `@mask.cutout the dog` is the same with the dog left where it was, in a picture of the first one's size.
+- Its card then has two pictures: the cutout, and the mask, marked *Mask: @mask.1*. The mask is for later: `@mask.crop.fit @mask.1` cuts the same thing out without looking for it again.
+- Neither model is given more than 1 megapixel. The model that finds it sees the whole picture brought down to that. SAM2 sees the part of the picture round what was found, so a small thing in a large photo is traced from its own pixels. What is cut out keeps the size it has in your picture.
 - `@mask.invert`, `@mask.grow 10`, `@mask.shrink 10` and `@mask.soften 10` make a new mask from one: `@mask.grow 10 @mask.1`. The numbers are pixels, or a share with `%`.
 - `@mask the background` is all but the main subject. `@mask` with nothing after it is the main subject.
 - Masks go with macros of **Edit** alone: not with new pictures, MOSS Ref or video.
@@ -1621,6 +1625,25 @@ A message is refused, or a card says, one of these:
 > The macro's picture came back in another shape than the one it was given, so it is shown whole and the mask was not used.
 
 > @<NAME> makes new pictures or videos: a mask goes with a macro that edits a picture.
+
+## @concatenate: pictures joined into one
+
+`@concatenate` joins two or more pictures into one new picture, exactly, with no image model. It works only in a Conversation+ thread.
+
+- `@concatenate.horizontal` puts them side by side, each at the first one's height. `@concatenate.vertical` stacks them, each at the first one's width. `@concatenate` alone is side by side.
+- `@concatenate.upscale` (or `@concatenate.upscale.vertical`) has SeedVR2 make those that must grow larger and sharp; the others are resized. It then waits for a graphics card as `@upscale` does. Without it no card is needed.
+- Which pictures: those attached, in order, then those you name: `@concatenate @image.3 @image.5`. With none, those the last reply made. It joins 24 at most.
+- After it, in any order: `gap 10px` (or `gap 10px black`), `on transparent`, and the size of the whole, `to 1024 tall`, `to 1024 wide` or `to 4mp`. Cutouts on transparent stay see-through.
+- A sheet in one message: `@mask.crop.fit the girl, then @concatenate.upscale` with several pictures attached, or `@mask.crop.fit the lamp, @mask.crop.fit the chair, then @concatenate` for several things of one picture. It takes everything the message made before it.
+- What it makes can go on: `then @edit.scale to 2mp`.
+- In plain words, such as which goes left, the model answers and orders them.
+- `concatenate` is no macro's name.
+
+A card, or a message, can say:
+
+> It needs two pictures or more: attach them, or name them, as in @concatenate.horizontal @image.1 @image.2.
+
+> That would make a picture of <W> by <H>, more than 64 megapixels.
 
 ## @forge.lora: a Forge LoRA added to a macro
 

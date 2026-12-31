@@ -7977,3 +7977,46 @@ kept for a model nothing here has stays in the list.
 The strip over the composer has no filters.
 
 Checks: `tests/test_plus_gallery_filters.py`. Not run in a running Forge or on the user's library.
+
+## 134. A sheet of cutouts: @mask.crop.fit, @concatenate, and sizes in megapixels (2026-12-31)
+
+> "Help me understand what this second image is in the reply ... if there was a 10mp image, and i said
+> 'Cut out the lamp', and the lamp exist in a <1mp section of the image, i would love for the lamp to be cut
+> out of that smaller area ... I also want a new @concatenate option ... Can we introduce a true crop to
+> fit? ... maximum 10px white space to edge ... so how about @concatenate.upscale ... I need to be able to
+> tell LLM pixel budget as a target ... My plan is to concatenate the cut out images to a sheet!"
+
+**The second image** was the mask, drawn like a picture that was made. It says **Mask: @mask.1** on it now.
+
+**What SAM2 is shown** (`mc_plus_mask.traced`). The language model has always been given the picture at 1
+megapixel at most. SAM2 was given all of it and works at 1024 by 1024, so a car's mirror 66 pixels high in a
+photo of 1800 by 1200 was traced from 27 by 56 of its pixels. It is shown the part round the box instead, a
+quarter of the box more on each side and never less than 512 pixels, brought down to 1 megapixel where that
+part has more. Measured on the real weights with that photo: from the whole of it the mirror kept a rim of
+the car's white; from 256 pixels a side its edge was ragged; from 512 it was clean. Boxes whose parts
+overlap are seen together, the others one after another. The mask, and a cutout, are still of the picture's
+full size.
+
+**`crop fit`** is a cutout cropped to `bounds(mask)` and at most `MARGIN` (10) pixels round it, or as many as
+is said. A piece under 0.2% of the largest does not count: a speck SAM2 left in a corner held the whole
+picture open. At the picture's own edge there is less room, not white added.
+
+**`@concatenate`** (`mc_plus_concatenate`). The first picture sets the height, or the width when stacked,
+as the user put it; a target (`to 1024 tall`, `to 4mp`) is the whole sheet's. `upscale` sends only what grows
+by more than 5% to SeedVR2, by `mc_plus_upscale.upscaled(wanted=...)`, and keeps what is see-through by
+resizing that apart. With `upscale` it stands in the upscales' lane, without it in `QUICK`. It is one call for
+all its pictures, so `mc_plus._one_each` leaves it alone.
+
+**In a message** (`mc_plus_chain`) it takes everything made before it and not used since (`loose`), then
+what is named beside it. For "@mask.crop.fit the lamp, @mask.crop.fit the chair" to be a sheet, cutouts one
+after another are each made of the picture they began with: until now the second looked for a chair in a
+picture of a lamp. A picture named between a tool and its words is read as after them.
+
+**Megapixels.** `@edit.scale to 0.5mp` was there; "it to 0.5mp", "this image down to 0.5mp", ".5mp" and
+"@edit.scale @image.3 to 0.5mp" were not read and went to the model. "up 50%" is still the model's: it says
+how much more, not how much. An `@upscale` with a size is a call with words, and a size is the only thing its
+words can be: anything else a model writes there is dropped.
+
+Checks: `tests/test_plus_concatenate.py`, `test_plus_mask.py`, `test_plus_upscale.py`, `test_plus_edit.py`,
+`test_plus_edit_page.py`; SAM2's real weights on the processor. Not run in a running Forge or on an NVIDIA
+card.

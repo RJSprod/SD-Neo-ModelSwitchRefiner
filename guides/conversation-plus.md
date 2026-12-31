@@ -532,6 +532,7 @@ With **Switch**:
 - Or name it: `@upscale.image2`. That alone is done at once, without the model.
 - It comes back four times as wide and tall, sharp, as a new picture.
 - A picture over 1 megapixel is brought down to that first.
+- **Say a size** for another: `@upscale to 4mp`, or `@upscale.image2 to 2048 wide`.
 - A blurry one comes out sharp but not as large. Its card says so.
 - It needs one download: Settings → **Model Chain: MOSS Ref Fast**.
 - It runs on an NVIDIA card. If the cards are working it waits, then finishes by itself.
@@ -540,6 +541,7 @@ With **Switch**:
 ## Quick changes: @edit
 
 - `@edit.scale 50%` makes a picture half as wide and tall. `@edit.noise 10%` adds noise.
+- Megapixels work too: `@edit.scale to 0.5mp`, or `to at most 1mp`.
 - There are also `crop`, `rotate`, `flip.horizontal`, `flip.vertical`, `pad`, `blur`, `sharpen`,
   `brightness`, `contrast`, `saturation`, `warmth` and `grayscale`.
 - It is done at once, on no graphics card. The first picture is kept.
@@ -554,11 +556,26 @@ With **Switch**:
 - **Change that part alone:** `@krea.edit make it red leather @mask the jacket`. The rest of the
   picture stays exactly as it was.
 - **Or all but that:** `@edit.blur 30% outside @mask the dog`.
-- **Cut it out:** `@mask.cutout the dog`, on white, or `on transparent`.
+- **Cut it out:** `@mask.crop.fit the dog` gives you the dog alone, with 10 pixels round it at most.
+  It is on white, or `on transparent`. `@mask.cutout the dog` leaves it where it was in the picture.
+- The dark picture beside a cutout is the mask. It says *Mask: @mask.1*. Use it by that name.
 - `@mask.invert`, `@mask.grow 10`, `@mask.shrink 10` and `@mask.soften 10` change one you have:
   `@mask.grow 10 @mask.1`.
 - It waits for a free NVIDIA card. Settings → **Model Chain: Upscale** chooses which.
 - It needs a model that sees pictures, and one download: Settings → **Model Chain: MOSS Ref Fast**.
+
+## Joining pictures: @concatenate
+
+- Attach two or more pictures and write `@concatenate.horizontal`. They stand side by side.
+  `@concatenate.vertical` stacks them.
+- The first picture sets the height, or the width when stacked. The others are made to fit it.
+- `@concatenate.upscale` makes small ones larger with SeedVR2, so they stay sharp.
+- Or name them: `@concatenate @image.3 @image.5`. With none named it joins what the last reply made.
+- You can add `gap 10px`, `on transparent`, or a size for the whole: `to 4mp`.
+- **A sheet of cutouts:** attach your pictures and write
+  `@mask.crop.fit the girl, then @concatenate.upscale`.
+- **Several things from one picture:**
+  `@mask.crop.fit the lamp, @mask.crop.fit the chair, then @concatenate`.
 
 ## Pasting into the box
 

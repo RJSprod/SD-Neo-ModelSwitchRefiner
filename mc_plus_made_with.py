@@ -8,7 +8,8 @@ well, like a way to turn off user submitted media, or only a particular model th
   *checkpoints* are what the picture's own infotext names: its ``Model``, and the one Model Chain
   finished it with. A video has no infotext, so its family is all there is.
 * ``@upscale`` and ``@edit`` have no model of their own: theirs is that of the picture they were given,
-  however many of them it went through.
+  however many of them it went through. An ``@concatenate`` has those of every picture in it, and the
+  family of the first that has one.
 
 Nothing here logs a name, and a checkpoint's folder is never said.
 """
@@ -47,25 +48,24 @@ def _about(record: str, left: int) -> dict:
     where = jobs.output_file(record)
     models = list(_named_in(str(where))) if where is not None else []
     if target in jobs.TOOL_TARGETS and left > 0:
-        source = _given(job)
-        if source:
-            first = _about(source, left - 1)
-            family, models = first["family"], models or first["models"]
+        found = [_about(source, left - 1) for source in _given(job)]
+        family = next((one["family"] for one in found if one["family"]), "")
+        models = models or list(dict.fromkeys(name for one in found for name in one["models"]))
     return {"upscaled": target == jobs.UPSCALE, "family": family, "models": models}
 
 
-def _given(job: dict) -> str:
-    """The output ``job``, an edit or an upscale, was given, or ``""`` for a picture of yours."""
+def _given(job: dict) -> list:
+    """The outputs ``job``, one of Conversation+'s tools, was given: none for a picture of yours."""
     import mc_llm_media as media
     import mc_plus
     import mc_plus_jobs as jobs
 
-    refs = mc_plus.picture_refs(jobs.named_inputs(job).get("picture") or "")
-    if not refs:
-        return ""
-    records = media.records_of(jobs._key(job), media.IMAGE, int(refs[0].rsplit(".", 1)[1]))
-    return next((record for record in records if record.startswith(jobs.OUTPUT_PREFIX)
-                 and not record.startswith(f"{jobs.OUTPUT_PREFIX}{job.get('id')}:")), "")
+    found = []
+    for ref in mc_plus.picture_refs(jobs.named_inputs(job).get("picture") or ""):
+        records = media.records_of(jobs._key(job), media.IMAGE, int(ref.rsplit(".", 1)[1]))
+        found += [record for record in records if record.startswith(jobs.OUTPUT_PREFIX)
+                  and not record.startswith(f"{jobs.OUTPUT_PREFIX}{job.get('id')}:")][:1]
+    return found
 
 
 @lru_cache(maxsize=16384)

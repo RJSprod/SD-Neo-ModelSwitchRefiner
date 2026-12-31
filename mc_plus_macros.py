@@ -202,7 +202,7 @@ WANGP_NAMES = {"num_inference_steps": "steps", "video_length": "frames", "guidan
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object", "deepvision",
-            "token", "lora", "bbox", "upscale", "inspect", "edit", "mask")
+            "token", "lora", "bbox", "upscale", "inspect", "edit", "mask", "concatenate")
 """First parts a name may not have, being the conversation's own words: ``@image.N``,
 ``@video.N``, ``@output.last``, ``@step.K``, ``@media``, the list of the thread's
 pictures and videos (:mod:`mc_llm_media`), ``@wildcard.NAME``, a line of the user's
@@ -264,6 +264,10 @@ def picture_limit(record: dict) -> int:
     """How many pictures a run of ``record`` is handed at most (:data:`PICTURE_LIMITS`): one
     for any other macro that takes a picture."""
     record = record or {}
+    if record.get("target") == "concatenate":
+        import mc_plus_concatenate
+
+        return mc_plus_concatenate.MOST
     if record.get("target") == WANGP or record.get("kind") == REF:
         return 1
     return PICTURE_LIMITS.get(record.get("family"), 1)
@@ -1116,7 +1120,7 @@ def get(name_or_id: str) -> dict | None:
     for record in catalog():
         if record["name"] == wanted or record["id"] == wanted:
             return record
-    if wanted in ("upscale", "edit", "mask"):
+    if wanted in ("upscale", "edit", "mask", "concatenate"):
         # Conversation+'s own tool, called as a macro is and in no list (mc_plus_tools).
         import mc_plus_tools
 

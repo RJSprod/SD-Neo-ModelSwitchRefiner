@@ -8,12 +8,15 @@ everywhere else".
 
 * **Found** in two steps. SAM2 needs a box, not words, so the vision model of the conversation is
   shown the picture and asked where the thing is (:func:`boxes_of`); SAM2 traces what each box
-  holds (:mod:`mc_sam2`), on a graphics card it waits for as an upscale does.
+  holds (:mod:`mc_sam2`), on a graphics card it waits for as an upscale does. Each is given at most a
+  megapixel: the model the whole picture, SAM2 the part of it round the thing (:func:`traced`), so a
+  lamp in a large photo is traced from its own pixels. The mask is of the picture's full size.
 * **Called** as a macro is, what to look for in its call and anything done to the mask after it:
   ``<macro name="mask" picture="@image.3">the jacket; grow 10</macro>`` (:func:`options`).
 * **Kept** with its job, never as one of the conversation's pictures: ``@mask.1`` is its number,
   nothing takes it for the newest picture, and its card shows the picture with everything else
-  dimmed (:func:`shown`). ``cutout`` also makes a picture, of the thing alone.
+  dimmed (:func:`shown`). ``cutout`` also makes a picture, of the thing alone, where it was; ``crop fit``
+  makes one of nothing but the thing, at most :data:`MARGIN` pixels round it.
 * **Used** as ``mask="@mask.1"`` in a call of ``@edit`` or of a macro that edits a picture, whose
   result is put back into the picture it was given (:func:`put_back`).
 
@@ -35,7 +38,18 @@ SCALE = 1000
 MOST_BOXES = 12
 BOX_TOKENS = 1024
 MAIN = "the main subject"
-OPTIONS = ("cutout", "invert", "grow", "shrink", "soften")
+OPTIONS = ("cutout", "crop", "invert", "grow", "shrink", "soften")
+SAID = ("cutout", "crop.fit", "invert", "grow", "shrink", "soften")
+"""The options as a message names them."""
+MARGIN = 10
+"""The most room ``crop fit`` leaves between a thing and the picture's edge, in pixels."""
+ROUND_IT = 0.25
+"""How much of the picture round a box SAM2 sees with it, as a share of the box on each side."""
+LEAST_SEEN = 512
+"""The least of a picture SAM2 is shown, in pixels a side: the edge of a car's mirror 66 pixels high
+came out clean from 512, ragged from 256, and with the car's white on it from the whole photo."""
+SPECK = 0.002
+"""A piece of a mask smaller than this share of its largest is no part of what a crop is fitted to."""
 EDGE = 0.004
 """How far past a mask a macro's change is kept, and how soft its edge is, as shares of the
 picture's shorter side: enough for a model that moved the edge by a pixel or two."""
@@ -49,11 +63,11 @@ NOT_READY = ("SAM2, which @mask runs, is not downloaded yet. Download it once un
              "MOSS Ref Fast.")
 NOT_HERE = "There is no @mask.{number} in this conversation."
 NO_TOOL = "There is no @mask.{name}. There are @mask, @mask.1 and so on, " + ", ".join(
-    f"@mask.{name}" for name in OPTIONS) + "."
+    f"@mask.{name}" for name in SAID) + "."
 NOT_SEEN = "The model did not find that in the picture. Say it another way, or name something larger."
 NOT_ASKED = "The model could not be asked where that is: {why}"
 NOTHING = "Nothing could be outlined there. Say it another way, or name something larger."
-UNREAD = "\"{step}\" could not be read. After what to look for: " + ", ".join(OPTIONS) + "."
+UNREAD = "\"{step}\" could not be read. After what to look for: cutout, crop fit, invert, grow, shrink, soften."
 GONE = "@mask.{number} is no longer on disk."
 OTHER_SHAPE = ("The macro's picture came back in another shape than the one it was given, so it is shown whole "
                "and the mask was not used.")
@@ -77,6 +91,8 @@ def record() -> dict:
 
 # --------------------------------------------------------------- its call as words --
 
+_FIT = re.compile(r"^(?:crop(?:\s+to)?(?:\s+fit)?|cut\s?-?out\s+fit)(?:\s+(?:on\s+)?(white|transparent|black|gray|grey))?"
+                  r"(?:\s+(\d{1,4})\s*(?:px|pixels?)?)?[\s.]*$", re.IGNORECASE)
 _OPTION = re.compile(r"^(?:(cut\s?-?out)(?:\s+(?:on\s+)?(white|transparent|black|gray|grey))?|(invert(?:ed)?)|"
                      r"(grow|expand|shrink|soften|feather)(?:\s+by)?(?:\s+(\d{1,4}(?:\.\d)?)\s*(%|px|pixels)?)?)"
                      r"[\s.]*$", re.IGNORECASE)
@@ -86,7 +102,12 @@ _BACKGROUND = re.compile(r"^(?:the\s+)?(?:whole\s+)?(?:background|backdrop)$", r
 
 def option(words) -> dict | None:
     """One thing done to a mask, or None for words that are none."""
-    found = _OPTION.match(" ".join(str(words or "").split()))
+    words = " ".join(str(words or "").split())
+    fit = _FIT.match(words)
+    if fit:
+        return {"do": "cutout", "colour": (fit[1] or "white").lower().replace("grey", "gray"),
+                "fit": int(fit[2]) if fit[2] else MARGIN}
+    found = _OPTION.match(words)
     if found is None:
         return None
     if found[1]:
@@ -117,6 +138,8 @@ def options(text) -> tuple:
 def said(one: dict) -> str:
     """An option as its call says it."""
     if one["do"] == "cutout":
+        if one.get("fit") is not None:
+            return f"crop fit {one['colour']}" + (f" {one['fit']}px" if one["fit"] != MARGIN else "")
         return f"cutout {one['colour']}"
     if one["do"] == "invert":
         return "invert"
@@ -236,6 +259,52 @@ def around(boxes: list) -> tuple:
             max(box[2] for box in boxes), max(box[3] for box in boxes))
 
 
+def _seen(boxes: list, size) -> list:
+    """``[(window, [box])]``: the parts of a picture of ``size`` SAM2 is shown, and the boxes in each.
+    Things near each other are seen together, once: no two parts overlap."""
+    found = []
+    for box in boxes:
+        sides = []
+        for low, high, whole in ((box[0], box[2], size[0]), (box[1], box[3], size[1])):
+            wide = min(whole, max((high - low) * (1 + 2 * ROUND_IT), LEAST_SEEN))
+            start = min(max(0.0, (low + high - wide) / 2), whole - wide)
+            sides.append((int(start), min(whole, round(start + wide))))
+        window, held = (sides[0][0], sides[1][0], sides[0][1], sides[1][1]), [box]
+        while True:
+            near = next((one for one in found if one[0][0] < window[2] and window[0] < one[0][2]
+                         and one[0][1] < window[3] and window[1] < one[0][3]), None)
+            if near is None:
+                break
+            found.remove(near)
+            window, held = around([near[0], window]), near[1] + held
+        found.append((window, held))
+    return found
+
+
+def traced(picture, boxes: list, outline, tick=None):
+    """The mask (``L``, the picture's size) of what ``boxes`` hold in ``picture`` (RGB), each traced by
+    ``outline(picture, boxes, tick)`` in the part of the picture round it, brought down to a megapixel
+    where that has more."""
+    from PIL import Image
+
+    import mc_moss_ref_upscale as pictures
+
+    made = Image.new("L", picture.size, 0)
+    seen = _seen(boxes, picture.size)
+    for place, (window, held) in enumerate(seen):
+        part = picture.crop(window)
+        given = pictures.capped(part)
+        across, down = given.width / part.width, given.height / part.height
+        moved = [[(box[0] - window[0]) * across, (box[1] - window[1]) * down,
+                  (box[2] - window[0]) * across, (box[3] - window[1]) * down] for box in held]
+        found = outline(given, moved, None if tick is None else (
+            lambda done, steps, place=place: tick(place * max(steps, 1) + done, len(seen) * max(steps, 1))))
+        if found.size != part.size:
+            found = found.resize(part.size, Image.BICUBIC)
+        made.paste(found, window[:2])
+    return made
+
+
 # ------------------------------------------------------------------ the mask --
 
 def _grown(mask, pixels: float):
@@ -291,6 +360,52 @@ def cut_out(picture, mask, colour: str):
     alpha = ImageChops.multiply(picture.getchannel("A"), mask) if "A" in picture.getbands() else mask
     ground.paste(picture.convert("RGB"), (0, 0), alpha)
     return ground
+
+
+def bounds(mask) -> tuple | None:
+    """The box of what ``mask`` holds, in its pixels, a stray speck left out of it; None for nothing."""
+    from PIL import Image, ImageChops
+
+    hard = mask.point(lambda value: 255 if value > 63 else 0)
+    whole = hard.getbbox()
+    if whole is None:
+        return None
+    times = max(1, -(-max(mask.size) // 256))
+    # A smaller copy, a cell in where any pixel of it is, so a strap holds a bag to its handle.
+    wide, high = -(-mask.width // times), -(-mask.height // times)
+    padded = Image.new("L", (wide * times, high * times), 0)
+    padded.paste(hard, (0, 0))
+    cells = padded.reduce(times).point(lambda value: 255 if value else 0).tobytes() if times > 1 else padded.tobytes()
+    left, pieces = {at for at, value in enumerate(cells) if value}, []
+    while left:
+        waiting, piece = [left.pop()], []
+        while waiting:
+            at = waiting.pop()
+            piece.append(at)
+            x, y = at % wide, at // wide
+            for near in ((ny * wide + nx) for ny in range(max(0, y - 1), min(high, y + 2))
+                         for nx in range(max(0, x - 1), min(wide, x + 2))):
+                if near in left:
+                    left.discard(near)
+                    waiting.append(near)
+        pieces.append(piece)
+    most = max((len(piece) for piece in pieces), default=0)
+    kept = bytearray(wide * high)
+    for piece in pieces:
+        if len(piece) >= max(2, most * SPECK) or len(piece) == most:
+            for at in piece:
+                kept[at] = 255
+    grown = Image.frombytes("L", (wide, high), bytes(kept)).resize(padded.size, Image.NEAREST).crop((0, 0, *mask.size))
+    return ImageChops.multiply(hard, grown).getbbox() or whole
+
+
+def fit(made, mask, margin: float):
+    """``made``, a cutout by ``mask``, with at most ``margin`` pixels round what is in it."""
+    found = bounds(mask)
+    if found is None:
+        return made
+    return made.crop((max(0, found[0] - margin), max(0, found[1] - margin),
+                      min(made.width, found[2] + margin), min(made.height, found[3] + margin)))
 
 
 def shown(picture, mask):
@@ -360,12 +475,15 @@ def guide(refs=(), masks=()) -> str:
         "what the mask holds is changed, and the rest of the picture stays exactly as it was. "
         '<macro name="edit" picture="@image.N" mask="@step.1">blur 30% outside</macro> blurs all but the jacket.',
         "After what to outline, with semicolons between: cutout white or cutout transparent makes a picture of it "
-        "alone, which a later call can use as its picture; invert; grow 10, shrink 10 or soften 10, in pixels."]
+        "alone, still where it was; crop fit white or crop fit transparent makes one cut down to it, 10 pixels "
+        "round it at most, or crop fit white 0px, for a sheet or to use it on its own. A later call can use either "
+        "as its picture. Also invert; grow 10, shrink 10 or soften 10, in pixels."]
     if masks:
         lines.append("Masks this conversation has, usable by number: " + "; ".join(
             f"@mask.{number} of {of}" for number, of in list(masks)[-8:]) + ".")
     return "\n".join(lines)
 
 
-__all__ = ["MaskRefused", "NOT_READY", "TARGET", "WORD", "around", "boxes_of", "cut_out", "fitted", "guide",
-           "option", "options", "put_back", "record", "said", "share", "shown", "sought", "worked"]
+__all__ = ["MaskRefused", "NOT_READY", "TARGET", "WORD", "around", "bounds", "boxes_of", "cut_out", "fit",
+           "fitted", "guide", "option", "options", "put_back", "record", "said", "share", "shown", "sought", "traced",
+           "worked"]

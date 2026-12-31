@@ -9,6 +9,9 @@ perform the upscale."
 * **Written** ``@upscale``, the model choosing the picture from what you say, or with one:
   ``@upscale.image2``, ``@upscale.image.2``, ``@upscale.2``, or a picture named or attached
   beside it. A message of nothing but names that says which picture needs no model.
+* **With a size** (2026-12-31: "id like to set a target megapixel for @upscale"): ``@upscale to
+  4mp``, ``@upscale.image2 to 2048 wide`` (:func:`sized`), kept in its call as its words. Its picture is
+  exactly that: what SeedVR2 cannot do of it is scaled plainly, and its card says so.
 * **It is called** as a macro is (``<macro name="upscale" picture="@image.2"/>``), so its
   picture has a card, a number, a place in the Gallery and full screen like any other. It is
   none of your macros: nothing lists it, and :func:`record` is what stands for it.
@@ -63,6 +66,36 @@ def names_in(text) -> bool:
     return AT.search(str(text or "")) is not None
 
 
+def size_in(words) -> tuple:
+    """``(step, rest)``: the size ``words`` start with, as ``@edit.scale`` reads one; ``(None, words)``
+    where they start with none."""
+    import mc_plus_edit
+
+    return mc_plus_edit.read("scale", str(words or ""))
+
+
+def size_said(step: dict) -> str:
+    """A size as its call says it."""
+    import mc_plus_edit
+
+    return mc_plus_edit.said(step)[len("scale "):]
+
+
+def sized(text) -> str:
+    """The size a message gives with ``@upscale``, or a call's words are, as its call says it; ``""``
+    where there is none."""
+    text = str(text or "")
+    for match in AT.finditer(text) if names_in(text) else ():
+        step, _ = size_in(re.sub(r"^(?:\s*,?\s*@image\.\d{1,4}(?![\w-]))+", "", text[match.end():], flags=re.IGNORECASE))
+        if step is not None:
+            return size_said(step)
+    if not names_in(text):
+        step, rest = size_in(text)
+        if step is not None and not re.sub(r"[\s.,!]+", "", rest):
+            return size_said(step)
+    return ""
+
+
 def pictures_in(text) -> list:
     """``@image.N`` for each picture ``text`` names with it, in order, each once."""
     found = []
@@ -106,9 +139,12 @@ def guide(refs=()) -> str:
     return "\n".join([
         "[@upscale]",
         "It makes a picture of this conversation larger and sharper and changes nothing in it. It "
-        "takes no prompt and no settings. " + which,
+        "takes no prompt. " + which,
         'Call it in your reply as <macro name="upscale" picture="@image.N"/>. For a picture an '
-        'earlier call of this same reply makes, name that call by its place: picture="@step.1".'])
+        'earlier call of this same reply makes, name that call by its place: picture="@step.1".',
+        "It makes it four times as wide and tall. Only when the user says a size, write that and nothing "
+        'else in the call: <macro name="upscale" picture="@image.N">to 4mp</macro> (how many megapixels it is '
+        "to have), or to 2048 wide, or 2x."])
 
 
 def newest(key) -> str:
@@ -128,20 +164,51 @@ BLURRED = ("It was too blurry to be sharp four times as large, so it was made {0
            "upscaler only takes away a narrow blur.")
 
 
-def upscaled(picture, tick=None, say=None, blurred=None):
+MOST_MADE = MOST * upscale.TIMES ** 2
+TOO_MANY = "An upscale makes 16 megapixels at most, so it was made {0} by {1}."
+PLAINLY = "SeedVR2 made it {0} by {1}, as large as it can be sharp; from there it was scaled plainly."
+
+
+def asked_size(picture, words) -> tuple:
+    """``(size, note)``: the size a call's ``words`` ask ``picture`` to be made, None where they ask for
+    none, and what its card says of it."""
+    import mc_plus_edit
+
+    step, _ = size_in(words)
+    if step is None:
+        return None, ""
+    size = mc_plus_edit.scaled_size(picture.size, step)
+    if size[0] * size[1] <= MOST_MADE * 1.001:
+        return size, ""
+    size = mc_plus_edit.scaled_size(picture.size, {"do": "scale", "megapixels": MOST_MADE / 1024 / 1024})
+    return size, TOO_MANY.format(*size)
+
+
+def upscaled(picture, tick=None, say=None, blurred=None, wanted=None):
     """``picture`` four times as large each way, from :func:`capped`: ``tick`` and ``say`` as
     :func:`mc_moss_ref_upscale.enlarged` calls them. ``blurred(words)`` is told when it was too
-    soft for that and is made smaller. The infotext it was made with goes on with it, with the two
+    soft for that and is made smaller. ``wanted``: the size it is to be instead, which it then always
+    is, the last of the way by a plain resize where SeedVR2 cannot be sharp there. The infotext it was made with goes on with it, with the two
     entries Forge's Extras adds."""
     import mc_upscale_blur
 
     said = str((getattr(picture, "info", None) or {}).get("parameters") or "").rstrip()
     given = capped(picture)
     whole = tuple(side * upscale.TIMES for side in given.size)
-    size = mc_upscale_blur.made_at(given, whole, 1.0)
-    if size != whole and blurred is not None:
-        blurred(BLURRED.format(f"{size[0] / given.width:.2g}"))
+    if wanted is None:
+        size = mc_upscale_blur.made_at(given, whole, 1.0)
+        if size != whole and blurred is not None:
+            blurred(BLURRED.format(f"{size[0] / given.width:.2g}"))
+    else:
+        wanted = tuple(wanted)
+        size = mc_upscale_blur.made_at(given, wanted if wanted[0] <= whole[0] and wanted[1] <= whole[1] else whole, 1.0)
     made = upscale.enlarged(given, size, tick, say=say)
+    if wanted is not None and made.size != wanted:
+        from PIL import Image
+
+        if wanted[0] > made.width * 1.05 and blurred is not None:
+            blurred(PLAINLY.format(*made.size))
+        made = made.resize(wanted, Image.LANCZOS)
     if said:
         made.info["parameters"] = (f"{said}, Postprocess upscale by: {made.width / picture.width:.4g}, "
                                    f"Postprocess upscaler: {upscale.NAME}")

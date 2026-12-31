@@ -91,7 +91,10 @@ def drawn(monkeypatch, colour=(10, 200, 10), size=None) -> list:
 
 @pytest.mark.parametrize("words, wanted", [
     ("scale by 50% to reduce it", "scale 50%"), ("scale 0.5x", "scale 50%"), ("scale to 1024 wide", "scale to 1024 wide"),
-    ("scale to 1mp", "scale to 1mp"), ("crop to the face", "crop to the face"), ("crop 16:9", "crop 16:9"),
+    ("scale to 1mp", "scale to 1mp"), ("scale it to .5 MP", "scale to 0.5mp"), ("scale this image down to 0.5mp", "scale to 0.5mp"),
+    ("scale to 500k pixels", "scale to 0.5mp"), ("scale to under 2 megapixels", "scale to at most 2mp"),
+    ("scale to at most 800 wide", "scale to at most 800 wide"), ("scale down by half", "scale 50%"),
+    ("scale up 2x", "scale 200%"), ("crop to the face", "crop to the face"), ("crop 16:9", "crop 16:9"),
     ("rotate 90 left", "rotate 90 left"), ("flip horizontally", "flip horizontal"), ("noise 20", "noise 20%"),
     ("blur 30% outside", "blur 30% outside"), ("brightness -10%", "brightness -10%"), ("grayscale", "grayscale")])
 def test_a_step_is_said_one_way(words, wanted):
@@ -101,7 +104,8 @@ def test_a_step_is_said_one_way(words, wanted):
     assert edit.steps(edit.written([step])) == [step]
 
 
-@pytest.mark.parametrize("words", ["", "sparkle 10%", "scale smaller", "crop to 1024 wide", "scale 50% banana"])
+@pytest.mark.parametrize("words", ["", "sparkle 10%", "scale smaller", "crop to 1024 wide", "scale 50% banana",
+                                   "scale up 50%", "scale down by 30%", "scale to 0mp"])
 def test_what_is_no_step_is_refused(words):
     with pytest.raises(edit.EditRefused):
         edit.steps(words)
@@ -111,7 +115,8 @@ class TestWhatItMakes:
     @pytest.mark.parametrize("steps, size", [
         ("scale 50%", (100, 50)), ("scale to 400 wide", (400, 200)), ("crop 1:1", (100, 100)),
         ("crop left half", (100, 100)), ("crop 10%", (160, 80)), ("rotate 90", (100, 200)), ("pad 10 px", (220, 120)),
-        ("pad 1:1", (200, 200)), ("scale to at most 1mp", (200, 100)), ("scale 50%; rotate 90; pad 10 px", (70, 120))])
+        ("pad 1:1", (200, 200)), ("scale to at most 1mp", (200, 100)), ("scale to at most 400 wide", (200, 100)),
+        ("scale to at most 100 wide", (100, 50)), ("scale to 0.5mp", (1024, 512)), ("scale 50%; rotate 90; pad 10 px", (70, 120))])
     def test_its_size(self, steps, size):
         assert edit.edited(scene(), edit.steps(steps)).size == size
 

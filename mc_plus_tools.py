@@ -1,15 +1,16 @@
-"""Conversation+'s own tools that make or mark a picture: ``@upscale``, ``@edit`` and ``@mask``.
+"""Conversation+'s own tools that make or mark a picture: ``@upscale``, ``@edit``, ``@mask`` and
+``@concatenate``.
 
 Each is called as a macro is and is none of the user's: nothing lists them, and what looks a call's
-macro up finds them here (:func:`record`). :mod:`mc_plus_upscale`, :mod:`mc_plus_edit` and
-:mod:`mc_plus_mask` are what they do; :mod:`mc_plus_chain` is a message that names them.
+macro up finds them here (:func:`record`). :mod:`mc_plus_upscale`, :mod:`mc_plus_edit`,
+:mod:`mc_plus_mask` and :mod:`mc_plus_concatenate` are what they do; :mod:`mc_plus_chain` is a message that names them.
 """
 
 from __future__ import annotations
 
-NAMES = ("upscale", "edit", "mask")
-WORDED = ("edit", "mask")
-"""Those whose call has words of their own: steps, or what to look for."""
+NAMES = ("upscale", "edit", "mask", "concatenate")
+WORDED = ("edit", "mask", "concatenate")
+"""Those whose call has words of their own: steps, what to look for, or how to stand."""
 
 
 def _module(name: str):
@@ -43,6 +44,11 @@ def masks_in(key) -> list:
         return []
 
 
+def words_of(name: str, draft) -> str:
+    """The words a call of ``name`` runs with: its own, but for an upscale a size alone."""
+    return _module(name).sized(draft) if name == "upscale" else str(draft or "")
+
+
 def guide(name: str, key=None, refs=()) -> str:
     """What the model is told of a tool a message names."""
     if name == "mask":
@@ -73,4 +79,4 @@ def before_upscale(text: str) -> str:
     return text
 
 
-__all__ = ["NAMES", "WORDED", "before_upscale", "guide", "is_one", "masks_in", "record", "records"]
+__all__ = ["NAMES", "WORDED", "before_upscale", "guide", "is_one", "masks_in", "record", "records", "words_of"]

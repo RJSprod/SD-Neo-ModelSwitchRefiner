@@ -180,6 +180,115 @@ class TestTheMask:
             mask.fitted(Image.new("L", (100, 100)), scene())
 
 
+class TestWhatSam2IsShown:
+    """2026-12-31: "if there was a 10mp image, and i said Cut out the lamp, and the lamp exist in a <1mp
+    section of the image, i would love for the lamp to be cut out of that smaller area"."""
+
+    @staticmethod
+    def trace(size, boxes):
+        given = []
+
+        def outline(picture, held, tick):
+            given.append((picture, held))
+            made = Image.new("L", picture.size, 0)
+            for at, box in enumerate(held):
+                assert tick is None or not tick(at, len(held))
+                made.paste(255, tuple(round(side) for side in box))
+            return made
+
+        told = []
+        picture = Image.new("RGB", size, (10, 10, 10))
+        for box in boxes:
+            picture.paste((250, 250, 250), box)
+        made = mask.traced(picture, boxes, outline, lambda done, steps: told.append((done, steps)))
+        assert made.size == size and made.mode == "L"
+        return made, given, told
+
+    def test_a_small_thing_is_seen_in_its_own_pixels(self):
+        box = (3000, 1200, 3300, 1700)
+        made, ((seen, (held,)),), _ = self.trace((4000, 2500), [box])
+        assert seen.size == (512, 750)
+        # Not a pixel of it was scaled: the thing is as large there as in the photo.
+        assert (held[2] - held[0], held[3] - held[1]) == (300, 500)
+        assert seen.getpixel((round(held[0]) + 2, round(held[1]) + 2)) == (250, 250, 250)
+        assert made.getbbox() == box
+
+    def test_a_large_one_is_brought_down_to_a_megapixel_and_its_mask_is_not(self):
+        box = (200, 100, 3800, 2400)
+        made, ((seen, _),), _ = self.trace((4000, 2500), [box])
+        assert 1_000_000 < seen.width * seen.height <= 1024 * 1024
+        assert all(abs(one - other) <= 5 for one, other in zip(made.getbbox(), box))
+
+    def test_things_apart_are_seen_apart_and_near_ones_together(self):
+        boxes = [(100, 100, 200, 200), (3500, 2000, 3600, 2100), (260, 100, 360, 200)]
+        made, given, told = self.trace((4000, 2500), boxes)
+        assert sorted(len(held) for _, held in given) == [1, 2]
+        assert made.histogram()[255] == 3 * 100 * 100
+        shares = [done / steps for done, steps in told]
+        assert len(shares) == 3 and shares[0] == 0 and shares == sorted(set(shares)) and shares[-1] < 1
+
+    def test_a_small_picture_is_seen_whole(self):
+        _, ((seen, held),), _ = self.trace((200, 100), [SQUARE])
+        assert seen.size == (200, 100) and [tuple(box) for box in held] == [SQUARE]
+
+
+class TestACropThatFits:
+    """2026-12-31: "maximum 10px white space to edge"."""
+
+    @pytest.mark.parametrize("words, wanted", [
+        ("crop fit", "crop fit white"), ("crop fit on transparent", "crop fit transparent"), ("crop to fit black 20px", "crop fit black 20px"),
+        ("cutout fit", "crop fit white"), ("crop fit white 0px", "crop fit white 0px")])
+    def test_how_it_is_said(self, words, wanted):
+        one = mask.option(words)
+        assert mask.said(one) == wanted and mask.option(wanted) == one
+
+    def test_there_is_at_most_ten_pixels_round_it(self):
+        held = Image.new("L", (400, 300), 0)
+        held.paste(255, (100, 50, 220, 260))
+        made = Image.new("RGB", held.size, (255, 255, 255))
+        assert mask.fit(made, held, 10).size == (140, 230) and mask.fit(made, held, 0).size == (120, 210)
+        # At the picture's own edge there is no more of it to show.
+        held.paste(255, (0, 50, 220, 260))
+        assert mask.fit(made, held, 10).size == (230, 230)
+
+    def test_a_stray_speck_does_not_hold_it_open_and_a_real_piece_does(self):
+        held = Image.new("L", (2000, 1500), 0)
+        held.paste(255, (500, 400, 1100, 1000))
+        held.paste(255, (1900, 1400, 1904, 1403))
+        assert mask.bounds(held) == (500, 400, 1100, 1000)
+        held.paste(255, (1500, 400, 1600, 500))
+        assert mask.bounds(held) == (500, 400, 1600, 1000)
+        assert mask.bounds(Image.new("L", (50, 50), 0)) is None
+        dot = Image.new("L", (2000, 1500), 0)
+        dot.putpixel((700, 700), 255)
+        assert mask.bounds(dot) == (700, 700, 701, 701)
+
+    @pytest.mark.parametrize("text, wanted", [
+        ("@mask.crop.fit the girl", "the girl; crop fit white"), ("@mask.crop to fit the girl", "the girl; crop fit white"),
+        ("@mask.cutout.fit the girl", "the girl; crop fit white"), ("@mask.crop.fit 20px the girl", "the girl; crop fit white 20px"),
+        ("@mask.crop.fit the girl on black with a 5px margin", "the girl; crop fit black 5px"),
+        ("@mask.crop.fit the girl with 0px on transparent", "the girl; crop fit transparent 0px"),
+        ("@mask.crop.fit @image.1 the girl", "the girl; crop fit white"), ("@mask.crop.fit", mask.MAIN + "; crop fit white")])
+    def test_a_message_that_says_it_all(self, text, wanted):
+        assert read(text, newest="@image.1") == [f'<macro name="mask" picture="@image.1">{wanted}</macro>']
+
+    def test_it_makes_a_picture_of_the_thing_and_no_more(self, plus, monkeypatch):
+        Seeing(monkeypatch)
+        number = made_picture(plus)
+        send(plus, "@mask.crop.fit the white square on black")
+        (job,) = worked(plus)
+        assert job["state"] == "done", job["error"]
+        left, top, right, bottom = SQUARE
+        made = opened(job)
+        assert made.size == (right - left + 20, bottom - top + 20) == (60, 70)
+        assert made.getpixel((0, 0)) == (0, 0, 0) and made.getpixel((30, 35)) == (255, 255, 255)
+        # Its mask is still of the whole picture.
+        assert (job["mask"]["of"], job["mask"]["width"]) == (f"@image.{number}", 200)
+        send(plus, "@mask.crop.fit 0px @mask.1", "op-2")
+        (again,) = worked(plus)
+        assert opened(again).size == (40, 50)
+
+
 class TestAMessage:
     def test_a_mask_is_found_kept_and_shown(self, plus, monkeypatch, quick):
         model = Seeing(monkeypatch)

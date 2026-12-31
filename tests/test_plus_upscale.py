@@ -264,3 +264,73 @@ class TestTheRun:
         monkeypatch.setattr(mc_upscale_blur, "made_at", lambda picture, size, least: (picture.width * 2, picture.height * 2))
         jobs._work(job)
         assert job["state"] == "done" and "it was made 2 times" in job["note"]
+
+
+class TestToASize:
+    """2026-12-31: "id like to set a target megapixel for @upscale ... I need to be able to tell LLM pixel
+    budget as a target"."""
+
+    @pytest.mark.parametrize("text, words", [
+        ("@upscale to 0.5mp", "to 0.5mp"), ("@upscale.image2 to 4 megapixels", "to 4mp"), ("@upscale @image.2 to 4mp", "to 4mp"),
+        ("then @upscale it to 2048 wide", "to 2048 wide"), ("@upscale 2x", "200%"), ("to 4mp", "to 4mp"),
+        ("@upscale", ""), ("@upscale the cat", ""), ("make it sharper", ""), ("to 4mp and prettier", "")])
+    def test_how_it_is_said(self, text, words):
+        assert upscale.sized(text) == words
+
+    @pytest.fixture(autouse=True)
+    def sharp(self, monkeypatch):
+        import mc_upscale_blur
+
+        monkeypatch.setattr(mc_upscale_blur, "softness", lambda picture: 0.0)
+
+    @pytest.mark.parametrize("size, words, wanted", [
+        ((200, 100), "to 0.5mp", (1024, 512)), ((2000, 1000), "to 0.5mp", (1024, 512)),
+        ((1024, 1024), "to 4mp", (2048, 2048)), ((200, 100), "to 1000 wide", (1000, 500)), ((200, 100), "2x", (400, 200))])
+    def test_it_is_that_size(self, quick, size, words, wanted):
+        picture = Image.new("RGB", size)
+        asked, said = upscale.asked_size(picture, words)
+        assert (upscale.upscaled(picture, wanted=asked).size, said) == (wanted, "")
+        assert quick[0][0] * quick[0][1] <= upscale.MOST
+
+    def test_what_seedvr2_cannot_do_is_scaled_plainly_and_said(self, monkeypatch):
+        made, notes = [], []
+        monkeypatch.setattr(network, "enlarged", lambda picture, size, tick=None, say=None: (
+            made.append(size), picture.resize(size))[1])
+        assert upscale.upscaled(Image.new("RGB", (100, 100)), blurred=notes.append, wanted=(1000, 1000)).size == (1000, 1000)
+        assert made == [(400, 400)] and notes == [upscale.PLAINLY.format(400, 400)]
+
+    def test_sixteen_megapixels_is_the_most(self):
+        size, said = upscale.asked_size(Image.new("RGB", (1000, 1000)), "to 40mp")
+        assert size == (4096, 4096) and said == upscale.TOO_MANY.format(4096, 4096)
+
+    def test_a_message_that_says_it_needs_no_model(self, plus, monkeypatch):
+        model = Model(monkeypatch)
+        number = made_picture(plus)
+        send(plus, f"@upscale.image{number} to 0.25mp")
+        assert model.requests == []
+        (job,) = worked(plus)
+        assert (job["state"], job["prompt"], job["inputs"]["picture"]) == ("done", "to 0.25mp", f"@image.{number}")
+        with Image.open(jobs.outputs_root() / f"{job['id']}-1.png") as made:
+            assert abs(made.width * made.height / 1024 / 1024 - 0.25) < 0.005
+
+    def test_the_model_writes_it_in_its_call(self, plus, monkeypatch):
+        number = made_picture(plus)
+        model = Model(monkeypatch, f'Here. <macro name="upscale" picture="@image.{number}">to 0.25mp</macro>')
+        send(plus, "@upscale the one with the cat to 0.25mp")
+        assert "to 4mp" in str(model.requests[-1].messages)
+        (job,) = calls_of(plus)
+        assert job["prompt"] == "to 0.25mp"
+
+    def test_words_that_are_no_size_are_left_out_of_its_call(self, plus, monkeypatch):
+        number = made_picture(plus)
+        Model(monkeypatch, f'<macro name="upscale" picture="@image.{number}">make it crisp</macro>')
+        send(plus, "@upscale the one with the cat")
+        (job,) = worked(plus)
+        assert (job["state"], job["prompt"]) == ("done", "")
+
+    def test_a_reply_that_forgot_it_keeps_your_size(self, plus, monkeypatch):
+        made_picture(plus)
+        Model(monkeypatch, "Sure.")
+        send(plus, "Please @upscale to 0.25mp the one with the cat")
+        (job,) = calls_of(plus)
+        assert job["prompt"] == "to 0.25mp"
