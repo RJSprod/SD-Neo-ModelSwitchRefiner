@@ -4220,7 +4220,7 @@ graphics card it waits for as `@upscale` does ([where SAM2 runs](#where-seedvr2-
 then on. `@krea.edit make it red leather @mask the jacket` runs the macro as usual and keeps what it
 made inside the mask alone: everywhere else is the first picture's own pixels. It is a composite, not
 Forge's inpainting: where the model moved the picture a little, the edge can show. `@edit.blur 30%
-outside @mask.1` keeps an edit to one side of it; `@mask.crop.fit the dog` makes a picture of the dog
+outside @mask.1` keeps an edit to one side of it; `@mask.cutout.fit the dog` makes a picture of the dog
 alone and no larger than it, 10 pixels round it at most (`20px`, `0px`), on white or `on transparent`;
 `@mask.cutout the dog` the same left where it was in the picture; `@mask.invert`, `grow`, `shrink` and `soften` rework one. It needs
 a model that sees pictures and one download (Settings → Model Chain: MOSS Ref Fast). Masks go with
@@ -4234,8 +4234,8 @@ out at its own size.
 vertically"). `@concatenate.horizontal` joins the pictures attached or named, in their order, each at the
 first one's height; `.vertical` stacks them at its width; `@concatenate.upscale` has SeedVR2 make those that
 must grow, where the others are resized. After it: `gap 10px`, `on transparent`, and the size of the whole,
-`to 1024 tall`, `to 4mp`. A sheet of cutouts is one message: `@mask.crop.fit the lamp, @mask.crop.fit the
-chair, then @concatenate.upscale`, or `@mask.crop.fit the girl, then @concatenate` with several pictures
+`to 1024 tall`, `to 4mp`. A sheet of cutouts is one message: `@mask.cutout.fit the lamp, @mask.cutout.fit the
+chair, then @concatenate.upscale`, or `@mask.cutout.fit the girl, then @concatenate` with several pictures
 attached. With none named or made it joins what the last reply made
 ([docs/28 §134](docs/28-conversation-plus.md)).
 

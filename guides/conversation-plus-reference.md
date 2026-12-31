@@ -1603,9 +1603,9 @@ A message is refused with one of these:
 - With a macro that edits a picture: `@krea.edit make it red leather @mask the jacket`. The macro runs as always; then only what the mask holds is kept, and the rest of the picture is the first one's, to the pixel. Its card says *Only what the mask holds was changed.* If the model moved things a little, the edge can show: `@mask.grow 10 @mask.1` gives it room.
 - With @edit: `@edit.blur 30% outside @mask the jacket`. With neither word it is inside.
 - A mask you have: `@edit.grayscale outside @mask.1`. It goes with the picture it was made from.
-- `@mask.crop.fit the dog` also makes a picture of the dog alone and no larger than it, with at most 10 pixels round it; `@mask.crop.fit 20px the dog` or `0px` changes that. It is on white; say `on black`, `on gray` or `on transparent` for another. It can go on: `@mask.crop.fit the dog, then @krea.edit put it on a beach`.
+- `@mask.cutout.fit the dog` also makes a picture of the dog alone and no larger than it, with at most 10 pixels round it; `@mask.cutout.fit 20px the dog` or `0px` changes that. It is on white; say `on black`, `on gray` or `on transparent` for another. It can go on: `@mask.cutout.fit the dog, then @krea.edit put it on a beach`.
 - `@mask.cutout the dog` is the same with the dog left where it was, in a picture of the first one's size.
-- Its card then has two pictures: the cutout, and the mask, marked *Mask: @mask.1*. The mask is for later: `@mask.crop.fit @mask.1` cuts the same thing out without looking for it again.
+- Its card then has two pictures: the cutout, and the mask, marked *Mask: @mask.1*. The mask is for later: `@mask.cutout.fit @mask.1` cuts the same thing out without looking for it again.
 - Neither model is given more than 1 megapixel. The model that finds it sees the whole picture brought down to that. SAM2 sees the part of the picture round what was found, so a small thing in a large photo is traced from its own pixels. What is cut out keeps the size it has in your picture.
 - `@mask.invert`, `@mask.grow 10`, `@mask.shrink 10` and `@mask.soften 10` make a new mask from one: `@mask.grow 10 @mask.1`. The numbers are pixels, or a share with `%`.
 - `@mask the background` is all but the main subject. `@mask` with nothing after it is the main subject.
@@ -1630,13 +1630,13 @@ A message is refused, or a card says, one of these:
 
 `@concatenate` joins two or more pictures into one new picture, exactly, with no image model. It works only in a Conversation+ thread.
 
-- `@concatenate.horizontal` puts them side by side, each at the first one's height. `@concatenate.vertical` stacks them, each at the first one's width. `@concatenate` alone is side by side.
+- `@concatenate.horizontal` puts them side by side, each at the first one's height. `@concatenate.vertical` stacks them, the second below the first, each at the first one's width. `@concatenate` alone is side by side.
 - `@concatenate.upscale` (or `@concatenate.upscale.vertical`) has SeedVR2 make those that must grow larger and sharp; the others are resized. It then waits for a graphics card as `@upscale` does. Without it no card is needed.
 - Which pictures: those attached, in order, then those you name: `@concatenate @image.3 @image.5`. With none, those the last reply made. It joins 24 at most.
 - After it, in any order: `gap 10px` (or `gap 10px black`), `on transparent`, and the size of the whole, `to 1024 tall`, `to 1024 wide` or `to 4mp`. Cutouts on transparent stay see-through.
-- A sheet in one message: `@mask.crop.fit the girl, then @concatenate.upscale` with several pictures attached, or `@mask.crop.fit the lamp, @mask.crop.fit the chair, then @concatenate` for several things of one picture. It takes everything the message made before it.
+- A sheet in one message: `@mask.cutout.fit the girl, then @concatenate.upscale` with several pictures attached, or `@mask.cutout.fit the lamp, @mask.cutout.fit the chair, then @concatenate` for several things of one picture. It takes everything the message made before it.
 - What it makes can go on: `then @edit.scale to 2mp`.
-- In plain words, such as which goes left, the model answers and orders them.
+- In plain words, such as which goes left, the model answers and orders them. The way you name is kept.
 - `concatenate` is no macro's name.
 
 A card, or a message, can say:

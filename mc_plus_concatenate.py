@@ -56,6 +56,9 @@ def record() -> dict:
 
 # --------------------------------------------------------------- its call as words --
 
+NAMED = re.compile(r"(?<![\w@./-])@concatenate(?:\.([a-z]+))?(?:\.([a-z]+))?(?![\w-])", re.IGNORECASE)
+# "the vertical one" is a picture, not a way to stand.
+_A_PICTURE = re.compile(r"\b(?:the|an?|one|this|that)\s+(?:vertical|horizontal)\b", re.IGNORECASE)
 _COLOUR = r"(white|black|gray|grey|transparent)"
 _OPTIONS = (
     ("way", re.compile(r"(?:horizontal(?:ly)?|side\s+by\s+side|left\s+to\s+right|(?:in\s+)?(?:a\s+|one\s+)?row|"
@@ -72,10 +75,10 @@ JOINS = re.compile(r"(?:[\s,.;:+&-]|\b(?:and|then|stack(?:ed)?|join(?:ed)?|put|t
                    r"pictures?|photos?|cut\s?-?outs?|together|into|a|one|sheet|please|as|with|of|by)\b)+", re.IGNORECASE)
 
 
-def read(words, ways=()) -> tuple:
+def read(words, ways=(), way: str = ACROSS) -> tuple:
     """``(options, rest)``: ``{"way", "upscale", "gap", "colour", "size"}`` from the words after it and
-    the names it was written with (``ways``: ``upscale``, ``vertical``), and what is left of the words."""
-    found = {"way": ACROSS, "upscale": False, "gap": 0, "colour": "", "size": None}
+    the names it was written with (``ways``: ``upscale``, ``vertical``), and what is left of the words. ``way`` is how they stand where neither says."""
+    found = {"way": way, "upscale": False, "gap": 0, "colour": "", "size": None}
     for name in ways:
         hit = next((one for one in _OPTIONS if one[1].fullmatch(name)), None)
         if hit is None:
@@ -105,6 +108,35 @@ def read(words, ways=()) -> tuple:
         else:
             break
     return found, rest
+
+
+def asked(message) -> list:
+    """``(way, upscale)`` for each ``@concatenate`` a message names, first to last: ``way`` is empty where
+    neither its name nor the words after it say one."""
+    text, said_there = str(message or ""), []
+    for match in NAMED.finditer(text):
+        found, _ = read(_A_PICTURE.split(text[match.end():].split("@", 1)[0], maxsplit=1)[0], [name for name in match.groups() if name], way="")
+        said_there.append((found["way"], found["upscale"]) if found else ("", False))
+    return said_there
+
+
+def as_asked(prompts: list, message) -> list:
+    """The words of a reply's calls, with the way and the upscale ``message`` names in the tool's own
+    name or right after it: ``@concatenate.vertical`` stacks them, whatever the model wrote for it. One
+    named for each call, or the same for all of them; a call that cannot be read is left as it is."""
+    wanted = asked(message)
+    if len(wanted) != len(prompts):
+        wanted = wanted[:1] * len(prompts) if len(set(wanted)) == 1 else []
+    kept = list(prompts)
+    for place, (way, upscale) in enumerate(wanted):
+        try:
+            found = options(prompts[place])
+        except edits.EditRefused:
+            continue
+        held = {**found, "way": way or found["way"], "upscale": upscale or found["upscale"]}
+        if held != found or not str(prompts[place] or "").strip():
+            kept[place] = said(held)
+    return kept
 
 
 def options(text) -> dict:
@@ -216,4 +248,4 @@ def guide(refs=()) -> str:
         'Pictures earlier calls of this same reply make go in by their place: picture="@step.1 @step.2".'])
 
 
-__all__ = ["MOST", "TARGET", "WORD", "guide", "joined", "options", "read", "record", "said", "sizes", "upscales"]
+__all__ = ["MOST", "TARGET", "WORD", "as_asked", "asked", "guide", "joined", "options", "read", "record", "said", "sizes", "upscales"]

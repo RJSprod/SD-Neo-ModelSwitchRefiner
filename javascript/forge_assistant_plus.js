@@ -1361,7 +1361,7 @@
         ["grayscale", "Take its colours away"]];
     const MASK_TOOLS = [
         ["", "Outline a part of a picture: the jacket"],
-        ["crop.fit", "Cut something out and crop to it: the dog, on white or transparent"],
+        ["cutout.fit", "Cut something out and crop to it: the dog, on white or transparent"],
         ["cutout", "Cut something out, left where it was: the dog"],
         ["invert", "Everything but the mask: @mask.1"],
         ["grow", "Make a mask larger: 10 @mask.1"],

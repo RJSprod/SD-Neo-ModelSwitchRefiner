@@ -7978,7 +7978,7 @@ The strip over the composer has no filters.
 
 Checks: `tests/test_plus_gallery_filters.py`. Not run in a running Forge or on the user's library.
 
-## 134. A sheet of cutouts: @mask.crop.fit, @concatenate, and sizes in megapixels (2026-12-31)
+## 134. A sheet of cutouts: @mask.cutout.fit, @concatenate, and sizes in megapixels (2026-12-31)
 
 > "Help me understand what this second image is in the reply ... if there was a 10mp image, and i said
 > 'Cut out the lamp', and the lamp exist in a <1mp section of the image, i would love for the lamp to be cut
@@ -7997,7 +7997,7 @@ the car's white; from 256 pixels a side its edge was ragged; from 512 it was cle
 overlap are seen together, the others one after another. The mask, and a cutout, are still of the picture's
 full size.
 
-**`crop fit`** is a cutout cropped to `bounds(mask)` and at most `MARGIN` (10) pixels round it, or as many as
+**`cutout fit`** is a cutout cropped to `bounds(mask)` and at most `MARGIN` (10) pixels round it, or as many as
 is said. A piece under 0.2% of the largest does not count: a speck SAM2 left in a corner held the whole
 picture open. At the picture's own edge there is less room, not white added.
 
@@ -8008,9 +8008,18 @@ resizing that apart. With `upscale` it stands in the upscales' lane, without it 
 all its pictures, so `mc_plus._one_each` leaves it alone.
 
 **In a message** (`mc_plus_chain`) it takes everything made before it and not used since (`loose`), then
-what is named beside it. For "@mask.crop.fit the lamp, @mask.crop.fit the chair" to be a sheet, cutouts one
+what is named beside it. For "@mask.cutout.fit the lamp, @mask.cutout.fit the chair" to be a sheet, cutouts one
 after another are each made of the picture they began with: until now the second looked for a chair in a
 picture of a lamp. A picture named between a tool and its words is read as after them.
+
+**The way you name is the way they stand.** A message that says it all was always right. One with more in it
+is the model's to call, a call that says no way is side by side, and nothing held it to your
+`@concatenate.vertical`. `mc_plus_tools.joined_as_asked` does, in `mc_plus.settle`: the way and `upscale` of
+the tool's own name, or of the words right after it, are written into the call over what the model wrote. Its
+other words, and which picture is first, are still its.
+
+**The name.** `@mask.cutout.fit` was `@mask.crop.fit` for its first hours, and the user wanted this one. The
+first is still read, and so are the words `crop fit` in the cards it made.
 
 **Megapixels.** `@edit.scale to 0.5mp` was there; "it to 0.5mp", "this image down to 0.5mp", ".5mp" and
 "@edit.scale @image.3 to 0.5mp" were not read and went to the model. "up 50%" is still the model's: it says

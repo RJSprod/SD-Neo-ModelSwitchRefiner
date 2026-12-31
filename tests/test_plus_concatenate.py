@@ -68,6 +68,17 @@ def test_how_it_is_said(words, wanted):
     assert sheet.said(found) == wanted and sheet.options(wanted) == found
 
 
+@pytest.mark.parametrize("message, wrote, wanted", [
+    ("@concatenate.vertical the cats, then @concatenate.horizontal the dogs", ["horizontal", "horizontal"], ["vertical", "horizontal"]),
+    # Two named two ways and one call: whose it is cannot be told.
+    ("@concatenate.vertical the cats, then @concatenate.horizontal the dogs", ["horizontal"], ["horizontal"]),
+    ("@concatenate.vertical each pair", ["horizontal", ""], ["vertical", "vertical"]),
+    ("@concatenate.vertical", ["the cat first"], ["the cat first"]), ("@concatenate the vertical one", ["horizontal"], ["horizontal"]),
+    ("no tool", ["horizontal"], ["horizontal"])])
+def test_a_reply_keeps_to_the_way_a_message_names(message, wrote, wanted):
+    assert sheet.as_asked(wrote, message) == wanted
+
+
 @pytest.mark.parametrize("words", ["the cat to the right of the dog", "diagonal", "50%", "to 100x100"])
 def test_what_it_does_not_know_is_refused(words):
     with pytest.raises(edit.EditRefused):
@@ -144,18 +155,18 @@ class TestItsWords:
         assert read("@concatenate") is None and read("@concatenate", row=["@image.5"]) is None
 
     def test_a_sheet_of_one_cutout_from_each_picture(self):
-        assert read("@mask.crop.fit the girl, then @concatenate.upscale", ["@image.1", "@image.2"]) == [
-            ("mask", "@image.1", "the girl; crop fit white"), ("mask", "@image.2", "the girl; crop fit white"),
+        assert read("@mask.cutout.fit the girl, then @concatenate.upscale", ["@image.1", "@image.2"]) == [
+            ("mask", "@image.1", "the girl; cutout fit white"), ("mask", "@image.2", "the girl; cutout fit white"),
             ("concatenate", "@step.1 @step.2", "horizontal; upscale")]
 
     def test_a_sheet_of_several_things_from_one_picture(self):
-        assert read("@mask.crop.fit the lamp, @mask.crop.fit the chair, then @concatenate and @upscale to 4mp", ["@image.1"]) == [
-            ("mask", "@image.1", "the lamp; crop fit white"), ("mask", "@image.1", "the chair; crop fit white"),
+        assert read("@mask.cutout.fit the lamp, @mask.cutout.fit the chair, then @concatenate and @upscale to 4mp", ["@image.1"]) == [
+            ("mask", "@image.1", "the lamp; cutout fit white"), ("mask", "@image.1", "the chair; cutout fit white"),
             ("concatenate", "@step.1 @step.2", "horizontal"), ("upscale", "@step.3", "to 4mp")]
 
     def test_a_sheet_of_a_thing_from_each_picture_named(self):
-        assert read("@mask.crop.fit the lamp @image.1, @mask.crop.fit the chair @image.2 and @concatenate") == [
-            ("mask", "@image.1", "the lamp; crop fit white"), ("mask", "@image.2", "the chair; crop fit white"),
+        assert read("@mask.cutout.fit the lamp @image.1, @mask.cutout.fit the chair @image.2 and @concatenate") == [
+            ("mask", "@image.1", "the lamp; cutout fit white"), ("mask", "@image.2", "the chair; cutout fit white"),
             ("concatenate", "@step.1 @step.2", "horizontal")]
 
     def test_what_was_made_beside_one_that_was_there(self):
@@ -168,12 +179,12 @@ class TestItsWords:
             ("edit", "@image.2", "grayscale"), ("concatenate", "@step.1 @image.2", "horizontal")]
 
     def test_everything_made_before_it_and_not_used_since(self):
-        assert read("@mask.crop.fit the lamp @image.1, @edit.grayscale @image.2, then @concatenate") == [
-            ("mask", "@image.1", "the lamp; crop fit white"), ("edit", "@image.2", "grayscale"),
+        assert read("@mask.cutout.fit the lamp @image.1, @edit.grayscale @image.2, then @concatenate") == [
+            ("mask", "@image.1", "the lamp; cutout fit white"), ("edit", "@image.2", "grayscale"),
             ("concatenate", "@step.1 @step.2", "horizontal")]
 
     def test_what_a_cutout_goes_on_into_is_each_of_them(self):
-        assert read("@mask.crop.fit the lamp, @mask.crop.fit the chair, @edit.grayscale, @concatenate")[2:] == [
+        assert read("@mask.cutout.fit the lamp, @mask.cutout.fit the chair, @edit.grayscale, @concatenate")[2:] == [
             ("edit", "@step.1", "grayscale"), ("edit", "@step.2", "grayscale"), ("concatenate", "@step.3 @step.4", "horizontal")]
 
     def test_anything_else_is_the_models_and_a_wrong_name_is_refused(self):
@@ -204,7 +215,7 @@ class TestAMessage:
     def test_cutouts_onto_a_sheet_in_one_message(self, plus, monkeypatch):
         Seeing(monkeypatch)
         first, second = made_picture(plus), made_picture(plus, name="krea.dog")
-        send(plus, f"@image.{first} @image.{second} @mask.crop.fit the white square on black, then @concatenate gap 10px white")
+        send(plus, f"@image.{first} @image.{second} @mask.cutout.fit the white square on black, then @concatenate gap 10px white")
         *cuts, whole = worked(plus)
         assert [cut["state"] for cut in cuts] == ["done"] * 2 and whole["state"] == "done", whole["error"]
         made = opened(whole)
@@ -215,7 +226,7 @@ class TestAMessage:
     def test_what_the_last_reply_made(self, plus, monkeypatch):
         Seeing(monkeypatch)
         first, second = made_picture(plus), made_picture(plus, name="krea.dog")
-        send(plus, f"@image.{first} @image.{second} @mask.crop.fit the white square")
+        send(plus, f"@image.{first} @image.{second} @mask.cutout.fit the white square")
         cuts = worked(plus)
         for cut in cuts:
             assert jobs._write_result(jobs._jobs[cut["id"]]) == "written"
@@ -231,6 +242,23 @@ class TestAMessage:
         assert "[@concatenate]" in str(model.requests[-1].messages)
         (job,) = worked(plus)
         assert job["inputs"]["picture"] == f"@image.{second} @image.{first}" and opened(job).size == (150, 50)
+
+    @pytest.mark.parametrize("name, wrote, ran", [
+        (".vertical", "horizontal", "vertical"), (".vertical", "", "vertical"), (".horizontal", "vertical; gap 5px", "horizontal; gap 5px"),
+        (".upscale.vertical", "horizontal", "vertical; upscale"), (" vertically,", "horizontal", "vertical"),
+        ("", "vertical", "vertical"), (".vertical", "vertical; to 1mp", "vertical; to 1mp")])
+    def test_the_way_you_name_is_the_way_they_stand(self, plus, monkeypatch, name, wrote, ran):
+        """2026-12-31: "I dont want to stack from left to rigth when i choose @concatenate.vertical, it should
+        stack vertically with the second image below vertically with matched width"."""
+        first, second = two(plus)
+        Model(monkeypatch, f'Here. <macro name="concatenate" picture="@image.{first} @image.{second}">{wrote}</macro>')
+        send(plus, f"@concatenate{name} the two of them, nicely please")
+        (job,) = worked(plus)
+        assert (job["state"], job["prompt"]) == ("done", ran), job["error"]
+        if ran == "vertical":
+            made = opened(job)
+            assert made.size == (200, 100 + 200)
+            assert [made.getpixel(at) for at in ((0, 0), (199, 99), (0, 100), (199, 299))] == [RED, RED, BLUE, BLUE]
 
     def test_one_picture_is_a_sentence_on_its_card(self, plus, monkeypatch):
         first, _ = two(plus)

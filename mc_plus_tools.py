@@ -79,4 +79,21 @@ def before_upscale(text: str) -> str:
     return text
 
 
-__all__ = ["NAMES", "WORDED", "before_upscale", "guide", "is_one", "masks_in", "record", "records", "words_of"]
+def joined_as_asked(text: str, message) -> str:
+    """A reply whose ``@concatenate`` stands the pictures as ``message`` names it
+    (:func:`mc_plus_concatenate.as_asked`)."""
+    import mc_plus
+    import mc_plus_concatenate
+
+    if "concatenate" not in text or "@concatenate" not in str(message or "").lower():
+        return text
+    found = [call for call in mc_plus.calls(text) if call["name"] == "concatenate"]
+    kept = mc_plus_concatenate.as_asked([call["prompt"] for call in found], message)
+    for call, words in reversed(list(zip(found, kept))):
+        if words != call["prompt"]:
+            start, end = call["span"]
+            text = text[:start] + mc_plus.written("concatenate", words, call["inputs"]) + text[end:]
+    return text
+
+
+__all__ = ["NAMES", "WORDED", "before_upscale", "guide", "is_one", "joined_as_asked", "masks_in", "record", "records", "words_of"]
