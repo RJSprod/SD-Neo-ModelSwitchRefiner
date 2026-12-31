@@ -189,7 +189,7 @@ class TestAMessage:
 
 class TestTheRun:
     def test_a_picture_is_brought_down_to_a_megapixel_and_never_up(self, quick):
-        for size, wanted in (((4000, 3000), (1182, 887)), ((1024, 1024), (1024, 1024)), ((400, 300), (400, 300))):
+        for size, wanted in (((4000, 3000), (1182, 886)), ((1024, 1024), (1024, 1024)), ((400, 300), (400, 300))):
             assert upscale.upscaled(Image.new("RGB", size)).size == (wanted[0] * 4, wanted[1] * 4)
             assert quick.pop() == wanted
 

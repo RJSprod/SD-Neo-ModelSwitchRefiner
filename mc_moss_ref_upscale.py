@@ -16,6 +16,7 @@ plainly. Nothing here logs a path or a picture's name.
 from __future__ import annotations
 
 import logging
+import math
 import os
 from dataclasses import dataclass
 
@@ -41,10 +42,12 @@ AUTOENCODER = Weights(
     501_324_814, "20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1")
 WEIGHTS = (TRANSFORMER, AUTOENCODER)
 
-MADE_BY = TRANSFORMER.sha256 + " at the size it is read at"
+MADE_BY = TRANSFORMER.sha256 + " at the size it is read at, from a megapixel at most"
 """What a sharpened reference is kept under (:mod:`mc_moss_ref_pictures`)."""
 
 TIMES = 4
+MOST = 1024 * 1024
+"""The most pixels SeedVR2 is ever given: 1 megapixel."""
 LEAST = 0.4
 """The least of a soft reference's own size it is made at, before a plain resize to it."""
 
@@ -81,13 +84,27 @@ def on_white(picture):
     return picture.convert("RGB")
 
 
+def capped(picture):
+    """``picture``, brought down to :data:`MOST` pixels when it has more."""
+    from PIL import Image
+
+    width, height = picture.size
+    if width * height <= MOST:
+        return picture
+    scale = math.sqrt(MOST / (width * height))
+    # Down, never up: rounding may not take it over.
+    return picture.resize((max(1, int(width * scale)), max(1, int(height * scale))), Image.LANCZOS)
+
+
 def enlarged(picture, size=None, tick=None, *, first=False, say=None):
-    """``picture`` (RGB) as a sharp one of ``size``, four times as large when none is said. It waits
+    """``picture`` (RGB), :func:`capped`, as a sharp one of ``size``, four times as large when none
+    is said. It waits
     for a graphics card as long as that takes (:func:`mc_seedvr2_queue.run`), and raises when it
     cannot be made, and ``mc_seedvr2_runtime.Stopped`` when ``tick`` says to stop. ``first``: a
     generation is waiting for it. ``say(words)`` is told what it is doing."""
     import mc_seedvr2_queue
 
+    picture = capped(picture)
     return mc_seedvr2_queue.run(picture, size or tuple(side * TIMES for side in picture.size), tick, first=first,
                                 say=say)
 
