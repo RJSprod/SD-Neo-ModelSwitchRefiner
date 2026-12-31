@@ -1031,10 +1031,12 @@ def gallery_of(character, thread, whole: bool = False, families: dict | None = N
     What a macro made in another conversation, which this one was sent or copied, is in that
     one, unless it is gone; ``whole``: here too, for the conversation on screen. An item of
     yours says which file it is (``same``), so that one sent in two conversations is shown
-    once. A thread that cannot be read is left out. ``families``: :func:`_gallery_threads`',
+    once. For the Gallery's filters each says whether it is ``yours`` or else what it was made
+    with (:func:`mc_plus_made_with.about`). A thread that cannot be read is left out. ``families``: :func:`_gallery_threads`',
     for a caller that has them."""
     import mc_llm_conversation_store as store_module
     import mc_plus_jobs
+    import mc_plus_made_with
 
     character, thread = str(character or "").strip(), str(thread or "")
     members, elsewhere = [], set()
@@ -1063,9 +1065,11 @@ def gallery_of(character, thread, whole: bool = False, families: dict | None = N
             home = mc_plus_jobs.maker_of(same)
             if home is None:
                 # Never the file's own name: only whether two are one.
-                item["same"] = hashlib.sha256(same.encode("utf-8")).hexdigest()[:16]
+                item.update(same=hashlib.sha256(same.encode("utf-8")).hexdigest()[:16], yours=True)
             elif not whole and home in elsewhere:
                 continue
+            else:
+                item.update(mc_plus_made_with.about(same), yours=False)
             items.append({**item, "thread": thread_id})
     if not items:
         return None

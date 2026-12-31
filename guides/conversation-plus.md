@@ -392,6 +392,8 @@ With **Switch**:
   comes first, all its branches with it. Then the others load, one by one.
 - If some cannot be read, press **Try again** at the end.
 - **Per row** sets how many show in a row.
+- **Filters** are under it: pictures or videos, **Upscaled only**, **Hide my
+  uploads**, and a model. **Clear filters** shows everything again.
 - A video shows its first frame and **▶**. Tap it to play it right there. Tap
   again to pause.
 - A video you attached shows **Clip**. It shows its first frame.

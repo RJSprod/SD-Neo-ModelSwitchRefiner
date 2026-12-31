@@ -7103,7 +7103,13 @@ again**. Each group's oldest is first. A group's head says its title,
 how many pictures and videos it has, and **Open thread**, which takes you to it. A
 video is its first frame marked ▶, and a clip of yours is marked *Clip*. **Per row**
 sets how many tiles a row holds, 1 to 10, as the Clipboard's does, and this browser
-keeps it. Tap a video to play it in its tile and again to pause it; tap anything
+keeps it. Under it are its filters (2026-12-31: "we need a upscaled only filter for gallery. Maybe
+a few other filters as well, like a way to turn off user submitted media, or only a particular model
+that was used"): pictures, videos or both; **Upscaled only**, what `@upscale` made; **Hide my
+uploads**; and the model, by its kind (*Krea 2*) or its checkpoint. They work together, full screen
+moves through what is shown, and this browser keeps them; while one is on, the bar says how many are
+shown and has **Clear filters**. An upscale or an `@edit` has the model of the picture it was made
+from ([docs/28 §133](docs/28-conversation-plus.md)). Tap a video to play it in its tile and again to pause it; tap anything
 else, or double tap anything, for full screen, which moves through the whole Gallery
 with the same controls as every video. Escape, ✕ or a double tap leaves full screen,
 and the Gallery is still there under it ([docs/28 §31](docs/28-conversation-plus.md)).
@@ -12427,6 +12433,7 @@ mc_plus_mask.py       @mask: what to look for, where the model says it is, a mac
 mc_plus_chain.py      a message of @edit and @mask read as its calls, with no model
 mc_plus_tools.py      @upscale, @edit and @mask, found where a macro is
 mc_sam2.py            SAM 2.1 large, on a card in SeedVR2's line or the processor (vendor/sam2/still.py)
+mc_plus_made_with.py  what a picture was made with, for the Gallery's filters
 mc_plus_objects.py    @object: the objects folder, what a message names, reading once,
                       @object.info's macros
 mc_pipeline_panel.py  the Image Pipeline shell: four stage rows, the drawer

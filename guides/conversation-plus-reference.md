@@ -1934,6 +1934,15 @@ The room says where it went:
 
 - The conversation the room is on comes first, whole, with every branch of it; then the others, the newest first, each as it is read: "Loading your other conversations… 3 of 12". One that cannot be read is left out, "1 conversation could not be read.", and **Try again** asks again. Each group shows the thread's title ("Untitled thread" when it has none), how many pictures and videos it has, and **Open thread**, which goes to that thread in the room.
 - **Per row** sets how many show in a row, from 1 to 10, 4 to start. It is kept by this browser.
+- Under it are the filters. They work together, full screen moves through what is shown, and this browser keeps them until you change them:
+  - **Pictures and videos**, **Pictures** or **Videos**.
+  - **Upscaled only**: what `@upscale` made. A picture edited after its upscale is not one.
+  - **Hide my uploads** leaves out what you sent yourself.
+  - **Any model**, or one: under **Kind of model**, such as Krea 2, or under **Checkpoint**, by its name. The list has the models of what has loaded so far. An upscale or an `@edit` counts as the model of the picture it was made from. A picture Model Chain finished with a second checkpoint is found under either. A video has its kind alone.
+  - While one is on, the bar says "12 of 340 shown" and has **Clear filters**. With nothing left it says so:
+
+> Nothing here matches these filters.
+
 - A tile is a small copy. A video a macro made shows its first frame and ▶: tap it to play it in its tile, and tap again to pause. A video you attached shows **Clip** and its first frame. It is kept as frames for the model and does not play.
 - Tap a picture, or double tap anything, for full screen. It moves through the whole Gallery. Escape leaves full screen, and the Gallery stays.
 - A thread shows every picture and video it has, its branches' too. In full screen, **Go to message** puts the Gallery away and goes to the reply that made it, in the branch it was made in.
