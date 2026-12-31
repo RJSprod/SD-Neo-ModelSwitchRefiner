@@ -255,7 +255,7 @@ class TestTheRun:
         send(plus, f"@upscale.{made_picture(plus)}", "op-2")
         assert jobs._next(jobs.FORGE)["macro"] == "krea.bird"
         assert jobs._next(jobs.UPSCALE)["macro"] == "upscale"
-        assert set(jobs.LANES) == {"forge", "wangp", "upscale"}
+        assert set(jobs.LANES) == {"forge", "wangp", "upscale", "quick"}
 
     def test_a_blurry_one_says_what_was_done_on_its_card(self, plus, monkeypatch):
         import mc_upscale_blur

@@ -37,7 +37,7 @@ FILE_NAME = "plus-history.json"
 WINDOW = 50
 """How many uses each list keeps: the last 50, oldest out first."""
 
-TOOL_WORDS = ("deepvision", "wildcard", "forge", "object", "token", "upscale", "inspect")
+TOOL_WORDS = ("deepvision", "wildcard", "forge", "object", "token", "upscale", "inspect", "edit", "mask")
 """First parts that are tools of their own, not your macros'."""
 MEDIA_WORDS = ("image", "video")
 TOOL_NAMES = ("lora.compare", "bbox")
@@ -121,6 +121,9 @@ def used(text, macros=None) -> tuple:
                 continue
             if first in ("upscale", "inspect"):
                 # Its picture is a thread's own: the list keeps the tool.
+                name = first
+            if first == "mask" and len(parts) > 1 and parts[1].isdigit():
+                # A mask is a thread's own too.
                 name = first
             if first in ("wildcard", "object") and len(parts) < 2:
                 continue

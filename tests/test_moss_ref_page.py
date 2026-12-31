@@ -76,7 +76,7 @@ def opened(browser):
 
 
 def said(state="idle", **more):
-    return dict({"ok": True, "installed": False, "adapters": [], "total": 429612104, "done": 0, "sharpener": True,
+    return dict({"ok": True, "installed": False, "adapters": [], "total": 429612104, "done": 0, "sharpener": True, "masks": True,
                  "source": setup.SOURCE, "state": state, "message": ""}, **more)
 
 
@@ -127,11 +127,18 @@ def test_the_sharpener_alone_is_offered_beside_an_adapter(opened):
     page = opened([said(installed=True, newest=True, sharpener=False, total=2912986478, adapters=["a.safetensors"]),
                    said(installed=True, newest=True, adapters=["a.safetensors"], total=0)])
     press = page.locator(".mc-moss-ref-download")
-    sync_api.expect(line(page)).to_contain_text("it sharpens the reference picture")
+    sync_api.expect(line(page)).to_have_text("Ready to download: SeedVR2 sharpens the reference picture and is what "
+                                             "@upscale runs. Everything else is here.")
     sync_api.expect(press).to_have_text("Download (2913 MB)")
     press.click()
     sync_api.expect(line(page)).to_contain_text("Ready: turn on MOSS Ref Fast")
     sync_api.expect(press).to_be_hidden()
+
+
+def test_what_mask_needs_alone_is_offered_too(opened):
+    page = opened([said(installed=True, newest=True, masks=False, total=897897416, adapters=["a.safetensors"])])
+    sync_api.expect(line(page)).to_have_text("Ready to download: SAM2 outlines what @mask finds. Everything else is here.")
+    sync_api.expect(page.locator(".mc-moss-ref-download")).to_have_text("Download (898 MB)")
 
 
 def test_cancel_stops_it_and_download_is_there_again(opened):

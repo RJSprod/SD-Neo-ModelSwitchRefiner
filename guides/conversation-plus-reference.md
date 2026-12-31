@@ -220,7 +220,7 @@ A Reference to video macro makes a new video of who or what one reference pictur
 
 A MOSS Ref macro makes a new picture of the character in one reference picture. It is made on Txt2Img with a MOSS-Image checkpoint and the **MOSS Ref Fast** accordion turned on. ImageStitch need not be on when the snapshot is taken: the picture comes from the conversation.
 
-- Its two files are downloaded once: Settings → **Model Chain: MOSS Ref Fast** → **Download**. One is the adapter, the other sharpens the reference picture.
+- Its files are downloaded once: Settings → **Model Chain: MOSS Ref Fast** → **Download**. They are the adapter, SeedVR2, which sharpens the reference picture and runs `@upscale`, and SAM2, which `@mask` needs.
 - It reads one picture: the one the call names, or the first your message carries, or your newest earlier one. With several attached, the first goes and the card says which were left out.
 - With no picture anywhere it does not run:
 
@@ -334,7 +334,7 @@ The default guides:
 ### Names
 
 - A name is 1 to 48 characters: lower-case letters, digits, dots, dashes and underscores, starting with a letter or a digit. A typed name is made lower case, and a leading `@` is dropped.
-- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision`, `token`, `lora`, `bbox`, `upscale` or `inspect` as its first part. These words name the conversation's own things.
+- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision`, `token`, `lora`, `bbox`, `upscale`, `inspect`, `edit` or `mask` as its first part. These words name the conversation's own things.
 - In a message, a name is read after an `@` that does not stand inside a word or after a dot. Case is ignored, and a full stop after it is not part of it.
 - A name matches a macro of that exact name. It also matches when exactly one macro's name starts with it and a dot: `@moss` means `moss.image` when that is the only macro starting with `moss.`.
 - Two macros may not share a name. Saving under a name you have replaces that macro, once you say so (see *Saving over a macro*).
@@ -1100,7 +1100,7 @@ In the room, `@` alone first lists your macros and `@output.last`; the pictures 
 ### The @ list's history
 
 - What the @ lists offer first is what your last 50 Conversation+ messages used, kept on the server, so every browser of yours sees the same.
-- Tools count across every conversation: your macros and their `.update` and `.new`, `@deepvision` and its tools, `@token`, `@upscale`, `@wildcard.NAME`, `@forge.lora.NAME` and `@object.FILE`. Pictures and videos count in their own thread: `@image.N` and `@video.N` (with `.again` or `.info` too).
+- Tools count across every conversation: your macros and their `.update` and `.new`, `@deepvision` and its tools, `@token`, `@upscale`, `@edit`, `@mask`, `@wildcard.NAME`, `@forge.lora.NAME` and `@object.FILE`. Pictures and videos count in their own thread: `@image.N` and `@video.N` (with `.again` or `.info` too).
 - A name's place is how often it is in those 50, the latest use breaking a tie. One not used lately keeps the list's own order above them.
 - A thread's list goes with it when it is deleted, and a branch keeps a copy. An ordinary thread keeps nothing.
 - **Clear @ history**, under **The @ list** in **⚙** Settings, erases every list. It asks "Clear it? Press again" first, then says:
@@ -1561,6 +1561,64 @@ A message is refused with one of these:
 > The upscaler is not downloaded yet. Download it once under Settings, Model Chain: MOSS Ref Fast.
 
 > There is no @image.<N> in this conversation.
+
+## @edit: exact changes to a picture
+
+`@edit` changes a picture of the conversation exactly as you say, with no image model and no graphics card. It takes a moment. The result is a new picture with a card and a number; the first is kept. It works only in a Conversation+ thread.
+
+| Step | Examples |
+|---|---|
+| `@edit.scale` | `50%` (half as wide and half as tall), `2x`, `to 1024 wide`, `to 800 high`, `to 1mp` |
+| `@edit.crop` | `to the face` (anything you can name), `16:9`, `10%` (off each side), `left half`, `1024x768` |
+| `@edit.rotate` | `90`, `90 left`, `5` |
+| `@edit.flip.horizontal`, `@edit.flip.vertical` | none needed |
+| `@edit.pad` | `10%`, `200 px`, `16:9`, then a colour: `white`, `black`, `gray` or `transparent` |
+| `@edit.blur`, `@edit.sharpen`, `@edit.noise` | `20%` |
+| `@edit.brightness`, `@edit.contrast`, `@edit.saturation`, `@edit.warmth` | `20%`, `-20%` |
+| `@edit.grayscale` | none needed |
+
+- Which picture: the one you name (`@image.2`), else the one you attached, else the newest. Several attached are each done.
+- Steps run in order. One after another they are one card and one picture: `@edit.scale 50% @edit.noise 10%`.
+- Into anything: `@edit.scale 50% @edit.noise 10% @upscale.image2`, or `@edit.crop to the face, then @krea.edit make her smile`. It can follow a macro too: `@krea.cat a cat, then @edit.grayscale`.
+- A message like these is done with no reply from the model. A macro in it still has its prompt written by the model, from your words.
+- In plain words, or with a question beside it, the model answers and writes the steps: `@edit make it a bit brighter`.
+- Noise on its way into `@upscale` is added after the picture is brought down to 1 megapixel, so it is not lost.
+- `crop to the face` asks the model where the face is, so it needs one that sees pictures.
+- `blur`, `sharpen`, `noise` and the colours can keep to a mask: `inside` or `outside`, with `@mask` after it.
+- **Again** does its steps once more. **Cancel** and **Stop all images** stop it.
+
+A message is refused with one of these:
+
+> There is no picture in this conversation to work on yet.
+
+> There is no @edit.<NAME>. There are <STEPS>.
+
+> Inside and outside need a mask, such as @edit.blur 30% outside @mask the jacket.
+
+## @mask: a part of a picture
+
+`@mask the jacket` outlines the jacket. The model finds it in the picture and SAM2 traces it, on the processor: some seconds, and no graphics card. Its card shows the picture with everything else dark. It is `@mask.1` in this conversation, then `@mask.2`. A mask is not a picture: it has no `@image` number and is never the newest one.
+
+- With a macro that edits a picture: `@krea.edit make it red leather @mask the jacket`. The macro runs as always; then only what the mask holds is kept, and the rest of the picture is the first one's, to the pixel. Its card says *Only what the mask holds was changed.* If the model moved things a little, the edge can show: `@mask.grow 10 @mask.1` gives it room.
+- With @edit: `@edit.blur 30% outside @mask the jacket`. With neither word it is inside.
+- A mask you have: `@edit.grayscale outside @mask.1`. It goes with the picture it was made from.
+- `@mask.cutout the dog` also makes a picture of the dog alone, on white; say `on black`, `on gray` or `on transparent` for another. It can go on: `@mask.cutout the dog, then @krea.edit put it on a beach`.
+- `@mask.invert`, `@mask.grow 10`, `@mask.shrink 10` and `@mask.soften 10` make a new mask from one: `@mask.grow 10 @mask.1`. The numbers are pixels, or a share with `%`.
+- `@mask the background` is all but the main subject. `@mask` with nothing after it is the main subject.
+- Masks go with macros of **Edit** alone: not with new pictures, MOSS Ref or video.
+- It needs a model that sees pictures, and SAM2: Settings → **Model Chain: MOSS Ref Fast** → **Download**, once.
+
+A message is refused, or a card says, one of these:
+
+> SAM2, which @mask runs, is not downloaded yet. Download it once under Settings, Model Chain: MOSS Ref Fast.
+
+> There is no @mask.<N> in this conversation.
+
+> The model did not find that in the picture. Say it another way, or name something larger.
+
+> The macro's picture came back in another shape than the one it was given, so it is shown whole and the mask was not used.
+
+> @<NAME> makes new pictures or videos: a mask goes with a macro that edits a picture.
 
 ## @forge.lora: a Forge LoRA added to a macro
 

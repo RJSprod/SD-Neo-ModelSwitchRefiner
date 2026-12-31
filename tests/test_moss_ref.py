@@ -21,6 +21,7 @@ import mc_moss_ref as ref
 import mc_moss_ref_pictures as kept
 import mc_moss_ref_setup as setup
 import mc_moss_ref_upscale as upscale
+import mc_sam2
 import mc_plus
 import mc_plus_api as api
 import mc_plus_forge as forge
@@ -50,6 +51,7 @@ def folders(tmp_path, monkeypatch):
     own, lora = tmp_path / "models" / "moss_ref", tmp_path / "Lora"
     monkeypatch.setattr(ref, "own_folder", lambda: str(own))
     monkeypatch.setattr(upscale, "folder", lambda: str(own.parent / "seedvr2"))
+    monkeypatch.setattr(mc_sam2, "folder", lambda: str(own.parent / "sam2"))
     import mc_lora_common
 
     monkeypatch.setattr(mc_lora_common, "lora_directories", lambda: [str(lora)])
@@ -482,6 +484,10 @@ class TestTheDownload:
         setup.component().validate()
         for each in setup.sharpener():
             each.validate()
+        (outlines,) = setup.outliner()
+        outlines.validate()
+        assert outlines.url == ("https://huggingface.co/facebook/sam2.1-hiera-large/resolve/"
+                                "665f8e2ad61cf5f53d65644ff27c8ee525124610/model.safetensors")
         assert [each.url for each in setup.sharpener()] == [
             "https://huggingface.co/cmeka/SeedVR2-GGUF/resolve/de058a1261f2fc4bb41f39e9ddf313877e4ebf0d/"
             "seedvr2_ema_3b-Q5_K_M.gguf",
@@ -497,32 +503,35 @@ class TestTheDownload:
             before = sum(each.size for each in fetched)
             tick(5, 10)
             assert setup.status()["state"] == "running" and setup.status()["done"] == before + 5
-            assert setup.status()["total"] == setup.SIZE + SEEDVR2
+            assert setup.status()["total"] == setup.SIZE + SEEDVR2 + mc_sam2.SIZE
             assert setup.start() == (200, None)  # a second press changes nothing
             fetched.append(component)
             if destination.name == setup.FILE:
                 written(folders.own, destination.name)
             else:
-                assert destination.parent == folders.own.parent / "seedvr2"
+                assert destination.parent == folders.own.parent / (
+                    "sam2" if component.component_id == "sam2" else "seedvr2")
                 with open(destination, "wb") as held:
                     held.truncate(component.size)
 
         assert setup.status()["installed"] is False
-        assert setup.status()["total"] == setup.SIZE + SEEDVR2
+        assert setup.status()["total"] == setup.SIZE + SEEDVR2 + mc_sam2.SIZE
         found = self.fetched(monkeypatch, work)
         assert (found["state"], found["installed"], found["adapters"]) == ("idle", True, [setup.FILE])
-        assert found["newest"] is True and found["sharpener"] is True and found["total"] == 0
+        assert found["newest"] is True and found["sharpener"] is found["masks"] is True and found["total"] == 0
         assert [each.component_id for each in fetched] == [
-            "moss-ref-fast", "seedvr2-transformer", "seedvr2-autoencoder"]
+            "moss-ref-fast", "seedvr2-transformer", "seedvr2-autoencoder", "sam2"]
         # With all of them here a press fetches nothing.
         self.fetched(monkeypatch, work)
-        assert len(fetched) == 3
+        assert len(fetched) == 4
 
-    def test_with_the_adapter_here_only_the_sharpener_is_fetched(self, folders):
+    def test_with_the_adapter_here_only_the_rest_is_fetched(self, folders):
         written(folders.own, setup.FILE)
         found = setup.status()
-        assert (found["installed"], found["sharpener"], found["total"]) == (True, False, SEEDVR2)
-        assert [each.destination for each in setup.missing()] == [each.file for each in upscale.WEIGHTS]
+        assert (found["installed"], found["sharpener"], found["masks"], found["total"]) == (
+            True, False, False, SEEDVR2 + mc_sam2.SIZE)
+        assert [each.destination for each in setup.missing()] == [
+            *(each.file for each in upscale.WEIGHTS), mc_sam2.FILE]
 
     def test_an_older_adapter_does_not_pass_for_the_one_it_downloads(self, folders):
         older = "moss_ref_fast_v2_r64_ep02_best_step006500_loss43969.safetensors"

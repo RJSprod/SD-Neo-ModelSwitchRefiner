@@ -78,7 +78,10 @@
         function paint(found) {
             const running = found.state === "running";
             const older = Boolean(found.installed) && found.newest === false;
-            const extra = Boolean(found.installed) && !older && found.sharpener === false;
+            const extras = [
+                found.sharpener === false ? "SeedVR2 sharpens the reference picture and is what @upscale runs." : "",
+                found.masks === false ? "SAM2 outlines what @mask finds." : ""].filter(Boolean);
+            const extra = Boolean(found.installed) && !older && extras.length > 0;
             const wrong = found.error || (found.state === "failed" ? found.message : "");
             let words = "Not downloaded yet.";
             if (wrong) {
@@ -89,7 +92,7 @@
             } else if (older) {
                 words = found.message || "You have an older adapter. A newer one, trained far longer, is ready to download.";
             } else if (extra) {
-                words = found.message || "SeedVR2 is ready to download: it sharpens the reference picture and is what @upscale runs. Everything else is here.";
+                words = found.message || "Ready to download: " + extras.join(" ") + " Everything else is here.";
             } else if (found.installed && (found.adapters || []).length > 1) {
                 words = "Ready. On Txt2Img, press ↻ beside Adapter in MOSS Ref Fast and choose the newest one.";
             } else if (found.installed) {

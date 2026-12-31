@@ -1216,7 +1216,8 @@ def _plan_send(store, envelope) -> dict:
     # The thread as it is, for what this message's names reach in it: its attachments
     # (@object.info.attach) and the Forge macro it ran last (@forge.lora).
     before = _thread_history(store, key, text)
-    said = _inspect_refusal(envelope, key, text, before, bool(uploads or held))
+    said = (_chain_refusal(envelope, key, text, bool(uploads or held))
+            or _inspect_refusal(envelope, key, text, before, bool(uploads or held)))
     if said:
         raise service.Refused(service.INVALID_INPUT, said)
     # The files of the objects folder it names (2026-12-11, mc_plus_objects), and the
@@ -1713,6 +1714,22 @@ def _upscale_refusal(envelope, key: Key, text) -> str:
         return mc_plus_upscale.refusal(key, text)
     except Exception:
         logger.debug("Model Chain: could not ask whether a message can upscale", exc_info=True)
+        return ""
+
+
+def _chain_refusal(envelope, key: Key, text, carries: bool) -> str:
+    """Why a message with an ``@edit`` or a ``@mask`` in it cannot go, or ``""``
+    (:func:`mc_plus_chain.refusal`)."""
+    try:
+        import mc_plus
+        import mc_plus_chain
+
+        if not mc_plus_chain.names_in(text) or not mc_plus.becomes_plus(
+                key, text, asked=(envelope.payload or {}).get("plus") is True):
+            return ""
+        return mc_plus_chain.refusal(key, text, carries)
+    except Exception:
+        logger.debug("Model Chain: could not ask whether a message can edit or mask", exc_info=True)
         return ""
 
 
@@ -2355,7 +2372,8 @@ def _edit_planned(envelope, conversation, index: int, text: str) -> _Edit:
     edit = _Edit(key, text)
     edit.shown_as = message.shown_as
     edit.uploads = _staged_uploads(_tokens_of(envelope.payload))
-    said = _inspect_refusal(envelope, key, text, before, bool(edit.uploads or message.image_path))
+    said = (_chain_refusal(envelope, key, text, bool(edit.uploads or message.image_path))
+            or _inspect_refusal(envelope, key, text, before, bool(edit.uploads or message.image_path)))
     if said:
         raise service.Refused(service.INVALID_INPUT, said)
     if any(getattr(upload, "video", None) is not None for upload in edit.uploads):
@@ -5560,6 +5578,11 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
                                                shaped=bool(plus.get("shaped", True)))
         for note in notes:
             logger.info("Model Chain: Conversation+: %s", note)
+        if plus.get("chained"):
+            # The server wrote the calls from your message (mc_plus_chain): a macro's words
+            # among them are yours, its draft.
+            for call in found:
+                call["yours"] = True
         for call in found:
             if call.get("cut") and operation.filled:
                 call["filled"] = operation.filled
@@ -5766,11 +5789,11 @@ def _ask_check(operation: Operation, request, deadline: float) -> tuple:
 
 
 def _object_macros(key: Key) -> list:
-    """The thread's macros of objects (``@object.info``) and ``@upscale``, callable by name
-    though no list has them. Never raises."""
-    import mc_plus_upscale
+    """The thread's macros of objects (``@object.info``) and Conversation+'s own tools
+    (:mod:`mc_plus_tools`), callable by name though no list has them. Never raises."""
+    import mc_plus_tools
 
-    tools = [mc_plus_upscale.record()]
+    tools = mc_plus_tools.records()
     try:
         import mc_plus_objects
 

@@ -84,7 +84,12 @@ WANGP = "wangp"
 UPSCALE = "upscale"
 """``@upscale``'s own lane (:mod:`mc_plus_upscale`): it waits for a graphics card by itself
 (:mod:`mc_seedvr2_queue`), whichever comes free, so it stands in neither queue."""
-LANES = (FORGE, WANGP, UPSCALE)
+QUICK = "quick"
+"""The lane of ``@edit`` and ``@mask`` (:mod:`mc_plus_edit`, :mod:`mc_plus_mask`): they need no
+graphics card, so nothing on one holds them."""
+QUICK_TARGETS = ("edit", "mask")
+TOOL_TARGETS = (UPSCALE,) + QUICK_TARGETS
+LANES = (FORGE, WANGP, UPSCALE, QUICK)
 
 WROTE_REPLY = "reply"
 WROTE_REFINE = "refine"
@@ -601,6 +606,9 @@ def describe(job: dict) -> dict:
         made["url"] = output_url(job["id"], index)
         outputs.append(made)
     shown["outputs"] = outputs
+    if isinstance(job.get("mask"), dict):
+        # Its picture is asked for as output 0: a mask is none of the conversation's pictures.
+        shown["mask"] = {**job["mask"], "url": output_url(job["id"], 0)}
     if job.get("state") != RUNNING or _lane_of(job) != FORGE:
         shown["task"] = ""
     if job.get("state") == QUEUED and _thread_of(job) in _held:
@@ -695,14 +703,16 @@ def maker_of(record) -> str | None:
     return str((job or {}).get("thread_id") or "")
 
 
-def for_thread(key, conversation=None) -> list:
+def for_thread(key, conversation=None, show=None) -> list:
     """Every job of a thread, oldest first: its own, and those of the replies it copied
     from the thread it was branched from, whose cards it shows (:func:`mc_plus.reply_jobs`).
     Older ones are read from their own files, and those lost made again (:func:`_recall`).
-    ``conversation``: the thread's, for a caller that has just read it."""
+    ``conversation``: the thread's, for a caller that has just read it. ``show``: what each is
+    answered as, :func:`describe` when not said."""
     import mc_plus
     import mc_plus_old_jobs
 
+    show = show or describe
     _load()
     conversation = _conversation_of(key) if conversation is None else conversation
     shown = _shown_by(conversation)
@@ -712,7 +722,17 @@ def for_thread(key, conversation=None) -> list:
         found = [job for job in list(_jobs.values()) + [job for job in old if job["id"] not in _jobs]
                  if (job.get("character") == key.character and job.get("thread_id") == key.thread_id)
                  or job.get("id") in shown]
-        return [describe(job) for job in sorted(found, key=lambda job: (job["created"], job["step"]))]
+        return [show(job) for job in sorted(found, key=lambda job: (job.get("created") or 0.0, job.get("step") or 0))]
+
+
+def masks(key) -> dict:
+    """``{number: {"id", "of", "width", "height"}}`` for each mask a thread shows (``@mask.N``,
+    :mod:`mc_plus_mask`), the replies it copied from another among them."""
+    def mask(job):
+        one = job.get("mask")
+        return {**one, "id": job["id"]} if job.get("state") == DONE and isinstance(one, dict) else {}
+
+    return {int(one["number"]): one for one in for_thread(key, show=mask) if one.get("number")}
 
 
 def making(character, threads) -> int:
@@ -843,6 +863,8 @@ def busy(key=None) -> bool:
 
 def _lane_of(job: dict) -> str:
     target = job.get("target")
+    if target in QUICK_TARGETS:
+        return QUICK
     return target if target in (WANGP, UPSCALE) else FORGE
 
 
@@ -982,6 +1004,8 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     and its card says which of the two it worked from (:func:`_from_offered`)."""
     _load()
     context = _context(named, ask_first, given, wildcards, bbox, loras, pictures, offered)
+    # A reply that edits or masks passes its pictures from call to call: each call's are its own.
+    context["passed_on"] = any(call.get("name") in QUICK_TARGETS for call in calls)
     with _lock:
         reused = [_jobs[job_id] for job_id in ids if job_id in _jobs]
     # Calls started as the reply was written (:func:`start_early`) are its first jobs: the
@@ -1072,13 +1096,16 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
         "target": record["target"] if record else "",
         "kind": record["kind"] if record else "",
         "family": record["family"] if record else "",
+        # Whether the pictures its call names stand whatever your message carried
+        # (_only_your_pictures).
+        "passed_on": bool(context.get("passed_on")),
         "draft": str(call.get("prompt") or "")[:MAX_PROMPT],
         "prompt": "",
         "inputs": dict(call.get("inputs") or {}),
         "given": given,
         "refine": False,
         # Whether its draft is your message rather than a prompt the model wrote.
-        "yours": bool(call.get("added")) and not call.get("drafted"),
+        "yours": bool(call.get("added") or call.get("yours")) and not call.get("drafted"),
         "fixed": False,
         "chosen": chosen,
         "state": QUEUED,
@@ -1132,7 +1159,8 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
     else:
         own = str((record.get("prompt") or {}).get("own") or "").strip()
         if record["prompt"]["mode"] == macros.FIXED:
-            job["prompt"] = record["prompt"]["text"]
+            # A quick tool's words are its steps, or what to look for: as its call has them.
+            job["prompt"] = job["draft"] if record["target"] in QUICK_TARGETS else record["prompt"]["text"]
             job["fixed"] = True
         elif own and not job["draft"].strip() and not call.get("added"):
             # A macro of a picture's or a video's own settings, called with no prompt:
@@ -1153,7 +1181,7 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
             # chose the macro (its guide comes with the message or the moment the call
             # opens), so this is the exception. Each is written ahead of its lane,
             # while the calls before it run (:func:`_write_ahead`).
-            job["refine"] = ((bool(call.get("added")) and not call.get("drafted"))
+            job["refine"] = ((bool(call.get("added") or call.get("yours")) and not call.get("drafted"))
                              or bool(call.get("checked"))
                              or not job["draft"].strip()
                              or _layout_to_write(job, record))
@@ -1184,7 +1212,7 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
         batch_said = mc_plus.batch_note(key, record)
         if batch_said:
             job["note"] = " ".join(part for part in (job["note"], batch_said) if part)
-        if job["fixed"] and _thread_reroll(key) > 1:
+        if job["fixed"] and _thread_reroll(key) > 1 and record["target"] not in TOOL_TARGETS:
             job["note"] = " ".join(part for part in (job["note"], FIXED_ONCE) if part)
         _only_your_pictures(job, record, pictures)
         _from_offered(job, record, offered)
@@ -1689,8 +1717,8 @@ def stop_lane(lane: str) -> dict:
     ``{ok, lane, stopped}``."""
     if lane not in LANE_WORDS:
         raise Refused("A queue is images or videos.")
-    # An upscale makes a picture: it stops with them.
-    stopping = (lane, UPSCALE) if lane == FORGE else (lane,)
+    # An upscale, an edit and a mask are pictures' too: they stop with them.
+    stopping = (lane, UPSCALE, QUICK) if lane == FORGE else (lane,)
     _load()
     with _lock:
         waiting = [job for job in _jobs.values()
@@ -1911,8 +1939,14 @@ def named_inputs(job: dict) -> dict:
 
     found = {}
     for slot, raw in (job.get("inputs") or {}).items():
-        if raw == mc_plus.NO_PICTURE:
+        if raw == mc_plus.NO_PICTURE or slot == "mask" and not str(raw).lower().startswith("@step."):
             found[slot] = raw
+            continue
+        if slot == "mask":
+            siblings, at = job.get("siblings") or [], int(str(raw).rsplit(".", 1)[1])
+            maker = _known(siblings[at - 1]) if 1 <= at <= len(siblings) else None
+            if isinstance((maker or {}).get("mask"), dict):
+                found[slot] = f"@mask.{maker['mask']['number']}"
             continue
         words = []
         for ref in mc_plus.picture_refs(raw):
@@ -2037,6 +2071,14 @@ def add_run(key, record: dict, index: int, source: dict) -> dict:
     return describe(job)
 
 
+def _drop_mask(job_id: str) -> None:
+    for name in (mask_name(job_id), mask_view_name(job_id), small_name(mask_view_name(job_id))):
+        try:
+            (outputs_root() / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def forget(key, shown=None, made=()) -> None:
     """A thread deleted: its jobs stop and go, and what they made with them. ``shown``: the
     jobs its replies showed, by reply; ``made``: the records it had numbered. Its older jobs
@@ -2087,6 +2129,8 @@ def forget(key, shown=None, made=()) -> None:
             # Deleted, not lost: never made again.
             _lost.add(job["id"])
             mc_plus_old_jobs.drop(job["id"])
+            if isinstance(job.get("mask"), dict):
+                _drop_mask(job["id"])
             for index, output in enumerate(job.get("outputs") or [], start=1):
                 try:
                     if output.get("file"):
@@ -2188,7 +2232,7 @@ def _wait_unheld(key, stop=None) -> bool:
 def _ensure_threads() -> None:
     with _lock:
         for name, target, args in ((FORGE, _lane, (FORGE,)), (WANGP, _lane, (WANGP,)),
-                                   (UPSCALE, _lane, (UPSCALE,)),
+                                   (UPSCALE, _lane, (UPSCALE,)), (QUICK, _lane, (QUICK,)),
                                    ("writer", _writer, ())):
             thread = _threads.get(name)
             if thread is not None and thread.is_alive():
@@ -2401,12 +2445,16 @@ def _only_your_pictures(job: dict, record: dict, pictures: list) -> None:
     if record["kind"] == macros.REF_VIDEO:
         _your_reference(job, pictures)
         return
-    if job.get("target") == UPSCALE and (job.get("inputs") or {}).get("picture"):
-        # Any picture of the conversation may be upscaled, one this reply makes included.
+    if job.get("target") in TOOL_TARGETS and (job.get("inputs") or {}).get("picture"):
+        # Any picture of the conversation may be upscaled, edited or masked, one this reply
+        # makes included.
         return
     inputs = job.get("inputs") or {}
     raw = str(inputs.get("picture") or inputs.get("first") or "").strip()
     named = mc_plus.picture_refs(raw)
+    if named and job.get("passed_on") or inputs.get("mask"):
+        # What an edit or a mask of the same reply made, or the picture a mask is of.
+        return
     yours = {picture.lower() for picture in pictures}
     if named and all(ref.lower() in yours for ref in named):
         return
@@ -2464,7 +2512,7 @@ def _from_offered(job: dict, record: dict, offered) -> None:
 
     if not isinstance(offered, dict) or job.get("state") == FAILED:
         return
-    if not macros.takes_pictures(record) or job.get("target") == UPSCALE:
+    if not macros.takes_pictures(record) or job.get("target") in TOOL_TARGETS:
         return
     results = [str(word) for word in offered.get("results") or ()]
     base = [str(word) for word in offered.get("base") or ()]
@@ -2498,9 +2546,9 @@ def _blocked_by(job: dict) -> str:
     """Why an input of ``job`` from an earlier call cannot be had, or ``""``."""
     import mc_plus
 
-    refs = [ref for value in (job.get("inputs") or {}).values()
+    refs = [(slot, ref) for slot, value in (job.get("inputs") or {}).items()
             for ref in (mc_plus.picture_refs(value) or [str(value)])]
-    for ref in refs:
+    for slot, ref in refs:
         match = mc_plus.REFERENCE.match(str(ref))
         if match and match.group(4):
             number = int(match.group(5))
@@ -2508,8 +2556,11 @@ def _blocked_by(job: dict) -> str:
             sibling = _known(siblings[number - 1]) if 1 <= number <= len(siblings) else None
             if sibling is None or number >= job["step"]:
                 return f"{ref} names no earlier call of this reply."
-            if sibling["state"] != DONE or not any(item.get("kind") == "image"
-                                                     for item in sibling.get("outputs") or []):
+            if slot == "mask":
+                if sibling["state"] != DONE or not isinstance(sibling.get("mask"), dict):
+                    return f"step {number} did not make its mask."
+            elif sibling["state"] != DONE or not any(item.get("kind") == "image"
+                                                       for item in sibling.get("outputs") or []):
                 return f"step {number} did not make its picture."
     return ""
 
@@ -2641,6 +2692,14 @@ def _work(job: dict) -> None:
                 job["outputs"] = outputs
                 _end_locked(job, DONE)
             return
+        if record["target"] in QUICK_TARGETS:
+            outputs, made = (_run_edit if record["target"] == "edit" else _run_mask)(job, pictures, stop, held)
+            with _lock:
+                job["outputs"] = outputs
+                if made:
+                    job["mask"] = made
+                _end_locked(job, DONE)
+            return
         prompt = job.get("prompt") or ""
         if job.get("refine") and job.get("reroll"):
             prompt = _reroll(job, record, held.get("model"), stop)
@@ -2705,6 +2764,8 @@ def _inputs(job: dict, record: dict) -> dict:
 
     kind = record["kind"]
     refs = dict(job.get("inputs") or {})
+    if refs.get("mask"):
+        return _masked_inputs(job, record, refs)
     if kind == macros.REF_VIDEO:
         return _reference_and_frames(job, record, refs)
     if macros.takes_pictures(record):
@@ -2747,6 +2808,63 @@ def _inputs(job: dict, record: dict) -> dict:
         if refs.get(slot):
             loaded[slot] = _picture(job, refs[slot])
     return loaded
+
+
+def _masked_inputs(job: dict, record: dict, refs: dict) -> dict:
+    """A call's pictures with the mask it keeps to (:mod:`mc_plus_mask`), loaded, as ``mask``: at the
+    size of its first picture, which is the one the mask is of when it names none."""
+    import mc_plus
+    import mc_plus_macros as macros
+    import mc_plus_mask
+
+    if record["target"] not in QUICK_TARGETS and not (
+            record["kind"] == macros.EDIT and record["target"] in mc_plus.FORGE_TARGETS):
+        raise Refused(mc_plus_mask.ONLY_EDITS.format(name=record["name"]))
+    found, of = _mask(job, refs["mask"])
+    named = mc_plus.picture_refs(refs.get("picture") or refs.get("first") or "") or [of]
+    if not (refs.get("picture") or refs.get("first")):
+        _set(job, inputs={**refs, "picture": of})
+    loaded = [_picture(job, ref) for ref in named[:macros.picture_limit(record)]]
+    try:
+        return {"picture": loaded[0], "pictures": loaded, "mask": mc_plus_mask.fitted(found, loaded[0])}
+    except mc_plus_mask.MaskRefused as said:
+        raise Refused(str(said))
+
+
+def _mask(job: dict, ref: str) -> tuple:
+    """``(mask, "@image.N")``: the mask ``ref`` names, ``@mask.N`` or ``@step.K``, and the picture it
+    is of."""
+    import mc_plus_mask
+
+    match = mc_plus_mask.REFERENCE.match(str(ref or ""))
+    if match:
+        one = masks(_key(job)).get(int(match[1]))
+        if one is None:
+            raise Refused(mc_plus_mask.NOT_HERE.format(number=int(match[1])))
+    else:
+        siblings = job.get("siblings") or []
+        step = re.match(r"^@step\.(\d{1,2})$", str(ref or ""), re.IGNORECASE)
+        number = int(step[1]) if step else 0
+        sibling = _known(siblings[number - 1]) if 1 <= number <= len(siblings) else None
+        if sibling is None or not isinstance(sibling.get("mask"), dict):
+            raise Refused(f"step {number} did not make its mask." if step else f"{ref} is not a mask.")
+        one = {**sibling["mask"], "id": sibling["id"]}
+    try:
+        from PIL import Image
+
+        with Image.open(outputs_root() / mask_name(one["id"])) as opened:
+            return opened.convert("L"), str(one.get("of") or "")
+    except Exception:
+        raise Refused(mc_plus_mask.GONE.format(number=one.get("number") or "?"))
+
+
+def mask_name(job_id: str) -> str:
+    """A mask itself, beside what jobs make; :func:`mask_view_name` is what its card shows."""
+    return f"{job_id}-mask.png"
+
+
+def mask_view_name(job_id: str) -> str:
+    return f"{job_id}-maskview.png"
 
 
 def _reference_and_frames(job: dict, record: dict, refs: dict) -> dict:
@@ -4116,9 +4234,143 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
         raise Refused(said)
     if stop is not None and stop.is_set():
         raise _Cancelled()
+    if pictures.get("mask") is not None:
+        images = _put_back(job, pictures, images)
     if len(images) > 1:
         _set(job, status=f"Keeping {len(images)} pictures…")
     return _keep_outputs(job, images, seed=seed)
+
+
+def _put_back(job: dict, pictures: dict, images: list) -> list:
+    """What an edit macro made, kept inside its mask alone (:func:`mc_plus_mask.put_back`)."""
+    import mc_plus_mask
+
+    kept = []
+    for image in images:
+        made, note = mc_plus_mask.put_back(pictures["picture"], image, pictures["mask"])
+        kept.append(made)
+        note = note or "Only what the mask holds was changed."
+        if note not in str(job.get("note") or ""):
+            _set(job, note=_joined_note(job, note))
+    return kept
+
+
+def _tool_picture(job: dict, pictures: dict):
+    """The picture a tool works on: the one its call names, or the newest when it names none."""
+    import mc_plus_edit
+    import mc_plus_upscale
+
+    if pictures.get("picture") is not None:
+        return pictures["picture"]
+    ref = mc_plus_upscale.newest(_key(job))
+    if not ref:
+        raise Refused(mc_plus_edit.NO_PICTURE)
+    _set(job, inputs={**(job.get("inputs") or {}), "picture": ref},
+         note=_joined_note(job, f"No picture was named, so the newest was used: {ref}."))
+    return _picture(job, ref)
+
+
+def _stoppable(job: dict, stop, words: str):
+    """What a quick tool tells how far it is: its card's bar moves, and a Cancel ends it."""
+    began = time.time()
+
+    def tick(done: int, steps: int) -> None:
+        if stop is not None and stop.is_set():
+            raise _Cancelled()
+        _live(job, progress=progress_of({"fraction": done / max(steps, 1), "text": words}, time.time() - began))
+
+    return tick
+
+
+def _looked_for(job: dict, picture, thing: str, held: dict) -> list:
+    """Where ``thing`` is in ``picture`` (:func:`mc_plus_mask.boxes_of`), its card saying so."""
+    import mc_plus_mask
+
+    _set(job, RUNNING, status="Finding it in the picture…")
+    try:
+        found = mc_plus_mask.boxes_of(_key(job), picture, thing, held.get("model") or _model_token())
+    except mc_plus_mask.MaskRefused as said:
+        stop = held.get("job")
+        if stop is not None and stop.is_set():
+            raise _Cancelled()
+        raise Refused(str(said))
+    return found
+
+
+def _run_edit(job: dict, pictures: dict, stop, held: dict) -> tuple:
+    """``@edit``: the steps its call has, done to its picture (:mod:`mc_plus_edit`)."""
+    import mc_plus_edit
+    import mc_plus_mask
+
+    picture = _tool_picture(job, pictures)
+    _set(job, RUNNING, status="Editing…")
+    try:
+        steps = mc_plus_edit.steps(job.get("prompt") or job.get("draft"))
+        made = mc_plus_edit.edited(
+            picture, steps, pictures.get("mask"),
+            lambda seen, thing: mc_plus_mask.around(_looked_for(job, seen, thing, held)),
+            _stoppable(job, stop, "Editing"))
+    except mc_plus_edit.EditRefused as said:
+        raise Refused(str(said))
+    _live(job, progress=None, status="Keeping the picture…")
+    return _keep_outputs(job, [made]), None
+
+
+def _run_mask(job: dict, pictures: dict, stop, held: dict) -> tuple:
+    """``@mask``: what its call looks for, outlined (:mod:`mc_plus_mask`), or a mask of the thread
+    worked on; with ``cutout``, a picture of the thing alone too."""
+    import mc_plus_mask
+    import mc_sam2
+
+    picture = _tool_picture(job, pictures)
+    tick = _stoppable(job, stop, "Tracing its outline")
+    try:
+        looked, done = mc_plus_mask.options(job.get("prompt") or job.get("draft"))
+        mask = pictures.get("mask")
+        if mask is None or looked:
+            if not mc_sam2.ready():
+                raise Refused(mc_plus_mask.NOT_READY)
+            thing, other = mc_plus_mask.sought(looked)
+            boxes = _looked_for(job, picture, thing, held)
+            _set(job, RUNNING, status="Tracing its outline…")
+            mask = mc_sam2.outlined(_on_white(picture), boxes, tick)
+            if mc_plus_mask.share(mask) < mc_plus_mask.EMPTY:
+                raise Refused(mc_plus_mask.NOTHING)
+            if other:
+                done = [{"do": "invert"}] + done
+        mask = mc_plus_mask.worked(mask, done)
+    except mc_plus_mask.MaskRefused as said:
+        raise Refused(str(said))
+    except (Refused, _Cancelled):
+        raise
+    except Exception as error:
+        logger.warning("Model Chain: a Conversation+ mask failed (%s)", type(error).__name__, exc_info=True)
+        said = f"It could not be outlined ({type(error).__name__}). model_chain.log has the details."
+        _explained(said)
+        raise Refused(said)
+    if mc_plus_mask.share(mask) < mc_plus_mask.EMPTY:
+        raise Refused(mc_plus_mask.NOTHING)
+    _live(job, progress=None, status="Keeping the mask…")
+    root = outputs_root()
+    root.mkdir(parents=True, exist_ok=True)
+    for name, image in ((mask_name(job["id"]), mask), (mask_view_name(job["id"]), mc_plus_mask.shown(picture, mask))):
+        image.save(root / (name + ".part"), "PNG")
+        (root / (name + ".part")).replace(root / name)
+    cut = next((one for one in reversed(done) if one["do"] == "cutout"), None)
+    outputs = _keep_outputs(job, [mc_plus_mask.cut_out(picture, mask, cut["colour"])]) if cut else []
+    return outputs, {"number": max(masks(_key(job)), default=0) + 1, "of": _numbered(job),
+                     "width": mask.width, "height": mask.height}
+
+
+def _on_white(picture):
+    import mc_moss_ref_upscale
+
+    return mc_moss_ref_upscale.on_white(picture)
+
+
+def _numbered(job: dict) -> str:
+    """The picture a job works on as ``@image.N``, whatever its call names it by."""
+    return str(named_inputs(job).get("picture") or "").split(" ")[0]
 
 
 def _run_upscale(job: dict, pictures: dict, stop) -> list:
@@ -4564,10 +4816,16 @@ def served(job_id: str, index: int):
     _load()
     job = _known(job_id)
     with _lock:
-        if job is None or not 1 <= int(index) <= len(job.get("outputs") or []):
+        if job is not None and int(index) == 0 and isinstance(job.get("mask"), dict):
+            output = {"kind": "mask"}
+        elif job is None or not 1 <= int(index) <= len(job.get("outputs") or []):
             return None
-        output = dict(job["outputs"][int(index) - 1])
+        else:
+            output = dict(job["outputs"][int(index) - 1])
         wangp_job = job.get("wangp_job") or ""
+    if output.get("kind") == "mask":
+        found = outputs_root() / mask_view_name(job_id)
+        return (found, "image/png") if found.is_file() else None
     if output.get("kind") == "image":
         found = output_file(f"{OUTPUT_PREFIX}{job_id}:{int(index)}")
         return (found, "image/png") if found is not None else None
