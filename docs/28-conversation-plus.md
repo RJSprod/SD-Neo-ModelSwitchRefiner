@@ -7948,3 +7948,32 @@ Checks: `tests/test_seedvr2_queue.py` (`TestSam2`), `tests/test_plus_edit.py`, `
 `tests/test_moss_ref.py`. The outline, cutout, dimmed view and `put_back` were also run with SAM2's real
 weights on a photograph. Not run on the user's machine, in a running Forge, with a real language model
 finding the boxes, or with a real macro's result put back.
+
+## 133. The Gallery's filters (2026-12-31)
+
+"we need a upscaled only filter for gallery. Maybe a few other filters as well, like a way to turn off
+user submitted media, or only a particular model that was used". Four, in the bar under **Per row**:
+the kind (pictures, videos), **Upscaled only**, **Hide my uploads** and the model.
+
+**What a picture was made with** is `mc_plus_made_with.about`, asked for each item of `gallery_of`:
+
+* `upscaled` is what `@upscale` itself made. Cropped or made smaller since, it is not one.
+* `family` is the macro's (`FAMILIES`), kept with its job. `models` are the checkpoints its infotext
+  names, `Model` and `Model Chain Target` both, without a folder, a hash or an ending. A video has no
+  infotext, and so its family alone.
+* `@upscale` and `@edit` have no model: theirs is the source's, followed back through
+  `mc_plus_jobs.named_inputs`, because a call says `@step.1`, which is no picture's number.
+* An item is `yours` when no job made it. One a macro made and you sent again is the macro's.
+
+The infotext is read from the picture's own file once (0.25 ms here for one of 1 megapixel) and
+remembered. Nothing is written into the jobs, so old threads have it too.
+
+**The page** sifts what it has: a filter asks the server for nothing. What is left out is hidden, not
+removed, and a thread with nothing left goes with it. The list of models grows as conversations come,
+each name put in its place, so that a list held open is not made again. The filters are kept by the
+browser as **Per row** is; that is why the bar says how many are shown while one is on, and why one
+kept for a model nothing here has stays in the list.
+
+The strip over the composer has no filters.
+
+Checks: `tests/test_plus_gallery_filters.py`. Not run in a running Forge or on the user's library.

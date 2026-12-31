@@ -11598,6 +11598,11 @@
     const GALLERY_ROW_MIN = 1;
     const GALLERY_ROW_MAX = 10;
     const GALLERY_ROW_DEFAULT = 4;
+    // What the Gallery leaves out, kept by this browser (2026-12-31: "we need a upscaled
+    // only filter for gallery. Maybe a few other filters as well, like a way to turn off
+    // user submitted media, or only a particular model that was used").
+    const GALLERY_FILTER_KEY = "plus-gallery-filter";
+    const GALLERY_KINDS = [["", "Pictures and videos"], ["image", "Pictures"], ["video", "Videos"]];
 
     let galleryOpen = null;
 
@@ -11606,6 +11611,116 @@
         // The slider it is given to keeps it between its own two ends.
         const found = Math.round(Number(stored(GALLERY_ROW_KEY, String(GALLERY_ROW_DEFAULT))));
         return isFinite(found) ? found : GALLERY_ROW_DEFAULT;
+    }
+
+    /** The Gallery's filters as this browser keeps them: `{kind, upscaled, made, model}`,
+     *  `made` without your own, `model` a kind of model or a checkpoint ("family:Krea 2",
+     *  "model:NAME"); "" and false ask for nothing. */
+    function galleryFilter() {
+        let found = null;
+        try {
+            found = JSON.parse(stored(GALLERY_FILTER_KEY, "null"));
+        } catch (error) { /* none kept */ }
+        found = found && typeof found === "object" ? found : {};
+        return {kind: GALLERY_KINDS.some((one) => one[0] === found.kind) ? found.kind : "",
+                upscaled: found.upscaled === true, made: found.made === true,
+                model: /^(family|model):./.test(found.model) ? found.model : ""};
+    }
+
+    function galleryMatches(item, filter) {
+        const at = filter.model.indexOf(":");
+        const name = filter.model.slice(at + 1);
+        return (!filter.kind || filter.kind === (item.kind === "video" ? "video" : "image"))
+            && (!filter.upscaled || !!item.upscaled)
+            && (!filter.made || !item.yours)
+            && (!name || (filter.model.slice(0, at) === "family" ? item.family === name
+                : (item.models || []).indexOf(name) !== -1));
+    }
+
+    /** The Gallery's filters in its bar, and what they leave: `{node, filter, know(items),
+     *  say(shown, total)}`. `know` offers the models of what has come; `changed` is called
+     *  as one is set. */
+    function galleryFilters(changed) {
+        const filter = galleryFilter();
+        const node = docMake("div", "mc-plus-gallery-filters");
+        const drawers = [];
+        const draw = () => drawers.forEach((one) => one());
+        const set = (changes) => {
+            Object.assign(filter, changes);
+            keep(GALLERY_FILTER_KEY, JSON.stringify(filter));
+            draw();
+            changed();
+        };
+        const choice = (name, title, options) => {
+            const select = docMake("select", "mc-plus-gallery-choice mc-plus-gallery-" + name);
+            select.title = title;
+            select.setAttribute("aria-label", title);
+            options.forEach(([value, words]) => select.appendChild(chosen(value, words)));
+            select.addEventListener("change", () => set({[name]: select.value}));
+            drawers.push(() => {
+                select.value = filter[name];
+                select.classList.toggle("on", !!filter[name]);
+            });
+            node.appendChild(select);
+            return select;
+        };
+        const chosen = (value, words) => {
+            const option = docMake("option", "", words);
+            option.value = value;
+            return option;
+        };
+        const press = (name, words, title) => {
+            const one = docButton("mc-plus-gallery-press mc-plus-gallery-" + name, words, title);
+            one.addEventListener("click", () => set({[name]: !filter[name]}));
+            drawers.push(() => one.setAttribute("aria-pressed", String(filter[name])));
+            node.appendChild(one);
+        };
+        choice("kind", "Pictures, videos or both", GALLERY_KINDS);
+        press("upscaled", "Upscaled only", "Only what @upscale made");
+        press("made", "Hide my uploads", "Leave out the pictures and videos you sent yourself");
+        const model = choice("model", "The model it was made with", [["", "Any model"]]);
+        const groups = {};
+        [["family", "Kind of model"], ["model", "Checkpoint"]].forEach(([word, label]) => {
+            groups[word] = docMake("optgroup");
+            groups[word].label = label;
+        });
+        const known = new Set();
+        const offer = (word, name) => {
+            const value = word + ":" + name;
+            if (!name || known.has(value)) return;
+            known.add(value);
+            const group = groups[word];
+            // In its place: a list that is open is not made again under the hand.
+            const after = [...group.children].find((one) => one.textContent.localeCompare(name) > 0) || null;
+            group.insertBefore(chosen(value, name), after);
+            if (!group.parentNode) {
+                model.insertBefore(group, word === "family" && groups.model.parentNode ? groups.model : null);
+            }
+        };
+        const said = docMake("span", "mc-plus-gallery-left");
+        said.setAttribute("role", "status");
+        const words = docMake("span");
+        const clear = docButton("mc-plus-gallery-clear", "Clear filters", "Show everything again");
+        clear.addEventListener("click", () => set({kind: "", upscaled: false, made: false, model: ""}));
+        said.appendChild(words);
+        said.appendChild(clear);
+        node.appendChild(said);
+        const on = () => !!(filter.kind || filter.upscaled || filter.made || filter.model);
+        drawers.push(() => { said.hidden = !on(); });
+        // The one chosen before stays in the list, whether or not anything here has it.
+        if (filter.model) offer(filter.model.split(":", 1)[0], filter.model.slice(filter.model.indexOf(":") + 1));
+        draw();
+        return {
+            node, filter,
+            know: (items) => {
+                items.forEach((item) => {
+                    offer("family", String(item.family || ""));
+                    (item.models || []).forEach((name) => offer("model", String(name)));
+                });
+                model.value = filter.model;
+            },
+            say: (shown, total) => { words.textContent = shown + " of " + total + " shown"; },
+        };
     }
 
     /** A video played in its tile, or full screen: with sound when the browser lets it,
@@ -11795,11 +11910,38 @@
     }
 
     /** The Gallery's groups on its sheet: a thread's title, how many, Open thread, and
-     *  its tiles, in the order they came. `{add(groups), end()}`: put in as each comes, over
-     *  the line that says how many are still to come; `end`, once there are no more. */
-    function drawnGallery(sheet, box, room) {
+     *  its tiles, in the order they came. `{add(groups), end(), sift()}`: put in as each
+     *  comes, over the line that says how many are still to come; `end`, once there are no
+     *  more; `sift`, as a filter changes (`galleryFilters`): what it leaves out is hidden,
+     *  a thread with nothing left with it, and full screen passes over it. */
+    function drawnGallery(sheet, box, room, filters) {
         const store = room.store();
         const items = [];
+        const sections = [];
+        let ended = false;
+        const none = docMake("p", "mc-plus-note mc-plus-gallery-none", "Nothing here matches these filters.");
+        const matches = (item) => galleryMatches(item, filters.filter);
+        const sift = () => {
+            let left = 0;
+            sections.forEach(({section, count, tiles}) => {
+                const shown = tiles.filter(([item, tile]) => {
+                    tile.hidden = !matches(item);
+                    const video = tile.hidden ? tile.querySelector("video") : null;
+                    if (video) video.pause();
+                    return !tile.hidden;
+                }).map(([item]) => item);
+                section.hidden = !shown.length;
+                left += shown.length;
+                const pictures = shown.filter((item) => item.kind !== "video").length;
+                const videos = shown.length - pictures;
+                count.textContent = [pictures ? pictures + " picture" + (pictures === 1 ? "" : "s") : "",
+                                     videos ? videos + " video" + (videos === 1 ? "" : "s") : ""]
+                    .filter(Boolean).join(", ");
+            });
+            filters.say(left, items.length);
+            if (ended && items.length && !left) box.appendChild(none);
+            else none.remove();
+        };
         // What a hold in the full view does to each (`galleryAttacher`).
         const attaching = new Map();
         // One of yours sent again in another conversation is one file: shown once, in the
@@ -11813,7 +11955,7 @@
                 sheet.close("open");
                 room.goToMessage(item);
             } : null);
-        const list = () => items.map((item) => ({kind: item.playable ? "video" : "image", url: item.url,
+        const list = () => items.filter(matches).map((item) => ({kind: item.playable ? "video" : "image", url: item.url,
                                                  key: galleryKey(item), attacher: attaching.get(item),
                                                  goTo: goTo(item)}));
         const put = (group) => {
@@ -11827,11 +11969,8 @@
             const section = docMake("section", "mc-plus-gallery-group");
             const head = docMake("div", "mc-plus-gallery-head");
             head.appendChild(docMake("b", "mc-plus-gallery-title", group.title || "Untitled thread"));
-            const pictures = shown.filter((item) => item.kind !== "video").length;
-            const videos = shown.length - pictures;
-            head.appendChild(docMake("span", "mc-plus-gallery-count", [
-                pictures ? pictures + " picture" + (pictures === 1 ? "" : "s") : "",
-                videos ? videos + " video" + (videos === 1 ? "" : "s") : ""].filter(Boolean).join(", ")));
+            const count = docMake("span", "mc-plus-gallery-count");
+            head.appendChild(count);
             const open = docButton("mc-plus-gallery-open", "Open thread", "Go to this thread in the room");
             open.addEventListener("click", () => {
                 sheet.close("open");
@@ -11840,17 +11979,24 @@
             head.appendChild(open);
             section.appendChild(head);
             const grid = docMake("div", "mc-plus-gallery-grid");
-            shown.forEach((item) => grid.appendChild(galleryItem(item, store, list, box)));
+            const tiles = shown.map((item) => [item, galleryItem(item, store, list, box)]);
+            tiles.forEach(([, tile]) => grid.appendChild(tile));
             section.appendChild(grid);
+            sections.push({section, count, tiles});
+            filters.know(shown);
             box.insertBefore(section, box.querySelector(".mc-plus-gallery-more"));
         };
         return {
             add: (groups) => {
                 if (!store) return;
                 groups.forEach(put);
+                sift();
                 if (viewing && viewing.place === box) viewing.refresh();
             },
+            sift,
             end: () => {
+                ended = true;
+                sift();
                 if (items.length) return;
                 box.appendChild(docMake("p", "mc-plus-note", "No pictures or videos yet. What your macros make, "
                     + "and the pictures you send, show here, a thread at a time."));
@@ -12637,12 +12783,16 @@
             said.textContent = String(value);
             keep(GALLERY_ROW_KEY, value);
         });
+        let drawn = null;
+        const filters = galleryFilters(() => { if (drawn) drawn.sift(); });
+        bar.appendChild(filters.node);
         sheet.body.appendChild(bar);
         sheet.body.appendChild(box);
         const done = docButton("mc-sheet-done", "Done");
         done.addEventListener("click", () => sheet.close("done"));
         sheet.end.appendChild(done);
-        readGallery(sheet, box, character, String((view.selection && view.selection.thread) || ""), room);
+        drawn = drawnGallery(sheet, box, room, filters);
+        readGallery(sheet, box, character, String((view.selection && view.selection.thread) || ""), drawn);
         return sheet;
     }
 
@@ -12651,14 +12801,13 @@
      *  one answer took longer than a request may, and none was shown (2026-12-30: "I also
      *  keep getting signal is aborted without reason when I try to open gallery"). One that
      *  cannot be read is left out, and said, with a press to try again. */
-    function readGallery(sheet, box, character, thread, room) {
+    function readGallery(sheet, box, character, thread, drawn) {
         const about = "/gallery?character=" + encodeURIComponent(character);
         const said = docMake("p", "mc-plus-note mc-plus-gallery-more");
         const words = docMake("span");
         const retry = docButton("mc-plus-gallery-retry", "Try again");
         said.appendChild(words);
         said.appendChild(retry);
-        const drawn = drawnGallery(sheet, box, room);
         let begun = false;               // the conversation on screen is there
         let left = [];
         let failed = [];

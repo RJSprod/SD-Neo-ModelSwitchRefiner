@@ -17087,6 +17087,56 @@ div.form > div.mc-lv-launch {
     font-variant-numeric: tabular-nums;
     color: var(--body-text-color-subdued, inherit);
 }
+/* What it leaves out: two lists, two presses, and how much is shown while one is on. */
+.mc-sheet-plus .mc-plus-gallery-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+}
+.mc-sheet-plus .mc-plus-gallery-choice,
+.mc-sheet-plus .mc-plus-gallery-press,
+.mc-sheet-plus .mc-plus-gallery-clear {
+    box-sizing: border-box;
+    width: auto;
+    max-width: 100%;
+    min-height: 34px;
+    margin: 0;
+    padding: 0 12px;
+    font: inherit;
+    font-size: 0.92em;
+    border-radius: 999px;
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--input-background-fill, transparent);
+    color: inherit;
+    cursor: pointer;
+}
+.mc-sheet-plus .mc-plus-gallery-choice {
+    padding-right: 28px;
+    text-overflow: ellipsis;
+}
+.mc-sheet-plus .mc-plus-gallery-choice option,
+.mc-sheet-plus .mc-plus-gallery-choice optgroup {
+    background: var(--background-fill-primary, Canvas);
+    color: var(--body-text-color, CanvasText);
+}
+.mc-sheet-plus .mc-plus-gallery-model { max-width: min(100%, 260px); }
+.mc-sheet-plus .mc-plus-gallery-choice.on,
+.mc-sheet-plus .mc-plus-gallery-press[aria-pressed="true"] {
+    border-color: var(--color-accent, currentColor);
+    color: var(--color-accent, currentColor);
+}
+.mc-sheet-plus .mc-plus-gallery-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.92em;
+    font-variant-numeric: tabular-nums;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-gallery-left[hidden],
+.mc-sheet-plus .mc-plus-gallery-group[hidden],
+.mc-sheet-plus .mc-plus-gallery-tile[hidden] { display: none; }
 
 /* -- Settings…: how a character writes in every Conversation+ thread with them, and
    In view, the size of the pictures in every card (docs/28 §44) -------------------- */
