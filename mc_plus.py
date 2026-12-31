@@ -1520,7 +1520,7 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         record = resolve(name, every)
         if record is None or record["name"] in called:
             continue
-        if record["name"] in mc_plus_tools.QUICK:
+        if record["name"] in mc_plus_tools.WORDED:
             # Its call is steps or what to look for, not your words: the reply says those or
             # asks you for them.
             notes.append(f"the reply did not call @{record['name']}, which {why}; nothing ran for it")
@@ -3050,7 +3050,7 @@ def decide(key, history, target_kind: str) -> dict:
         # Words with it, or no picture said: the model answers them, or chooses the picture.
         roles += [record for record in records if mc_plus_upscale.is_one(record)]
     # What the chain could not read of @edit and @mask is the model's to read.
-    roles += [record for record in records if record["name"] in mc_plus_tools.QUICK]
+    roles += [record for record in records if record["name"] in mc_plus_tools.WORDED]
     if not roles and all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
         lines = []
         for record in records:

@@ -21,10 +21,13 @@ import mc_plus_jobs as jobs
 import mc_plus_macros as macros
 import mc_plus_mask as mask
 import mc_sam2
+import mc_seedvr2_queue as queue
+import mc_seedvr2_runtime as runtime
 from test_plus_attach import refused
 from test_plus_conversation import Model, chats, key_of, macro, plus, send, snapshot, store, thread  # noqa: F401
 from test_plus_edit import calls_of, drawn, made_picture, opened, read, scene, worked
 
+REAL = mc_sam2.outlined
 SQUARE = (80, 25, 120, 75)
 """The white square in the middle of the scene, 200 by 100."""
 
@@ -54,12 +57,12 @@ class Seeing(Model):
 def quick(monkeypatch):
     traced = []
 
-    def outlined(picture, boxes, tick=None):
+    def outlined(picture, boxes, tick=None, say=None):
         traced.append((picture.size, [tuple(round(side) for side in box) for box in boxes]))
         made = Image.new("L", picture.size, 0)
         for at, box in enumerate(boxes):
-            if tick is not None:
-                tick(at, len(boxes))
+            if tick is not None and tick(at, len(boxes)):
+                raise runtime.Stopped()
             made.paste(255, tuple(round(side) for side in box))
         return made
 
@@ -257,7 +260,7 @@ class TestAMessage:
         made_picture(plus)
         send(plus, "@edit.blur 30% outside @mask the giraffe")
         found, edited = calls_of(plus)
-        jobs._work(jobs._next(jobs.QUICK))
+        jobs._work(jobs._next(jobs.UPSCALE))
         assert jobs._next(jobs.QUICK) is None or jobs._work(jobs._jobs[edited["id"]]) is None
         found, edited = calls_of(plus)
         assert (found["state"], found["error"]) == ("failed", mask.NOT_SEEN) and quick == []
@@ -295,11 +298,39 @@ class TestAMessage:
         Seeing(monkeypatch)
         made_picture(plus)
         send(plus, "@mask the white square")
-        job = jobs._next(jobs.QUICK)
+        job = jobs._next(jobs.UPSCALE)
         real = mc_sam2.outlined
         monkeypatch.setattr(mc_sam2, "outlined", lambda *given: (jobs.cancel(job["id"]), real(*given))[1])
         jobs._work(job)
         assert job["state"] == "cancelled" and "mask" not in job
+
+    def test_its_card_says_what_it_waits_for_and_why_it_could_not(self, plus, monkeypatch):
+        def outlined(picture, boxes, tick, say):
+            say("Waiting for the NVIDIA GeForce RTX 5090 (WanGP is working)")
+            tick(0, 1)
+            raise runtime.Failed("SAM2 needs an NVIDIA graphics card, and none was found.")
+
+        Seeing(monkeypatch)
+        monkeypatch.setattr(mc_sam2, "outlined", outlined)
+        made_picture(plus)
+        send(plus, "@mask the white square")
+        seen, real = [], jobs._live
+        monkeypatch.setattr(jobs, "_live", lambda one, **changes: (real(one, **changes), seen.append(changes)))
+        (job,) = worked(plus)
+        assert seen[0]["progress"]["text"] == "Waiting for the NVIDIA GeForce RTX 5090 (WanGP is working)"
+        assert job["error"] == ("It could not be outlined. SAM2 needs an NVIDIA graphics card, and none was found. "
+                                "model_chain.log has the details.")
+
+    def test_one_that_waits_for_a_card_holds_no_edit_up(self, plus, monkeypatch):
+        Seeing(monkeypatch)
+        made_picture(plus)
+        send(plus, "@mask the white square")
+        send(plus, "@edit.scale 50%", "op-2")
+        mask = jobs._next(jobs.UPSCALE)
+        assert mask["macro"] == "mask" and jobs._next(jobs.QUICK)["macro"] == "edit"
+        # On the processor it waits for no card, nor behind an upscale that does.
+        monkeypatch.setattr(queue, "chosen", lambda work=None: queue.PROCESSOR)
+        assert jobs._lane_of(mask) == jobs.QUICK
 
     def test_it_goes_with_its_conversations_pictures(self, plus, monkeypatch):
         Seeing(monkeypatch)
@@ -391,3 +422,34 @@ def test_its_weights_are_whole_or_not_there(tmp_path, monkeypatch):
     monkeypatch.setattr(mc_sam2, "SIZE", 4)
     assert mc_sam2.ready() is True
     assert macros.get("mask")["target"] == mask.TARGET
+
+
+class TestWhereItRuns:
+    """By SeedVR2's rules (tests/test_seedvr2_queue.py), or on the processor where that is chosen."""
+
+    SURE = numpy.full((256, 256), -3, numpy.float32)
+    SURE[64:192, 102:154] = 3
+
+    @pytest.fixture(autouse=True)
+    def real(self, monkeypatch, quick):
+        monkeypatch.setattr(mc_sam2, "outlined", REAL)
+
+    def test_on_the_processor_only_where_that_is_chosen(self, monkeypatch):
+        ran, wanted, said = [], ["Automatic"], []
+        monkeypatch.setattr(queue, "chosen", lambda work: wanted[0])
+        monkeypatch.setattr(mc_sam2, "_here", lambda *_: ran.append("here") or self.SURE)
+        monkeypatch.setattr(mc_sam2, "_on_a_card", lambda *_: ran.append("card") or self.SURE)
+        found = mc_sam2.outlined(scene(), [SQUARE], say=said.append)
+        wanted[0] = queue.PROCESSOR
+        mc_sam2.outlined(scene(), [SQUARE], say=said.append)
+        assert ran == ["card", "here"] and said == ["Tracing its outline on the processor"]
+        # The whole picture's size, white inside, black outside to the last pixel but for the edge.
+        assert found.size == (200, 100) and found.getpixel((100, 50)) == 255 and found.getpixel((60, 50)) == 0
+        edge = numpy.array(found)
+        assert 0 < ((edge > 0) & (edge < 255)).sum() < 400
+
+    def test_no_card_is_no_reason_to_go_there(self, monkeypatch):
+        monkeypatch.setattr(queue, "cards", lambda: [])
+        monkeypatch.setattr(mc_sam2, "_here", lambda *_: pytest.fail("it fell to the processor"))
+        with pytest.raises(runtime.Failed, match="SAM2 needs an NVIDIA graphics card.*can put it on the processor"):
+            mc_sam2.outlined(scene(), [SQUARE])

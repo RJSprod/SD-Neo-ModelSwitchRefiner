@@ -8,8 +8,8 @@ macro up finds them here (:func:`record`). :mod:`mc_plus_upscale`, :mod:`mc_plus
 from __future__ import annotations
 
 NAMES = ("upscale", "edit", "mask")
-QUICK = ("edit", "mask")
-"""Those that need no graphics card: a lane of their own runs them."""
+WORDED = ("edit", "mask")
+"""Those whose call has words of their own: steps, or what to look for."""
 
 
 def _module(name: str):
@@ -73,4 +73,4 @@ def before_upscale(text: str) -> str:
     return text
 
 
-__all__ = ["NAMES", "QUICK", "before_upscale", "guide", "is_one", "masks_in", "record", "records"]
+__all__ = ["NAMES", "WORDED", "before_upscale", "guide", "is_one", "masks_in", "record", "records"]

@@ -85,10 +85,11 @@ UPSCALE = "upscale"
 """``@upscale``'s own lane (:mod:`mc_plus_upscale`): it waits for a graphics card by itself
 (:mod:`mc_seedvr2_queue`), whichever comes free, so it stands in neither queue."""
 QUICK = "quick"
-"""The lane of ``@edit`` and ``@mask`` (:mod:`mc_plus_edit`, :mod:`mc_plus_mask`): they need no
-graphics card, so nothing on one holds them."""
-QUICK_TARGETS = ("edit", "mask")
-TOOL_TARGETS = (UPSCALE,) + QUICK_TARGETS
+"""The lane of ``@edit`` (:mod:`mc_plus_edit`): it needs no graphics card, so nothing on one holds
+it. ``@mask`` stands with the upscales, whose line for a card it waits in (:mod:`mc_sam2`), and here
+where Settings has it on the processor."""
+WORDED_TARGETS = ("edit", "mask")
+TOOL_TARGETS = (UPSCALE,) + WORDED_TARGETS
 LANES = (FORGE, WANGP, UPSCALE, QUICK)
 
 WROTE_REPLY = "reply"
@@ -863,7 +864,11 @@ def busy(key=None) -> bool:
 
 def _lane_of(job: dict) -> str:
     target = job.get("target")
-    if target in QUICK_TARGETS:
+    if target == "mask":
+        import mc_seedvr2_queue as cards
+
+        return QUICK if cards.chosen(cards.OUTLINE) == cards.PROCESSOR else UPSCALE
+    if target == "edit":
         return QUICK
     return target if target in (WANGP, UPSCALE) else FORGE
 
@@ -1005,7 +1010,7 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     _load()
     context = _context(named, ask_first, given, wildcards, bbox, loras, pictures, offered)
     # A reply that edits or masks passes its pictures from call to call: each call's are its own.
-    context["passed_on"] = any(call.get("name") in QUICK_TARGETS for call in calls)
+    context["passed_on"] = any(call.get("name") in WORDED_TARGETS for call in calls)
     with _lock:
         reused = [_jobs[job_id] for job_id in ids if job_id in _jobs]
     # Calls started as the reply was written (:func:`start_early`) are its first jobs: the
@@ -1160,7 +1165,7 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
         own = str((record.get("prompt") or {}).get("own") or "").strip()
         if record["prompt"]["mode"] == macros.FIXED:
             # A quick tool's words are its steps, or what to look for: as its call has them.
-            job["prompt"] = job["draft"] if record["target"] in QUICK_TARGETS else record["prompt"]["text"]
+            job["prompt"] = job["draft"] if record["target"] in WORDED_TARGETS else record["prompt"]["text"]
             job["fixed"] = True
         elif own and not job["draft"].strip() and not call.get("added"):
             # A macro of a picture's or a video's own settings, called with no prompt:
@@ -2692,7 +2697,7 @@ def _work(job: dict) -> None:
                 job["outputs"] = outputs
                 _end_locked(job, DONE)
             return
-        if record["target"] in QUICK_TARGETS:
+        if record["target"] in WORDED_TARGETS:
             outputs, made = (_run_edit if record["target"] == "edit" else _run_mask)(job, pictures, stop, held)
             with _lock:
                 job["outputs"] = outputs
@@ -2817,7 +2822,7 @@ def _masked_inputs(job: dict, record: dict, refs: dict) -> dict:
     import mc_plus_macros as macros
     import mc_plus_mask
 
-    if record["target"] not in QUICK_TARGETS and not (
+    if record["target"] not in WORDED_TARGETS and not (
             record["kind"] == macros.EDIT and record["target"] in mc_plus.FORGE_TARGETS):
         raise Refused(mc_plus_mask.ONLY_EDITS.format(name=record["name"]))
     found, of = _mask(job, refs["mask"])
@@ -4282,6 +4287,22 @@ def _stoppable(job: dict, stop, words: str):
     return tick
 
 
+def _in_line(job: dict, stop, words: str) -> tuple:
+    """``(tick, say)`` for what waits for a card (:mod:`mc_seedvr2_queue`): its card's bar says what
+    it was told last and how far that is, and a Cancel ends it."""
+    where = {"words": words, "began": time.time()}
+
+    def say(words: str) -> None:
+        where.update(words=words, began=time.time())
+
+    def tick(done: int, steps: int) -> bool:
+        _live(job, progress=progress_of({"fraction": done / max(steps, 1), "text": where["words"]},
+                                        time.time() - where["began"]))
+        return stop is not None and stop.is_set()
+
+    return tick, say
+
+
 def _looked_for(job: dict, picture, thing: str, held: dict) -> list:
     """Where ``thing`` is in ``picture`` (:func:`mc_plus_mask.boxes_of`), its card saying so."""
     import mc_plus_mask
@@ -4321,9 +4342,10 @@ def _run_mask(job: dict, pictures: dict, stop, held: dict) -> tuple:
     worked on; with ``cutout``, a picture of the thing alone too."""
     import mc_plus_mask
     import mc_sam2
+    from mc_seedvr2_runtime import Failed, Stopped
 
     picture = _tool_picture(job, pictures)
-    tick = _stoppable(job, stop, "Tracing its outline")
+    tick, say = _in_line(job, stop, "Tracing its outline")
     try:
         looked, done = mc_plus_mask.options(job.get("prompt") or job.get("draft"))
         mask = pictures.get("mask")
@@ -4333,7 +4355,7 @@ def _run_mask(job: dict, pictures: dict, stop, held: dict) -> tuple:
             thing, other = mc_plus_mask.sought(looked)
             boxes = _looked_for(job, picture, thing, held)
             _set(job, RUNNING, status="Tracing its outline…")
-            mask = mc_sam2.outlined(_on_white(picture), boxes, tick)
+            mask = mc_sam2.outlined(_on_white(picture), boxes, tick, say)
             if mc_plus_mask.share(mask) < mc_plus_mask.EMPTY:
                 raise Refused(mc_plus_mask.NOTHING)
             if other:
@@ -4343,9 +4365,12 @@ def _run_mask(job: dict, pictures: dict, stop, held: dict) -> tuple:
         raise Refused(str(said))
     except (Refused, _Cancelled):
         raise
+    except Stopped:
+        raise _Cancelled()
     except Exception as error:
         logger.warning("Model Chain: a Conversation+ mask failed (%s)", type(error).__name__, exc_info=True)
-        said = f"It could not be outlined ({type(error).__name__}). model_chain.log has the details."
+        why = f". {error}" if isinstance(error, Failed) else f" ({type(error).__name__})."
+        said = f"It could not be outlined{why} model_chain.log has the details."
         _explained(said)
         raise Refused(said)
     if mc_plus_mask.share(mask) < mc_plus_mask.EMPTY:
@@ -4390,15 +4415,7 @@ def _run_upscale(job: dict, pictures: dict, stop) -> list:
         picture = _picture(job, ref)
         _set(job, inputs={"picture": ref}, note=f"No picture was named, so the newest was used: {ref}.")
     _set(job, RUNNING, status="Upscaling…")
-    where = {"words": "Waiting to upscale", "began": time.time()}
-
-    def say(words: str) -> None:
-        where.update(words=words, began=time.time())
-
-    def tick(done: int, steps: int) -> bool:
-        _live(job, progress=progress_of({"fraction": done / steps, "text": where["words"]},
-                                        time.time() - where["began"]))
-        return stop is not None and stop.is_set()
+    tick, say = _in_line(job, stop, "Waiting to upscale")
 
     def blurred(words: str) -> None:
         _set(job, note=" ".join(filter(None, (job.get("note"), words))))

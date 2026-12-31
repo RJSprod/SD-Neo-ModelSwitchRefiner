@@ -7872,8 +7872,8 @@ Every tool takes a picture and gives back a picture, so any of them can feed any
 
 `<macro name="edit" picture="@image.3">scale 50%; noise 10%</macro>` and `<macro name="mask"
 picture="@image.3">the jacket; grow 10</macro>`, as `@upscale` is called: nobody's macros, found by
-`mc_plus_tools.record`, reserved names, a lane of their own (`QUICK`) that no graphics card's work
-holds. A step has one written form (`mc_plus_edit.said`), which is what a card shows and what is read
+`mc_plus_tools.record`, reserved names. `@edit` has a lane of its own (`QUICK`) that no graphics card's work
+holds; `@mask` stands with the upscales (§132.5). A step has one written form (`mc_plus_edit.said`), which is what a card shows and what is read
 back.
 
 ### 132.2 A message that says it all is not asked about
@@ -7902,9 +7902,8 @@ SAM2 takes a box, not words, so the conversation's own model is shown the pictur
 from 0 to 1000 in a fixed JSON form, and once more without the form where a server refuses it
 (`boxes_of`). `crop to the face` is that box alone and needs no SAM2.
 
-`vendor/sam2/still.py` is SAM 2.1 large for one still picture, as plain functions, on the processor: 7
-to 9 seconds a picture here on four cores, about 2.9 GB while it runs, nothing kept. On a card it would
-take a turn from Forge or the language model to save a few seconds. Against `transformers`' own
+`vendor/sam2/still.py` is SAM 2.1 large for one still picture, as plain functions. Where
+it runs is §132.5's. Against `transformers`' own
 `Sam2Model`, with the published weights, in float32 on a 1800 by 1200 photograph and three boxes, no
 number differs. Sources: the revision and SHA-256 in `mc_sam2.py`.
 
@@ -7920,7 +7919,32 @@ brought to the first picture's size and laid over it through the mask, a little 
 inpainting: a model that moves the picture shows at the edge. One that answers in another shape is
 shown whole, and its card says so. MOSS Ref, new pictures and video refuse a mask.
 
-Checks: `tests/test_plus_edit.py`, `tests/test_plus_mask.py`, `tests/test_plus_edit_page.py`,
+### 132.5 SAM2 on a card, by SeedVR2's rules (2026-12-31)
+
+"Can we run the same rules as seedvr2 where I can choose and have fall back? Follow the same rules". It
+ran on the processor alone until then. The rules are docs/31 §15's and are not written twice:
+`mc_seedvr2_queue.take` is the line, the choice of card, the wait, the turn and the room made, and a
+`Work` is what one network has of its own: its setting, what it needs, its words.
+
+* **One line and one process for both.** They would only take room from each other. The process has
+  one network at a time (`seedvr2_worker/worker.py`, `ENGINES`) and is started again for the other.
+* **A setting of its own**, `model_chain_mask_device`, *Run SAM2 on*. *Automatic* is the default, so a
+  mask goes to an NVIDIA card with nothing set.
+* **Processor is a choice and never a fall back**, as "no fall back to intel arc or cpu" was for
+  SeedVR2. With no NVIDIA card a mask is refused, and its card says where to choose it. It is
+  SeedVR2's own old choice too, and there it still reads as *Automatic*.
+* **`NEED_OUTLINES` is 2.5 GB.** The weights are 0.8 GB and the work's live tensors 0.46 more at their
+  peak, measured on the processor for any size (it always looks at 1024 by 1024), and the driver's
+  share is taken as 0.5.
+* **Full precision.** In half the outline of a photograph's three things agreed with full's to 0.992,
+  0.999 and 0.9997 (shared area), for 0.4 GB.
+* **The lane.** Waiting for a card in `QUICK` it would have held up every `@edit` behind it. It is in
+  `UPSCALE`, whose line it waits in anyway, and in `QUICK` where it is set to the processor.
+
+With the real weights the worker's own process, on the processor, answered the same numbers as inside
+Forge to the last bit, and stopped half way when told. **Not run on an NVIDIA card.**
+
+Checks: `tests/test_seedvr2_queue.py` (`TestSam2`), `tests/test_plus_edit.py`, `tests/test_plus_mask.py`, `tests/test_plus_edit_page.py`,
 `tests/test_moss_ref.py`. The outline, cutout, dimmed view and `put_back` were also run with SAM2's real
 weights on a photograph. Not run on the user's machine, in a running Forge, with a real language model
 finding the boxes, or with a real macro's result put back.

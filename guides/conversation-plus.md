@@ -555,6 +555,7 @@ With **Switch**:
 - **Cut it out:** `@mask.cutout the dog`, on white, or `on transparent`.
 - `@mask.invert`, `@mask.grow 10`, `@mask.shrink 10` and `@mask.soften 10` change one you have:
   `@mask.grow 10 @mask.1`.
+- It waits for a free NVIDIA card. Settings → **Model Chain: Upscale** chooses which.
 - It needs a model that sees pictures, and one download: Settings → **Model Chain: MOSS Ref Fast**.
 
 ## Pasting into the box

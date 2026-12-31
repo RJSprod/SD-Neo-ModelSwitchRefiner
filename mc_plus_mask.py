@@ -8,7 +8,7 @@ everywhere else".
 
 * **Found** in two steps. SAM2 needs a box, not words, so the vision model of the conversation is
   shown the picture and asked where the thing is (:func:`boxes_of`); SAM2 traces what each box
-  holds (:mod:`mc_sam2`), on the processor.
+  holds (:mod:`mc_sam2`), on a graphics card it waits for as an upscale does.
 * **Called** as a macro is, what to look for in its call and anything done to the mask after it:
   ``<macro name="mask" picture="@image.3">the jacket; grow 10</macro>`` (:func:`options`).
 * **Kept** with its job, never as one of the conversation's pictures: ``@mask.1`` is its number,

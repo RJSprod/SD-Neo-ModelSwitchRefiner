@@ -18,4 +18,5 @@ Checked against transformers 5.27.1's `Sam2Model` with the real weights at float
 photo of 1800 by 1200 with three boxes answers the same numbers to the last bit (docs/28 §132).
 
 The weights are not here: Settings, Model Chain: MOSS Ref Fast downloads them, checked by size and
-SHA-256. `mc_sam2.py` runs this, on the processor.
+SHA-256. `mc_sam2.py` runs this, on an NVIDIA card
+(`seedvr2_worker/worker.py`) or, where Settings says so, on the processor.

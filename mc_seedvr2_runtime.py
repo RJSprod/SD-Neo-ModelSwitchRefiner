@@ -1,8 +1,8 @@
-"""SeedVR2's process on a graphics card: started, asked, and ended here.
+"""SeedVR2's or SAM2's process on a graphics card: started, asked, and ended here.
 
-One at a time, on one NVIDIA card (``seedvr2_worker/worker.py``), through Forge's own Python. Which
-card, whose turn it is and when it leaves are :mod:`mc_seedvr2_queue`'s; its ties to this process are
-:mod:`mc_spatial_runtime`'s. Nothing logged here names a path or a picture.
+One at a time, with one of the two networks, on one NVIDIA card (``seedvr2_worker/worker.py``),
+through Forge's own Python. Which card, whose turn it is and when it leaves are
+:mod:`mc_seedvr2_queue`'s; its ties to this process are :mod:`mc_spatial_runtime`'s. Nothing logged here names a path or a picture.
 """
 
 from __future__ import annotations
@@ -24,7 +24,9 @@ START_TIMEOUT = 300.0
 """PyTorch and 2.9 GB of weights from a cold disk."""
 STEP_TIMEOUT = 180.0
 STOP_TIMEOUT = 5.0
-STARTING = 3 * 1024 ** 3
+UPSCALER, OUTLINER = "seedvr2", "sam2"
+LABELS = {UPSCALER: "SeedVR2", OUTLINER: "SAM2"}
+STARTING = {UPSCALER: 3 * 1024 ** 3, OUTLINER: 3 * 1024 ** 3 // 2}
 """What it is said to hold until it says so itself: its weights and the driver's share."""
 
 
@@ -40,6 +42,7 @@ _lock = threading.RLock()
 _process = None
 _answers = None
 _uuid = ""
+_network = UPSCALER
 _held = 0
 _working = False
 _hooked = False
@@ -64,48 +67,78 @@ def _environment(uuid: str) -> dict:
     return environ
 
 
-def start(uuid: str, transformer: str, autoencoder: str, device: str = "cuda:0") -> None:
-    """The process on the card ``uuid``, started unless it is there already."""
-    global _process, _answers, _uuid, _held
+def label() -> str:
+    """The name of the network it has, or had last."""
+    return LABELS[_network]
+
+
+def start(uuid: str, *files: str, network: str = UPSCALER, device: str = "cuda:0") -> None:
+    """The process on the card ``uuid`` with ``network`` read from ``files``, started unless it is
+    there already."""
+    global _process, _answers, _uuid, _held, _network
 
     with _lock:
-        if running(uuid):
+        if running(uuid) and _network == network:
             return
-        _end("another card was asked for")
+        _end("another card or network was asked for")
+        _network = network
         try:
             started = subprocess.Popen(  # noqa: S603 - a command this module built
                 _command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 env=_environment(uuid), cwd=str(_script().parent.parent), bufsize=0, close_fds=True)
-            _process, _uuid, _held = started, uuid, STARTING
+            _process, _uuid, _held = started, uuid, STARTING[network]
             # A picture of 50 MB in pieces the size of a pipe's would be joined again at each.
             _answers = io.BufferedReader(started.stdout, 1 << 20)
             spatial._die_with_us(started)
             threading.Thread(target=_drain, args=(started,), name="mc-seedvr2-stderr", daemon=True).start()
-            reply, _body = _ask({"op": "start", "transformer": transformer, "autoencoder": autoencoder,
+            reply, _body = _ask({"op": "start", "network": network, "files": list(files),
                                  "device": device, "parent_pid": os.getpid()}, b"", START_TIMEOUT)
             if _hex(reply.get("uuid")) and _hex(reply.get("uuid")) != _hex(uuid):
-                raise Failed("SeedVR2 came up on another card.")
+                raise Failed(f"{label()} came up on another card.")
         except Exception as error:
             _end("it did not start")
             if isinstance(error, Failed):
                 raise
-            raise Failed(f"SeedVR2 could not be started ({type(error).__name__}).") from error
+            raise Failed(f"{label()} could not be started ({type(error).__name__}).") from error
         _hook()
 
 
 def picture(given, size, tick=None):
     """``given``'s pixels (height by width by 3) as a picture of ``size`` (width, height).
     ``tick(done, steps)`` is called as it goes; True from it stops (:class:`Stopped`)."""
-    global _working
-
     import numpy
 
     height, width = given.shape[:2]
     header = {"op": "picture", "width": width, "height": height, "across": int(size[0]), "down": int(size[1])}
+    body = _worked(header, given.tobytes(), tick)
+    if len(body) != size[0] * size[1] * 3:
+        raise Failed("SeedVR2 answered with a picture of the wrong size.")
+    return numpy.frombuffer(body, numpy.uint8).reshape(size[1], size[0], 3)
+
+
+def outline(given, boxes, tick=None):
+    """How sure SAM2 is, over 0 inside, that each of 256 by 256 places over the whole of ``given``
+    (as :func:`picture`'s) is in what ``boxes`` (pixels: left, top, right, bottom) hold."""
+    import numpy
+
+    height, width = given.shape[:2]
+    body = _worked({"op": "outline", "width": width, "height": height,
+                    "boxes": [[float(side) for side in box] for box in boxes]}, given.tobytes(), tick)
+    side = round((len(body) / 4) ** 0.5)
+    found = numpy.frombuffer(body, numpy.float32) if body and side * side * 4 == len(body) else None
+    if found is None or not numpy.isfinite(found).all():
+        raise Failed("SAM2's answer was no outline.")
+    return found.reshape(side, side)
+
+
+def _worked(header: dict, payload: bytes, tick) -> bytes:
+    """What the process makes of one request, asked after each step whether to go on."""
+    global _working
+
     with _lock:
         _working = True
         try:
-            reply, body = _ask(header, given.tobytes(), STEP_TIMEOUT)
+            reply, body = _ask(header, payload, STEP_TIMEOUT)
             while not reply.get("made"):
                 if reply.get("stopped"):
                     raise Stopped()
@@ -113,9 +146,7 @@ def picture(given, size, tick=None):
                 reply, body = _ask({"op": "stop" if stop else "on"}, b"", STEP_TIMEOUT)
         finally:
             _working = False
-    if len(body) != size[0] * size[1] * 3:
-        raise Failed("SeedVR2 answered with a picture of the wrong size.")
-    return numpy.frombuffer(body, numpy.uint8).reshape(size[1], size[0], 3)
+    return body
 
 
 def running(uuid: str = "") -> bool:
@@ -140,7 +171,7 @@ def _ask(header: dict, payload: bytes, timeout: float):
     with _lock:
         started, answers, answer = _process, _answers, {}
         if started is None or started.poll() is not None:
-            raise Failed("SeedVR2's process has ended.")
+            raise Failed(f"{label()}'s process has ended.")
 
         def run():
             try:
@@ -155,13 +186,13 @@ def _ask(header: dict, payload: bytes, timeout: float):
         found = answer.get("found")
         if thread.is_alive() or found is None:
             _end("it stopped answering")
-            raise Failed("SeedVR2's process stopped answering.")
+            raise Failed(f"{label()}'s process stopped answering.")
         reply, body = found
         if not reply.get("ok"):
             said = str(reply.get("error") or "")
             if "outofmemory" in said.lower().replace(" ", ""):
                 raise Failed("The card ran out of memory.")
-            raise Failed(spatial._without_paths(said) or "SeedVR2 could not do that.")
+            raise Failed(spatial._without_paths(said) or f"{label()} could not do that.")
         if reply.get("held"):
             _held = int(reply["held"])
         return reply, body
@@ -172,7 +203,7 @@ def stop(why: str = "it was asked to stop") -> None:
         with _lock:
             _end(why)
     except Exception:
-        logger.debug("Model Chain: SeedVR2's process could not be ended cleanly", exc_info=True)
+        logger.debug("Model Chain: %s's process could not be ended cleanly", label(), exc_info=True)
 
 
 def _end(why: str) -> None:
@@ -190,7 +221,7 @@ def _end(why: str) -> None:
             started.kill()
             started.wait(timeout=STOP_TIMEOUT)
         except Exception:
-            logger.warning("Model Chain: SeedVR2's process could not be ended")
+            logger.warning("Model Chain: %s's process could not be ended", label())
     # Only now: until it has gone, the card is still short of what it held.
     _process, _uuid, _held = None, "", 0
     for stream in (started.stdout, started.stderr):
@@ -198,7 +229,7 @@ def _end(why: str) -> None:
             stream.close()
         except Exception:
             pass
-    logger.info("Model Chain: SeedVR2 left the graphics card: %s", why)
+    logger.info("Model Chain: %s left the graphics card: %s", label(), why)
 
 
 def _drain(started) -> None:

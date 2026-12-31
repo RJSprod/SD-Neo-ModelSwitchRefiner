@@ -1,11 +1,16 @@
-"""Every SeedVR2 request in one line, each on an NVIDIA card that has finished what it was doing.
+"""Every SeedVR2 and SAM2 request in one line, each on an NVIDIA card that has finished what it was
+doing.
 
 Asked for on 2026-12-29, when SeedVR2 took WinkyUpscaler 2's place: "make seedVR2 nvidia gpu only, no
 fall back to intel arc or cpu ... if processors are busy, than we wait! It should simply delay what
 ever we are doing and complete when a GPU frees up", and "Build with unloading".
 
-* **The line** (:func:`run`). ``@upscale`` and MOSS Ref Fast's sharpening come here and nowhere else.
-  One runs at a time, in the order asked, a reference a generation is waiting for first.
+SAM2, which outlines for ``@mask`` (:mod:`mc_sam2`), stands in the same line by the same rules since
+2026-12-31: "Can we run the same rules as seedvr2 where I can choose and have fall back?" What is each
+one's own is its :class:`Work`.
+
+* **The line** (:func:`run`). ``@upscale``, MOSS Ref Fast's sharpening and ``@mask`` come here and
+  nowhere else. One runs at a time, in the order asked, a reference a generation is waiting for first.
 * **The card.** The NVIDIA cards, the one with the most memory first, from the one chosen in Settings
   down: never one above it. One that is working (:func:`busy_on`) is waited for. Of those that are
   not, the first with room takes it; when none has room, the first is made room on. When all are
@@ -17,7 +22,8 @@ ever we are doing and complete when a GPU frees up", and "Build with unloading".
 * **One that fails**, or cannot be cleared, hands its picture to the next card it may use. When there
   is none, :func:`run` raises: waiting would mend nothing.
 
-It holds about 6 GB at most, whatever the picture's size (docs/31 §15).
+SeedVR2 holds about 6 GB at most, whatever the picture's size (docs/31 §15), and SAM2 about 2
+(docs/28 §132.5).
 """
 
 from __future__ import annotations
@@ -34,14 +40,20 @@ logger = logging.getLogger("model_chain")
 
 SECTION = ("model_chain_upscale", "Model Chain: Upscale")
 OPT_DEVICE = "model_chain_upscale_device"
+OPT_OUTLINES = "model_chain_mask_device"
 AUTOMATIC = "Automatic"
+PROCESSOR = "Processor"
+"""SAM2's alone, and only where it is chosen: nothing falls to it."""
 GONE = ("Intel Arc", "Processor")
 """Choices of WinkyUpscaler 2's that SeedVR2 has not: a saved one is Automatic."""
-GUEST, LABEL = "seedvr2", "SeedVR2"
+GUEST = "seedvr2"
+"""The one process of both, as :mod:`mc_turns` knows it."""
 
 GB = 1024 ** 3
 NEED = 6 * GB
 """The weights and the driver's share, 3.1 GB, and at most 2.6 more while it works (16 megapixels)."""
+NEED_OUTLINES = 5 * GB // 2
+"""0.8 GB of weights, 0.5 while it works and the driver's share, with room to spare."""
 NEED_RAM = 2 * GB
 
 WORKING_PERCENT = 40
@@ -65,6 +77,25 @@ class Place:
     free: int = 0
 
 
+@dataclass(frozen=True)
+class Work:
+    """What is each network's own. ``instead`` ends the sentence that no card was found."""
+    network: str
+    option: str
+    need: int
+    doing: str
+    instead: str = ""
+
+    @property
+    def label(self) -> str:
+        return runtime.LABELS[self.network]
+
+
+UPSCALE = Work(runtime.UPSCALER, OPT_DEVICE, NEED, "Upscaling")
+OUTLINE = Work(runtime.OUTLINER, OPT_OUTLINES, NEED_OUTLINES, "Tracing its outline",
+               " Settings, Model Chain: Upscale can put it on the processor.")
+
+
 # --------------------------------------------------------------------- the setting --
 
 
@@ -81,15 +112,19 @@ def settings(shared) -> dict:
         "For @upscale and MOSS Ref Fast's sharpening, one picture at a time, on an NVIDIA card. Automatic takes the "
         "card with the most memory, or another that is free sooner. A card chosen by name is waited for; one with "
         "less memory may be used instead, never one above it. A working card finishes first, and idle models are "
-        "unloaded when there is no room beside them. Set it before the next picture; nothing needs a restart")}
+        "unloaded when there is no room beside them. Set it before the next picture; nothing needs a restart"),
+            OPT_OUTLINES: shared.OptionInfo(
+        AUTOMATIC, "Run SAM2 on", gr.Dropdown, lambda: {"choices": names(OUTLINE)}).info(
+        "For @mask, by the same rules and in the same line. Processor waits for no card and takes some seconds; it "
+        "is used only when it is chosen here")}
 
 
-def chosen() -> str:
+def chosen(work: Work = UPSCALE) -> str:
     try:
         from modules import shared
 
-        found = str(getattr(shared.opts, OPT_DEVICE, "") or AUTOMATIC)
-        return AUTOMATIC if found in GONE else found
+        found = str(getattr(shared.opts, work.option, "") or AUTOMATIC)
+        return AUTOMATIC if work is UPSCALE and found in GONE else found
     except Exception:
         return AUTOMATIC
 
@@ -113,22 +148,22 @@ def cards() -> list:
     return found
 
 
-def names() -> list:
+def names(work: Work = UPSCALE) -> list:
     """What Settings offers. One saved for a card that is not there now stays in the list."""
-    found = [AUTOMATIC, *(place.name for place in cards())]
-    return found if chosen() in found else [*found, chosen()]
+    found = [AUTOMATIC, *(place.name for place in cards()), *([PROCESSOR] if work is OUTLINE else [])]
+    return found if chosen(work) in found else [*found, chosen(work)]
 
 
-def allowed() -> list:
+def allowed(work: Work = UPSCALE) -> list:
     """The cards a picture may go to, the one it would rather have first."""
-    found, wanted = cards(), chosen()
+    found, wanted = cards(), chosen(work)
     if not found:
-        raise Failed("SeedVR2 needs an NVIDIA graphics card, and none was found.")
+        raise Failed(f"{work.label} needs an NVIDIA graphics card, and none was found.{work.instead}")
     if wanted == AUTOMATIC:
         return found
     at = next((at for at, place in enumerate(found) if place.name == wanted), None)
     if at is None:
-        raise Failed("The graphics card chosen for SeedVR2 under Settings, Model Chain: Upscale was not found.")
+        raise Failed(f"The graphics card chosen for {work.label} under Settings, Model Chain: Upscale was not found.")
     return found[at:]
 
 
@@ -199,19 +234,20 @@ def busy_on(place: Place, first: bool = False) -> str:
     return ""
 
 
-def _roomy(place: Place) -> bool:
+def _roomy(place: Place, need: int = NEED) -> bool:
     """Whether ``place`` has room beside everything on it."""
     import mc_broker
     import mc_turns
 
     free = place.free - mc_broker.unseen_vram_bytes(card=place.index) + runtime.held_bytes(place.uuid)
-    return free >= NEED + mc_turns.VRAM_MARGIN_BYTES
+    return free >= need + mc_turns.VRAM_MARGIN_BYTES
 
 
 class Guest:
-    """SeedVR2's process as :mod:`mc_turns` sees it."""
+    """The process as :mod:`mc_turns` sees it. ``label``: whose request stands first, which is what
+    a picture or a reply that waits for it names."""
 
-    label = LABEL
+    label = "SeedVR2"
 
     def resident_bytes(self, card_uuid: str) -> int:
         return runtime.held_bytes(card_uuid)
@@ -239,7 +275,7 @@ _now_on = None
 
 
 def on_card(card) -> bool:
-    """Whether a picture is being upscaled on the physical card ``card`` this moment."""
+    """Whether a picture is being worked on on the physical card ``card`` this moment."""
     return _now_on == card and card is not None
 
 
@@ -272,20 +308,42 @@ def run(picture, size, tick=None, *, first=False, say=None):
     """``picture`` (RGB) as one of ``size`` (width, height), however long it takes a card to come free
     (the module's **The line**). ``tick(done, steps)`` is asked all the while, and True from it stops
     (:class:`Stopped`); ``say(words)`` is told what it is doing."""
+    def made(place):
+        return _made(place, picture, size, tick or _on)
+
+    def told(made, seconds, place):
+        logger.info("Model Chain: SeedVR2 made a picture of %dx%d into %dx%d in %.1f s on the %s",
+                    *picture.size, *made.size, seconds, place.name)
+
+    return take(UPSCALE, made, told, tick, first=first, say=say)
+
+
+def _on(done, steps) -> bool:
+    return False
+
+
+def take(work: Work, make, told, tick=None, *, first=False, say=None):
+    """``make(place)`` on the card ``work`` is given in the line, and ``told(made, seconds, place)``
+    for the log. ``tick``, ``first`` and ``say`` are :func:`run`'s."""
+    global _now_on
+
     ticket, tried = object(), {}
     say = say or (lambda words: None)
-    tick = tick or (lambda done, steps: False)
+    tick = tick or _on
     _join(ticket, first)
     try:
         while True:
-            place, turn = _card(ticket, first, tried, tick, say)
+            place, turn = _card(work, ticket, first, tried, tick, say)
             kept = False
             try:
                 began = time.perf_counter()
-                say(f"Upscaling on the {place.name}")
-                made = _made(place, picture, size, tick)
-                logger.info("Model Chain: SeedVR2 made a picture of %dx%d into %dx%d in %.1f s on the %s",
-                            *picture.size, *made.size, time.perf_counter() - began, place.name)
+                say(f"{work.doing} on the {place.name}")
+                _now_on = place.index
+                try:
+                    made = make(place)
+                finally:
+                    _now_on = None
+                told(made, time.perf_counter() - began, place)
                 kept = True
                 return made
             except Stopped:
@@ -293,7 +351,7 @@ def run(picture, size, tick=None, *, first=False, say=None):
             except Exception as error:
                 said = str(error) if isinstance(error, Failed) else type(error).__name__
                 tried[place.uuid] = said
-                logger.warning("Model Chain: SeedVR2 could not run on the %s (%s)", place.name, said)
+                logger.warning("Model Chain: %s could not run on the %s (%s)", work.label, place.name, said)
                 _leave(ticket)
                 _join(ticket, first, again=True)
             finally:
@@ -317,7 +375,7 @@ def _let_go() -> None:
             return
     for each in mc_turns.snapshot():
         if each["warm"] == GUEST:
-            mc_turns.end_warm(mc_turns._state(each["uuid"]), "nothing more to upscale")
+            mc_turns.end_warm(mc_turns._state(each["uuid"]), "no more pictures are waiting")
 
 
 def _gone(turn) -> None:
@@ -329,7 +387,7 @@ def _gone(turn) -> None:
         time.sleep(0.05)
 
 
-def _card(ticket, first: bool, tried: dict, tick, say) -> tuple:
+def _card(work: Work, ticket, first: bool, tried: dict, tick, say) -> tuple:
     """The card this request runs on, and its turn there, granted.
 
     One that is idle is asked for alone. When none is, it stands in line on every one it may use
@@ -345,15 +403,16 @@ def _card(ticket, first: bool, tried: dict, tick, say) -> tuple:
         nonlocal said
         if words != said:
             said = words
-            logger.info("Model Chain: SeedVR2: %s", words)
+            logger.info("Model Chain: %s: %s", work.label, words)
             say(words)
         if tick(0, 1):
             raise Stopped()
 
     def ask(place: Place, why: str = "") -> None:
+        _guest.label = work.label
         mc_turns.register_guest(GUEST, _guest)
         asked[place.uuid] = (place, why, mc_turns.request(
-            GUEST, place.uuid, need_vram=NEED, need_ram=NEED_RAM, label=LABEL, gentle=True,
+            GUEST, place.uuid, need_vram=work.need, need_ram=NEED_RAM, label=work.label, gentle=True,
             inside_job=first and is_forges(place)))
 
     def drop(but: str = "") -> None:
@@ -392,7 +451,7 @@ def _card(ticket, first: bool, tried: dict, tick, say) -> tuple:
             elif time.monotonic() - looked >= (LOOK_SECONDS if asked else WAIT_SECONDS):
                 looked = time.monotonic()
                 try:
-                    known = allowed()
+                    known = allowed(work)
                 except Failed:
                     if not known:
                         raise
@@ -406,7 +465,7 @@ def _card(ticket, first: bool, tried: dict, tick, say) -> tuple:
                         why = _why_busy(place, first)
                         (busy if why else idle).append((place, why))
                 if idle:
-                    ask(next((place for place, _why in idle if _roomy(place)), idle[0][0]))
+                    ask(next((place for place, _why in idle if _roomy(place, work.need)), idle[0][0]))
                 else:
                     for place, why in busy:
                         if why != ELSEWHERE:
@@ -431,24 +490,18 @@ def _why_busy(place: Place, first: bool) -> str:
 
 
 def _made(place: Place, picture, size, tick):
-    global _now_on
-
     import numpy
     from PIL import Image
 
     import mc_moss_ref_upscale as upscale
 
-    _now_on = place.index
-    try:
-        runtime.start(place.uuid, upscale.path(upscale.TRANSFORMER), upscale.path(upscale.AUTOENCODER))
-        if tick(0, 1):
-            raise Stopped()
-        made = Image.fromarray(runtime.picture(numpy.asarray(picture, dtype=numpy.uint8), size, tick))
-        if not alike(picture, made):
-            raise Failed("Its answer was not the picture it was given.")
-        return made
-    finally:
-        _now_on = None
+    runtime.start(place.uuid, upscale.path(upscale.TRANSFORMER), upscale.path(upscale.AUTOENCODER))
+    if tick(0, 1):
+        raise Stopped()
+    made = Image.fromarray(runtime.picture(numpy.asarray(picture, dtype=numpy.uint8), size, tick))
+    if not alike(picture, made):
+        raise Failed("Its answer was not the picture it was given.")
+    return made
 
 
 def alike(picture, made) -> bool:
