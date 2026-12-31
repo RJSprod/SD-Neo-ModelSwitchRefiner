@@ -159,7 +159,7 @@ which: the same name in another log is another tag, and a short name cannot be
 looked up from its tag."""
 
 NOT_MACROS = ("image", "video", "output", "step", "media", "wildcard", "object", "forge", "upscale",
-              "edit", "mask", "macro-")
+              "edit", "mask", "concatenate", "macro-")
 """First parts of an ``@`` name that are no macro's: the conversation's pictures and
 videos, the wildcards, the objects, ``@forge.lora`` -- and a tag already given."""
 
@@ -177,7 +177,7 @@ def macro_tag(name) -> str:
         return ""
     if text.startswith("object.info"):
         return "object.info"
-    if text in ("upscale", "edit", "mask"):
+    if text in ("upscale", "edit", "mask", "concatenate"):
         # Conversation+'s own tool (mc_plus_tools), no macro of anybody's.
         return text
     digest = hashlib.blake2b(text.encode("utf-8"), key=_SALT, digest_size=2).hexdigest()

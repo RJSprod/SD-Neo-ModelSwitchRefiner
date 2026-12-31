@@ -1,5 +1,5 @@
-"""A message of ``@edit`` and ``@mask``, and of ``@upscale`` and macros beside them, read as the
-calls it asks for, first to last.
+"""A message of ``@edit``, ``@mask``, ``@concatenate`` and an ``@upscale`` to a size, and of macros
+beside them, read as the calls it asks for, first to last.
 
 "@edit.scale 50% @edit.noise 10% @upscale.image2" and "@edit.crop to the face, then @krea.edit make
 her smile" say everything there is to know: what to do, in which order, to which picture. So the
@@ -11,6 +11,11 @@ guide when its turn comes (``mc_plus_jobs._refine``).
   the newest here. Several attached go through one by one, and a macro after them is given them all.
 * **A run of @edit steps is one call**, one card and one picture.
 * **@mask the jacket** beside a macro or an edit is what that keeps to; alone it is a mask for later.
+* **@concatenate** takes every picture made before it in the message and not used since, in order, and
+  those named beside it. Cutouts one after another are each of the picture they began with, not of
+  one another, so "@mask.crop.fit the lamp, @mask.crop.fit the chair, then @concatenate" is a sheet.
+* **A picture named between a tool and its words** is as one named after them: "@edit.scale @image.3
+  to 0.5mp".
 * **Anything not wholly read** -- a bit brighter, a question beside it -- is the model's to answer,
   with the tools' guides (:func:`read` is None).
 
@@ -21,11 +26,12 @@ from __future__ import annotations
 
 import re
 
+import mc_plus_concatenate as sheets
 import mc_plus_edit as edits
 import mc_plus_mask as masks
 import mc_plus_tools as tools
 
-AT = re.compile(r"(?<![\w@./-])@(edit|mask)(?:\.([a-z0-9]+))?(?:\.([a-z]+))?(?![\w-])", re.IGNORECASE)
+AT = re.compile(r"(?<![\w@./-])@(edit|mask|concatenate)(?:\.([a-z0-9]+))?(?:\.([a-z]+))?(?![\w-])", re.IGNORECASE)
 MOST_CALLS = 24
 
 # Words that join one step to the next and say nothing more.
@@ -43,6 +49,11 @@ _AND_DO = re.compile(r"\b(?:make|change|turn|recolou?r|replace|remove|swap)\b|\b
 # A macro's words that go on in the mask's: "make @mask the jacket red leather".
 _UNSAID = re.compile(r"(?:^\W*|\b(?:the|a|an|his|its|their|my|of|on|in|with|to|for|from|and|or|make|turn|change|give|"
                      r"put|paint|replace|remove|recolou?r|colou?r|only|just)\s*)$", re.IGNORECASE)
+# The room round a crop that fits: "20px the girl", "the girl with a 20px margin".
+_MARGIN = re.compile(r"^\s*(?:with\s+)?(\d{1,4})\s*(?:px|pixels?)\b(?:\s+(?:of\s+)?(?:margin|border|room|space|padding))?|"
+                     r"\s*,?\s*\b(?:with|and)?\s*(?:an?\s+)?(\d{1,4})\s*(?:px|pixels?)(?:\s+(?:of\s+)?(?:margin|border|"
+                     r"(?:white\s+)?(?:room|space)|padding))?(?:\s+(?:around|round)(?:\s+(?:it|them|her|him))?)?\s*$",
+                     re.IGNORECASE)
 _LEFT_OVER = re.compile(r"\s+(?:on|in|from|of|at)$", re.IGNORECASE)
 _TRAILING = re.compile(r"(?:[\s,;:.→>-]|\b(?:and|then|next|now|please)\b)+$", re.IGNORECASE)
 
@@ -52,12 +63,15 @@ class ChainRefused(ValueError):
 
 
 def names_in(text) -> bool:
-    """Whether a message names ``@edit`` or ``@mask``."""
-    return AT.search(str(text or "")) is not None
+    """Whether a message names ``@edit``, ``@mask`` or ``@concatenate``, or ``@upscale`` with a size."""
+    import mc_plus_upscale
+
+    text = str(text or "")
+    return AT.search(text) is not None or mc_plus_upscale.names_in(text) and bool(mc_plus_upscale.sized(text))
 
 
 def named(text) -> list:
-    """Which of the two a message names."""
+    """Which of :data:`mc_plus_tools.WORDED` a message names."""
     found = {match[1].lower() for match in AT.finditer(str(text or ""))}
     return [name for name in tools.WORDED if name in found]
 
@@ -78,10 +92,10 @@ def _pieces(text: str, resolve) -> list | None:
         end = match.end() - (len(name) - len(name.rstrip(".")))
         name = name.rstrip(".")
         first = name.split(".", 1)[0]
-        if first in ("edit", "mask"):
+        if first in tools.WORDED:
             found = AT.match(text, match.start())
             if found is None or found.end() != end:
-                raise ChainRefused((edits.NO_TOOL if first == "edit" else masks.NO_TOOL)
+                raise ChainRefused({"edit": edits, "mask": masks, "concatenate": sheets}[first].NO_TOOL
                                    .format(name=name.split(".", 1)[1][:40]))
             this = (first, (found[2] or "").lower(), (found[3] or "").lower())
         elif first == "upscale":
@@ -101,6 +115,21 @@ def _pieces(text: str, resolve) -> list | None:
         pieces.append((*held, text[at:match.start()]))
         held, at = (this[0], this[1:] if len(this) > 2 else this[1]), end
     pieces.append((*held, text[at:]))
+    return _names_last(pieces)
+
+
+def _names_last(pieces: list) -> list:
+    """The words after a tool's pictures given to the tool, where it has none of its own."""
+    for place, (kind, value, words) in enumerate(pieces):
+        if kind not in ("edit", "mask", "upscale", "concatenate") or not _joins(words):
+            continue
+        after = place + 1
+        while after < len(pieces) and pieces[after][0] == "image":
+            after += 1
+        said = "".join(piece[2] for piece in pieces[place + 1:after])
+        if after > place + 1 and not _joins(said) and not (kind == "mask" and value[0].isdigit()):
+            pieces[place] = (kind, value, words + said)
+            pieces[place + 1:after] = [(*piece[:2], " ") for piece in pieces[place + 1:after]]
     return pieces
 
 
@@ -124,6 +153,8 @@ def _edit_steps(name: str, way: str, words: str) -> tuple:
 def _units(pieces: list) -> list | None:
     """What the message asks for, each as one thing to run, with the pictures and the mask written
     beside it; None where some of it is not exact."""
+    import mc_plus_upscale
+
     lead = pieces[0][2]
     if not _joins(lead):
         return None
@@ -146,9 +177,21 @@ def _units(pieces: list) -> list | None:
                 return None
             units.append({"kind": "edit", "steps": steps, "pictures": [], "mask": None})
         elif kind == "upscale":
+            size = ""
             if not _joins(words) and not _WHY.match(words):
+                step, rest = mc_plus_upscale.size_in(words)
+                if step is None or not (_joins(rest) or _WHY.match(rest)):
+                    return None
+                size = mc_plus_upscale.size_said(step)
+            units.append({"kind": "upscale", "size": size, "pictures": [f"@image.{value}"] if value else [], "mask": None})
+        elif kind == "concatenate":
+            ways = [way for way in value if way]
+            options, rest = sheets.read(words, ways)
+            if options is None:
+                raise ChainRefused(sheets.NO_TOOL.format(name=".".join(ways)[:40]))
+            if not (_joins(rest) or _WHY.match(rest)):
                 return None
-            units.append({"kind": "upscale", "pictures": [f"@image.{value}"] if value else [], "mask": None})
+            units.append({"kind": "concatenate", "words": sheets.said(options), "pictures": [], "mask": None})
         elif kind == "macro":
             units.append({"kind": "macro", "record": value, "words": words, "pictures": [], "mask": None})
         elif value[0].isdigit():
@@ -166,7 +209,7 @@ def _units(pieces: list) -> list | None:
             if not _joins(rest):
                 return None
         else:
-            made = _mask_unit(value[0], words, held)
+            made = _mask_unit(value[0], value[1], words, held)
             if made is None or (held is not None and held["kind"] == "macro" and not value[0]
                                 and held["words"].strip() and _UNSAID.search(held["words"])):
                 return None
@@ -182,11 +225,11 @@ def _units(pieces: list) -> list | None:
     return _joined(_masked(units), pictures)
 
 
-def _mask_unit(name: str, words: str, held) -> tuple | None:
+def _mask_unit(name: str, way: str, words: str, held) -> tuple | None:
     """``(unit, rest)`` of one ``@mask`` or ``@mask.NAME``; the unit is None where it is done to
     the mask just before it."""
-    if name and name not in masks.OPTIONS:
-        raise ChainRefused(masks.NO_TOOL.format(name=name[:40]))
+    if name and name not in masks.OPTIONS or way and (way != "fit" or name not in ("crop", "cutout")):
+        raise ChainRefused(masks.NO_TOOL.format(name=".".join(part for part in (name, way) if part)[:40]))
     end = _THING_END.search(words)
     said, rest = (words[:end.start()], words[end.start():]) if end else (words, "")
     done = []
@@ -196,11 +239,22 @@ def _mask_unit(name: str, words: str, held) -> tuple | None:
         said = said[amount.end():]
     elif name == "invert":
         done = [masks.option("invert")]
-    elif name == "cutout":
+    elif name in ("cutout", "crop"):
+        fitted, room = name == "crop" or way == "fit", ""
+
+        def room_round(said, room) -> tuple:
+            margin = _MARGIN.search(_TRAILING.sub("", said)) if fitted and not room else None
+            return (said[:margin.start()] + " " + said[margin.end():], f" {margin[1] or margin[2]}px") if margin else (
+                said, room)
+
+        if fitted:
+            # "@mask.crop to fit the girl on black with 20px round it"
+            said = re.sub(r"^\s*(?:to\s+)?fit\b(?=\s*\S)(?:\s+to\b)?", "", said, flags=re.IGNORECASE)
+        said, room = room_round(said, room)
         ground = re.search(r"\s*\b(?:on|with|in)?\s*(?:a\s+)?\b(white|transparent|black|gray|grey)\b(?:\s+background)?\s*$",
                            _TRAILING.sub("", said), re.IGNORECASE)
-        done = [masks.option(f"cutout {ground[1] if ground else 'white'}")]
-        said = said[:ground.start()] if ground else said
+        said, room = room_round(said[:ground.start()] if ground else said, room)
+        done = [masks.option(f"{'crop fit' if fitted else 'cutout'} {ground[1] if ground else 'white'}{room}")]
     said = _TRAILING.sub("", said)
     if _AND_DO.search(said):
         return None
@@ -291,7 +345,11 @@ def _joined(units: list, pictures: list) -> list:
     return made
 
 
-def _written(units: list, attached: list, newest: str, mask_of) -> list:
+def _cuts(unit) -> bool:
+    return unit["kind"] == "mask" and any(one["do"] == "cutout" for one in unit["done"])
+
+
+def _written(units: list, attached: list, newest: str, mask_of, row=()) -> list:
     """The calls, as a reply writes them: each on the picture the one before made."""
     import mc_plus
     import mc_plus_macros
@@ -328,7 +386,14 @@ def _written(units: list, attached: list, newest: str, mask_of) -> list:
             return call("mask", words, picture=picture, mask=f"@mask.{unit['base']}")
         return call("mask", words, picture=picture)
 
-    said = list(dict.fromkeys(ref for unit in units for ref in pictures_of(unit)))
+    said = list(dict.fromkeys(ref for place, unit in enumerate(units) for ref in pictures_of(unit)
+                              if not place or unit["kind"] != "concatenate"))
+    # Named beside a sheet that something is made for first: the sheet's, not what that is made of,
+    # unless it is the only one there is.
+    beside = [ref for unit in units[1:] if unit["kind"] == "concatenate" for ref in unit["pictures"] if ref not in said]
+    if beside and not said and all(ref in beside for ref in attached):
+        said = beside[:1] if len(beside) == 1 else []
+    attached = [ref for ref in attached if ref not in beside]
     if len(said) == 1 and not attached and units[0]["kind"] != "macro" and any(
             said[0] in unit["pictures"] for unit in units) and all(
             unit["kind"] == "macro" for unit in units if said[0] in unit["pictures"]):
@@ -338,9 +403,20 @@ def _written(units: list, attached: list, newest: str, mask_of) -> list:
     # One picture named anywhere is the one it all begins with, "@upscale.image2" at the end too.
     several = len(set(said) | set(attached)) > 1
     now = [ref for ref in attached if ref not in said] or attached if several else said or attached
-    began = False
+    began, loose, before, cut_from = False, [], None, []
     for unit in units:
         own = pictures_of(unit) if several else []
+        if unit["kind"] == "concatenate":
+            given = list(dict.fromkeys((loose or now if began else [ref for ref in attached if ref not in unit["pictures"]])
+                                       + unit["pictures"]))
+            if len(given) < 2 and not began and not given and len(row) > 1:
+                given = [str(ref) for ref in row]
+            if len(given) < 2:
+                # Which pictures it is for is not said.
+                return []
+            now = loose = [call("concatenate", unit["words"], picture=" ".join(given))]
+            began, before = True, unit
+            continue
         if unit["kind"] == "macro":
             record, inputs = unit["record"], {}
             given = list(dict.fromkeys((now if began or not own else []) + own))
@@ -359,8 +435,12 @@ def _written(units: list, attached: list, newest: str, mask_of) -> list:
             fixed = record["prompt"]["mode"] == mc_plus_macros.FIXED
             words = " ".join(_TRAILING.sub("", unit["words"]).split()).lstrip(" ,:;.-")
             now, began = [call(record["name"], "" if fixed else words, **inputs)], True
+            loose, before = [ref for ref in loose if ref not in given] + now, unit
             continue
-        now = own or now or ([newest] if newest else [])
+        # Cutouts one after another: each of what the first was given.
+        earlier = now if before is not None and _cuts(before) and _cuts(unit) else []
+        now = own or (cut_from if earlier else now) or ([newest] if newest else [])
+        cut_from = now
         if not now:
             raise ChainRefused(edits.NO_PICTURE)
         made = []
@@ -372,16 +452,19 @@ def _written(units: list, attached: list, newest: str, mask_of) -> list:
                 inputs = {"picture": picture, **mask_for(unit, picture)}
                 made.append(call("edit", edits.written(unit["steps"]), **inputs))
             else:
-                made.append(call("upscale", picture=picture))
-        now, began = made, True
+                made.append(call("upscale", unit["size"], picture=picture))
+        loose = [ref for ref in loose if ref not in now or ref in made] + [
+            ref for ref in made if ref.startswith("@step.") and ref not in loose]
+        now, began, before = earlier + made, True, unit
     return calls
 
 
-def read(text, attached=(), newest: str = "", mask_of=None, resolve=None) -> dict | None:
+def read(text, attached=(), newest: str = "", mask_of=None, resolve=None, row=()) -> dict | None:
     """What a message asks for, as ``{calls, macros}``: the calls as a reply writes them, and the
-    names of the macros among them. None for one that names neither tool, or says more than its
+    names of the macros among them. None for one that names none of the tools, or says more than its
     calls do. ``attached``: the pictures it carries or names in words; ``newest``: the newest of the
-    conversation; ``mask_of(number)``: the picture a mask is of. Raises :class:`ChainRefused`."""
+    conversation; ``mask_of(number)``: the picture a mask is of; ``row``: the pictures the last reply
+    made, which an ``@concatenate`` with none named joins. Raises :class:`ChainRefused`."""
     import mc_plus
 
     text = str(text or "")
@@ -391,7 +474,8 @@ def read(text, attached=(), newest: str = "", mask_of=None, resolve=None) -> dic
     units = _units(pieces) if pieces is not None else None
     if not units:
         return None
-    calls = _written(units, [str(ref) for ref in attached or ()], str(newest or ""), mask_of or (lambda number: ""))
+    calls = _written(units, [str(ref) for ref in attached or ()], str(newest or ""), mask_of or (lambda number: ""),
+                     list(row or ()))
     if not calls or len(calls) > MOST_CALLS:
         return None
     return {"calls": calls, "macros": [unit["record"]["name"] for unit in units if unit["kind"] == "macro"]}
@@ -402,6 +486,7 @@ def refusal(key, text, carries: bool = False) -> str:
     of, or SAM2 not downloaded. ``carries``: it brings a picture of its own."""
     if not names_in(text):
         return ""
+    import mc_moss_ref_upscale
     import mc_plus
     import mc_plus_jobs
     import mc_plus_upscale
@@ -419,10 +504,14 @@ def refusal(key, text, carries: bool = False) -> str:
         if not mc_plus.picture_record(key, int(number)):
             return mc_plus_upscale.NOT_HERE.format(number=int(number))
     try:
-        read(text, ["@image.1"] if carries else [], mc_plus_upscale.newest(key),
-             lambda number: (kept.get(number) or {}).get("of") or "")
+        found = read(text, ["@image.1"] if carries else [], mc_plus_upscale.newest(key),
+                     lambda number: (kept.get(number) or {}).get("of") or "")
     except ChainRefused as said:
         return str(said)
+    if found and not mc_moss_ref_upscale.ready() and any(
+            call["name"] == "concatenate" and sheets.upscales(call["prompt"])
+            for call in mc_plus.calls("\n".join(found["calls"]))):
+        return mc_plus_upscale.NOT_READY
     return ""
 
 

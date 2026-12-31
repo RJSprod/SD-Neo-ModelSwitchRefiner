@@ -58,7 +58,7 @@ sentence by the digest of its text, as its jobs are, which the page shows where 
 cards would be (:func:`keep_note`)."""
 
 RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object", "deepvision",
-            "token", "upscale", "inspect", "edit", "mask")
+            "token", "upscale", "inspect", "edit", "mask", "concatenate")
 """First parts that name no macro, being the conversation's own words: as
 :data:`mc_plus_macros.RESERVED`, which refuses them as names -- here so that a
 macro saved before one was reserved is never what ``@media`` names."""
@@ -1551,11 +1551,12 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         # the words of the message instead).
         own = drafted if drafted and not fixed else ""
         apart = _apart(each, refs) if mc_plus_macros.takes_pictures(record) else []
+        asked = "" if fixed else (own or words)
         if record["name"] == "upscale":
             apart = refs
+            asked = mc_plus_tools.words_of("upscale", words)
         for piece in ([{**inputs, "picture": ref} for ref in apart] or [inputs]):
-            text = text.rstrip() + "\n\n" + written(record["name"], "" if fixed else (own or words),
-                                                    piece, fixed)
+            text = text.rstrip() + "\n\n" + written(record["name"], asked, piece, not asked and fixed)
             added += 1
         called.add(record["name"])
         if own:
@@ -1695,7 +1696,8 @@ def _one_each(text: str, each, every, notes: list) -> str:
         if call["form"] == "open":
             continue
         record = resolve(call["name"], every)
-        if record is None or not mc_plus_macros.takes_pictures(record):
+        if record is None or not mc_plus_macros.takes_pictures(record) or record["name"] == "concatenate":
+            # @concatenate is one call for them all.
             continue
         inputs = dict(call.get("inputs") or {})
         named = picture_refs(inputs.get("picture") or "")
@@ -2987,9 +2989,9 @@ def decide(key, history, target_kind: str) -> dict:
         # @forge.lora.moss with no macro named asks for the MOSS-Image macro its LoRA went
         # to, as if it had named it: the thread's own model is what it overrides.
         objects_named = _macros_of_loras(key, last)
-    # @edit and @mask (mc_plus_chain): a message that says all there is to know is its calls,
+    # @edit, @mask and @concatenate (mc_plus_chain): a message that says all there is to know is its calls,
     # in its order, and the model is asked only for the prompts of the macros among them.
-    chained = _chained(key, last, picture, drawn)
+    chained = _chained(key, last, picture, drawn, (found["refer"].get("default") or {}).get("results") or ())
     if chained is not None:
         names = list(dict.fromkeys([record["name"] for record in mc_plus_tools.records()] + chained["macros"]))
         found.update(named=names, mentioned=[], canned="\n".join(chained["calls"]), chained=True)
@@ -3084,9 +3086,10 @@ def decide(key, history, target_kind: str) -> dict:
     return found
 
 
-def _chained(key, message, picture: str, drawn) -> dict | None:
-    """The calls a message of ``@edit`` and ``@mask`` is (:func:`mc_plus_chain.read`), or None for
-    the model to answer it. Never raises: what cannot go was said at Send."""
+def _chained(key, message, picture: str, drawn, row=()) -> dict | None:
+    """The calls a message of Conversation+'s own tools is (:func:`mc_plus_chain.read`), or None for
+    the model to answer it. ``row``: what the last reply made. Never raises: what cannot go was said
+    at Send."""
     import mc_plus_chain
 
     if not mc_plus_chain.names_in(getattr(message, "text", "")):
@@ -3101,7 +3104,7 @@ def _chained(key, message, picture: str, drawn) -> dict | None:
             text = mc_plus_loras.without(text)
         kept = mc_plus_jobs.masks(key)
         found = mc_plus_chain.read(text, picture_refs(picture), mc_plus_upscale.newest(key),
-                                   lambda number: (kept.get(number) or {}).get("of") or "")
+                                   lambda number: (kept.get(number) or {}).get("of") or "", row=row)
     except mc_plus_chain.ChainRefused:
         return None
     except Exception:

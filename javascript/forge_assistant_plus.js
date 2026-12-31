@@ -1325,7 +1325,7 @@
         const prefix = UPSCALE_WORD + ".";
         if (wanted.indexOf(prefix) !== 0) {
             return wanted && UPSCALE_WORD.indexOf(wanted) === 0
-                ? [{name: UPSCALE_WORD, kind: "tool", detail: "Make a picture larger and sharper; add . to pick one"}]
+                ? [{name: UPSCALE_WORD, kind: "tool", detail: "Make a picture larger and sharper, or to 4mp; add . to pick one"}]
                 : [];
         }
         const rest = wanted.slice(prefix.length).replace(/^image(?=\d)/, "image.").replace(/^(?=\d)/, "image.");
@@ -1333,12 +1333,19 @@
             .map((one) => ({name: prefix + one.name, kind: "tool", detail: "Make it larger \u00b7 " + one.detail}));
     }
 
-    // @edit and @mask (mc_plus_edit.py, mc_plus_mask.py): exact changes to a picture, and a
-    // part of one outlined for an edit or a macro to keep to.
+    // @edit, @mask and @concatenate (mc_plus_edit.py, mc_plus_mask.py, mc_plus_concatenate.py):
+    // exact changes to a picture, a part of one outlined for an edit or a macro to keep to or cut
+    // out, and several joined into one.
     const EDIT_WORD = "edit";
     const MASK_WORD = "mask";
+    const SHEET_WORD = "concatenate";
+    const SHEET_TOOLS = [
+        ["horizontal", "Join pictures side by side, at the first one's height"],
+        ["vertical", "Stack pictures, at the first one's width"],
+        ["upscale.horizontal", "Side by side, SeedVR2 making small ones larger"],
+        ["upscale.vertical", "Stacked, SeedVR2 making small ones larger"]];
     const EDIT_TOOLS = [
-        ["scale", "Smaller or larger: 50%, to 1024 wide, to 1mp"],
+        ["scale", "Smaller or larger: 50%, to 0.5mp, to 1024 wide"],
         ["crop", "Keep a part: to the face, 1:1, 10%, left half"],
         ["rotate", "Turn it: 90, 90 left, 5"],
         ["flip.horizontal", "Mirror it, left to right"],
@@ -1354,19 +1361,27 @@
         ["grayscale", "Take its colours away"]];
     const MASK_TOOLS = [
         ["", "Outline a part of a picture: the jacket"],
-        ["cutout", "Cut something out: the dog, on white or transparent"],
+        ["crop.fit", "Cut something out and crop to it: the dog, on white or transparent"],
+        ["cutout", "Cut something out, left where it was: the dog"],
         ["invert", "Everything but the mask: @mask.1"],
         ["grow", "Make a mask larger: 10 @mask.1"],
         ["shrink", "Make a mask smaller: 10 @mask.1"],
         ["soften", "Soften a mask's edge: 10 @mask.1"]];
 
-    /** The @ list's rows for @edit and @mask: the word to go on from, then its tools, and a
+    /** The @ list's rows for @edit, @mask and @concatenate: the word to go on from, then its tools, and a
      *  conversation's masks by number, newest first. */
     function editMatches(query, jobs) {
         const wanted = String(query || "").toLowerCase();
         if (!wanted) return [];
         if (EDIT_WORD.indexOf(wanted) === 0) {
             return [{name: EDIT_WORD + ".", kind: "tool-word", detail: "Scale, crop, blur, add noise and more, at once"}];
+        }
+        if (SHEET_WORD.indexOf(wanted) === 0) {
+            return [{name: SHEET_WORD + ".", kind: "tool-word", detail: "Join pictures into one, side by side or stacked"}];
+        }
+        if (wanted.indexOf(SHEET_WORD + ".") === 0) {
+            return SHEET_TOOLS.map(([tool, detail]) => ({name: SHEET_WORD + "." + tool, kind: "tool", detail: detail}))
+                .filter((row) => row.name.indexOf(wanted) === 0);
         }
         if (MASK_WORD.indexOf(wanted) !== 0 && wanted.indexOf(MASK_WORD + ".") !== 0) {
             return EDIT_TOOLS.map(([tool, detail]) => ({name: EDIT_WORD + "." + tool, kind: "tool", detail: detail}))
@@ -6055,7 +6070,8 @@
             // The prompt as Forge was given it: the macro's literals round the words, told apart.
             const literals = literalsOf(job);
             const words = make(doc, "details", "job-words");
-            words.appendChild(make(doc, "summary", "", ({edit: "Its steps", mask: "What it looked for"}[job.target]
+            words.appendChild(make(doc, "summary", "", ({edit: "Its steps", mask: "What it looked for", upscale: "Its size",
+                                                           concatenate: "How they stand"}[job.target]
                 || (job.fixed ? "Its fixed prompt" : "Its prompt"))
                 + (literals.positive || literals.negative ? ", with its literals" : "")));
             const shown = make(doc, "div", "job-words-text");
@@ -6156,8 +6172,9 @@
             // An upscale that is done would only come out the same again.
             if (job.target === UPSCALE_WORD) {
                 if (job.state !== "done") act("again", "Again", "Upscale it once more");
-            } else if (job.target === EDIT_WORD || job.target === MASK_WORD) {
-                act("again", "Again", job.target === EDIT_WORD ? "Do its steps once more" : "Look for it once more");
+            } else if (job.target === EDIT_WORD || job.target === MASK_WORD || job.target === SHEET_WORD) {
+                act("again", "Again", job.target === EDIT_WORD ? "Do its steps once more"
+                    : job.target === MASK_WORD ? "Look for it once more" : "Join them once more");
             } else act("again", "Again", "Run it once more with the prompt it ran and a new seed: the bar's "
                 + "Batch size of pictures");
             // A new prompt from the same place in the conversation, with a new seed
@@ -6332,6 +6349,13 @@
                            ready: () => viewOf(store, output.url, true).catch(() => null)});
         }
         if (job && index) frame.appendChild(this.saves(output, doc, job, index, video));
+        if (output.kind === "mask") {
+            // Said on it, or it is taken for another picture that was made.
+            const said = make(doc, "span", "job-mask", "Mask: " + word);
+            said.title = "What was outlined, the rest dark. It is no picture of its own: use it by its name, as in "
+                + "@edit.blur 30% outside " + word;
+            frame.appendChild(said);
+        }
         const tag = make(doc, "span", "job-attached", "Attached");
         tag.setAttribute("aria-hidden", "true");
         frame.appendChild(tag);
@@ -6713,6 +6737,7 @@
         if (job.target === UPSCALE_WORD) return "SeedVR2";
         if (job.target === EDIT_WORD) return "Quick edit";
         if (job.target === MASK_WORD) return "SAM2";
+        if (job.target === SHEET_WORD) return "Joined pictures";
         const macro = macroNamed(job.macro);
         const family = catalog.families[job.family] || "";
         const kind = (macro && macro.kind_label) || catalog.kinds[job.kind] || "";
@@ -10294,6 +10319,8 @@
         ".job-attached { display: none; position: absolute; left: 6px; bottom: 6px; padding: 2px 8px;",
         "  font-size: 0.75em; font-weight: 600; line-height: 1.3; color: #fff; border-radius: 999px;",
         "  background: var(--color-accent, #2563eb); pointer-events: none; }",
+        ".job-mask { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; font-size: 0.75em;",
+        "  font-weight: 600; line-height: 1.3; color: #fff; border-radius: 999px; background: rgba(0, 0, 0, 0.72); }",
         ".job-out.video .job-attached { bottom: " + (CONTROLS_STRIP_PX + 6) + "px; }",
         ".job-out.is-attached .job-attached { display: block; }",
         ".job-out.is-attached .job-frame { border-radius: 8px;",

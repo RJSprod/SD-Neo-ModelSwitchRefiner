@@ -46,7 +46,7 @@ ROOM = 0.12
 """The room left round what ``crop to the face`` finds, as a share of it."""
 
 UNREAD = ("The step \"{step}\" could not be read. The steps are " + ", ".join(TOOLS)
-          + ", such as scale 50%, crop 16:9, flip horizontal or brightness +10%.")
+          + ", such as scale 50%, scale to 0.5mp, crop 16:9, flip horizontal or brightness +10%.")
 NO_STEPS = "No step was written for it, such as scale 50%."
 NO_TOOL = "There is no @edit.{name}. There are " + ", ".join(f"@edit.{name}" for name in TOOLS) + "."
 NO_PICTURE = "There is no picture in this conversation to work on yet."
@@ -71,7 +71,7 @@ def record() -> dict:
 
 # --------------------------------------------------------------- the steps as words --
 
-_N = r"(\d{1,5}(?:\.\d{1,3})?)"
+_N = r"(\d{1,5}(?:\.\d{1,3})?|\.\d{1,3})"
 _LEAD = re.compile(r"^(?:\s|by\b|to\b|at\b|of\b|about\b|around\b|roughly\b|[=:])+", re.IGNORECASE)
 _WHERE = re.compile(r"^\s*,?\s*(?:only\s+|but\s+only\s+)?(inside|outside|within)\b(?:\s+of\b)?"
                     r"(?:\s+(?:it|the\s+mask)\b)?", re.IGNORECASE)
@@ -90,29 +90,46 @@ def _said(value) -> str:
     return f"{float(value):g}"
 
 
+_SIZE_LEAD = re.compile(
+    r"^(?:[\s,:=]|\b(?:at\s+most|at\s+max(?:imum)?|max(?:imum)?(?:\s+of)?|under|below|no\s+(?:more|larger|bigger)\s+than|"
+    r"it|this|that|the|picture|image|photo|up|down|to|by|at|of|about|around|roughly|a\s+(?:size|total|target)\s+of)\b)+",
+    re.IGNORECASE)
+_AT_MOST = re.compile(r"\b(?:at\s+most|max(?:imum)?|under|below|no\s+(?:more|larger|bigger)\s+than)\b", re.IGNORECASE)
+_UP_OR_DOWN = re.compile(r"\b(?:up|down)\b(?!\s+to\b)", re.IGNORECASE)
+
+
 def _scale(words: str):
-    plain = _LEAD.sub("", words)
-    for name, factor in (("half", 0.5), ("double", 2.0), ("twice", 2.0), ("a quarter", 0.25), ("quarter", 0.25)):
-        found = _match(name + r"(?:\s+(?:the\s+)?size)?", plain)
-        if found:
-            return {"factor": factor}, plain[found.end():]
+    """A size: a share of the picture's own, a side, or how many megapixels, as in *it to 0.5mp*."""
+    lead = _SIZE_LEAD.match(words)
+    said_first = lead[0] if lead else ""
+    plain = words[len(said_first):]
+    most = {"most": True} if _AT_MOST.search(said_first) else {}
     found = _match(_N + r"\s*x\s*" + _N + r"(?:\s*(?:px|pixels))?", plain)
     if found:
-        return {"wide": int(float(found[1])), "high": int(float(found[2]))}, plain[found.end():]
-    found = _match(r"(at\s+most\s+)?" + _N + r"\s*(?:mp|megapixels?)", re.sub(r"^(?:\s|by\b|to\b)+", "", words,
-                                                                               flags=re.IGNORECASE))
-    if found:
-        held = re.sub(r"^(?:\s|by\b|to\b)+", "", words, flags=re.IGNORECASE)
-        return {"megapixels": float(found[2]), "most": bool(found[1])}, held[found.end():]
+        return {"wide": int(float(found[1])), "high": int(float(found[2])), **most}, plain[found.end():]
+    found = _match(_N + r"\s*(k\s*(?:px|pixels?)|mpx?|mpix(?:els?)?|mega\s*-?\s*pix(?:els?)?|million\s+pixels?)"
+                   r"(?:\s+(?:in\s+)?(?:total|size))?", plain)
+    if found and float(found[1]) > 0:
+        amount = float(found[1]) / (1000 if found[2].lower().startswith("k") else 1)
+        return {"megapixels": amount, "most": bool(most)}, plain[found.end():]
     found = _match(_N + r"\s*(?:px|pixels)?\s*(wide|width|across|tall|high|height)", plain)
     if found:
         side = "wide" if found[2].lower() in ("wide", "width", "across") else "high"
-        return {side: int(float(found[1]))}, plain[found.end():]
-    found = _match(_N + r"\s*%", plain) or None
-    if found:
+        return {side: int(float(found[1])), **most}, plain[found.end():]
+    if most:
+        return None, words
+    for name, factor in (("half", 0.5), ("double", 2.0), ("twice", 2.0), ("a\\s+quarter", 0.25), ("quarter", 0.25)):
+        found = _match(name + r"(?:\s+(?:the|its)(?:\s+own)?(?:\s+size)?)?", plain)
+        if found:
+            return {"factor": factor}, plain[found.end():]
+    found = _match(_N + r"\s*%", plain)
+    if found and not _UP_OR_DOWN.search(said_first):
+        # "up 50%" and "down 30%" say how much more or less, not how much of it.
         return {"factor": float(found[1]) / 100}, plain[found.end():]
     found = _match(_N + r"\s*(?:x|times)", plain)
-    return ({"factor": float(found[1])}, plain[found.end():]) if found else (None, words)
+    if found and not re.search(r"\bdown\b", said_first, re.IGNORECASE):
+        return {"factor": float(found[1])}, plain[found.end():]
+    return None, words
 
 
 def _crop(words: str):
@@ -243,9 +260,9 @@ def said(step: dict) -> str:
         if step.get("megapixels"):
             words = f"to {'at most ' if step.get('most') else ''}{_said(step['megapixels'])}mp"
         elif step.get("wide") and step.get("high"):
-            words = f"to {step['wide']}x{step['high']}"
+            words = f"to {'at most ' if step.get('most') else ''}{step['wide']}x{step['high']}"
         elif step.get("wide") or step.get("high"):
-            words = f"to {step.get('wide') or step.get('high')} {'wide' if step.get('wide') else 'tall'}"
+            words = f"to {'at most ' if step.get('most') else ''}{step.get('wide') or step.get('high')} {'wide' if step.get('wide') else 'tall'}"
         else:
             words = f"{_said(round(step['factor'] * 100, 2))}%"
     elif tool == "crop":
@@ -272,7 +289,7 @@ def written(found: list) -> str:
     return "; ".join(said(step) for step in found)
 
 
-_STEP = re.compile(r"^\s*(?:@edit\.|\d+[.)]\s*|[-*]\s+)?([a-z]+)\b[\s.]*", re.IGNORECASE)
+_STEP = re.compile(r"^\s*(?:@edit\.|\d+[.)]\s*|[-*]\s+)?([a-z]+)\b(?:\s|\.(?!\d))*", re.IGNORECASE)
 
 
 def _one(words: str) -> dict | None:
@@ -319,30 +336,35 @@ def before_upscale(text: str) -> str:
 # ------------------------------------------------------------------ on the picture --
 
 
-def _sized(picture, width: float, height: float):
-    from PIL import Image
-
-    size = (max(1, round(width)), max(1, round(height)))
-    if size[0] * size[1] > MOST_PIXELS or max(size) > MOST_SIDE:
-        raise EditRefused(TOO_LARGE.format(width=size[0], height=size[1]))
-    return picture if size == picture.size else picture.resize(size, Image.LANCZOS)
-
-
-def _scaled(picture, step: dict):
-    width, height = picture.size
+def scaled_size(size, step: dict) -> tuple:
+    """The ``(width, height)`` a ``scale`` step makes of a picture of ``size``, however large."""
+    width, height = size
     if step.get("megapixels"):
         factor = (step["megapixels"] * 1024 * 1024 / (width * height)) ** 0.5
-        if step.get("most"):
-            if factor >= 1:
-                return picture
-            return _sized(picture, max(1, int(width * factor)), max(1, int(height * factor)))
     elif step.get("wide") or step.get("high"):
         factor = min(side / own for side, own in ((step.get("wide"), width), (step.get("high"), height)) if side)
     else:
         factor = step["factor"]
     if factor <= 0:
         raise EditRefused(UNREAD.format(step=said(step)))
-    return _sized(picture, width * factor, height * factor)
+    if step.get("most"):
+        # Down, never up: rounding may not take it over.
+        return (width, height) if factor >= 1 else (max(1, int(width * factor)), max(1, int(height * factor)))
+    return max(1, round(width * factor)), max(1, round(height * factor))
+
+
+def fits(size) -> tuple:
+    """``size``, refused where it is more than a picture may be."""
+    if size[0] * size[1] > MOST_PIXELS or max(size) > MOST_SIDE:
+        raise EditRefused(TOO_LARGE.format(width=size[0], height=size[1]))
+    return size
+
+
+def _scaled(picture, step: dict):
+    from PIL import Image
+
+    size = fits(scaled_size(picture.size, step))
+    return picture if size == picture.size else picture.resize(size, Image.LANCZOS)
 
 
 def _boxed(picture, step: dict, mask, find) -> tuple:
@@ -385,8 +407,7 @@ def _padded(picture, step: dict, fill):
     else:
         room = step["pixels"] if step.get("pixels") else round(min(width, height) * step["share"] / 100)
         wide, high = width + 2 * room, height + 2 * room
-    if wide * high > MOST_PIXELS or max(wide, high) > MOST_SIDE:
-        raise EditRefused(TOO_LARGE.format(width=wide, height=high))
+    fits((wide, high))
     made = Image.new(picture.mode, (wide, high), fill)
     made.paste(picture, ((wide - width) // 2, (high - height) // 2))
     return made
@@ -496,7 +517,8 @@ def guide(refs=()) -> str:
         "what these steps can do and a macro for anything drawn anew. " + which + "One call a picture, all its "
         "steps in that call, in the order to do them, with semicolons between:",
         '<macro name="edit" picture="@image.N">scale 50%; noise 10%</macro>',
-        "The steps: scale 50% (half its width and height), scale to 1024 wide, scale to 1mp; crop to the face "
+        "The steps: scale 50% (half its width and height), scale to 1024 wide, scale to 0.5mp (how many megapixels it "
+        "is to have, its shape kept), scale to at most 1mp; crop to the face "
         "(anything you can name), crop 16:9, crop 10% (off each side), crop left half; rotate 90 right; flip "
         "horizontal, flip vertical; pad 10% white (a border), pad 1:1 black; blur 30%; sharpen 40%; noise 10%; "
         "brightness +10%; contrast -10%; saturation +10%; warmth +10%; grayscale. Write amounts as numbers: a bit "
@@ -506,5 +528,5 @@ def guide(refs=()) -> str:
         'mask="@mask.N", or mask="@step.1" for one made earlier in this reply.'])
 
 
-__all__ = ["EditRefused", "TARGET", "TOOLS", "WORD", "before_upscale", "edited", "guide", "read", "record", "said",
-           "steps", "written"]
+__all__ = ["EditRefused", "TARGET", "TOOLS", "WORD", "before_upscale", "edited", "fits", "guide", "read", "record",
+           "said", "scaled_size", "steps", "written"]

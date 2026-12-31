@@ -150,8 +150,8 @@ def test_it_stays_within_its_words():
     same day.)"""
     # And what loads when, in full screen and the conversation (2026-12-29).
     # And what comes while you look, two rows and the Gallery one conversation at a time (2026-12-30).
-    # And @edit and @mask (2026-12-31).
-    assert len(text().split()) <= 32_700
+    # And @edit and @mask (2026-12-31); 32,700 until @concatenate, the same day.
+    assert len(text().split()) <= 33_400
 
 
 def test_it_names_nothing_of_the_code():
@@ -369,7 +369,7 @@ def test_its_macro_names_read_as_a_message_names_them():
         "@krea.portrait a fox asleep in the snow")] == ["krea.portrait"]
     assert set(mc_plus_macros.RESERVED) == {"image", "video", "output", "step", "media",
                                             "wildcard", "object", "deepvision", "token", "lora", "bbox", "upscale",
-                                            "inspect", "edit", "mask"}
+                                            "inspect", "edit", "mask", "concatenate"}
     assert ("`image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, "
             "`deepvision`, `token`, `lora`, `bbox`, `upscale`, `inspect`, `edit` or `mask`") in text()
 

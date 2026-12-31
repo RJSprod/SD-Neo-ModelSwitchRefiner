@@ -4193,12 +4193,16 @@ newest one. A picture over 1 megapixel is brought down to that first, so none co
 about 16; a smaller one is not enlarged before. One that is [blurry for its size](#a-blurry-picture-is-made-smaller) is made less than four times as large, and its card says so. The result is a new picture with a card, a number
 and the first one's prompt and settings. It waits for an NVIDIA card to come free,
 its card saying what it waits for, where it runs and how far it is ([where SeedVR2 runs](#where-seedvr2-runs)); Cancel and Stop all images stop it. It needs the files MOSS Ref Fast sharpens
-with (Settings → Model Chain: MOSS Ref Fast), and `upscale` is no macro's name.
+with (Settings → Model Chain: MOSS Ref Fast), and `upscale` is no macro's name. With a size after it
+(2026-12-31: "id like to set a target megapixel for @upscale") it is exactly that: `@upscale to 4mp`,
+`@upscale.image2 to 2048 wide`, `@upscale 2x`, 16 megapixels at most. Where SeedVR2 cannot be sharp that
+large, the rest of the way is a plain resize and its card says so.
 
 **@edit** (2026-12-31: "very basic functions, such as resize (by scale), add blur, add noise";
 "That edited image could be output or sent directly into an @upscale or even other macro!"). Exact
 changes to a picture of a Conversation+ thread, with no image model and no graphics card:
-`@edit.scale 50%` (half as wide and tall; also `to 1024 wide`, `to 1mp`), `crop` (`to the face`,
+`@edit.scale 50%` (half as wide and tall; also `to 1024 wide`, and a pixel budget as you would say it: `to 0.5mp`, `it down to
+at most 1mp`), `crop` (`to the face`,
 `16:9`, `left half`), `rotate`, `flip.horizontal`, `flip.vertical`, `pad`, `blur`, `sharpen`, `noise`,
 `brightness`, `contrast`, `saturation`, `warmth` and `grayscale`. Steps run left to right, one card
 for a run of them, and on into anything that takes a picture: `@edit.scale 50% @edit.noise 10%
@@ -4216,10 +4220,24 @@ graphics card it waits for as `@upscale` does ([where SAM2 runs](#where-seedvr2-
 then on. `@krea.edit make it red leather @mask the jacket` runs the macro as usual and keeps what it
 made inside the mask alone: everywhere else is the first picture's own pixels. It is a composite, not
 Forge's inpainting: where the model moved the picture a little, the edge can show. `@edit.blur 30%
-outside @mask.1` keeps an edit to one side of it; `@mask.cutout the dog` makes a picture of the dog
-alone, on white or `on transparent`; `@mask.invert`, `grow`, `shrink` and `soften` rework one. It needs
+outside @mask.1` keeps an edit to one side of it; `@mask.crop.fit the dog` makes a picture of the dog
+alone and no larger than it, 10 pixels round it at most (`20px`, `0px`), on white or `on transparent`;
+`@mask.cutout the dog` the same left where it was in the picture; `@mask.invert`, `grow`, `shrink` and `soften` rework one. It needs
 a model that sees pictures and one download (Settings → Model Chain: MOSS Ref Fast). Masks go with
-macros that edit a picture, not with MOSS Ref, new pictures or video.
+macros that edit a picture, not with MOSS Ref, new pictures or video. Neither model is ever given more than
+a megapixel: the language model the whole picture brought down to that, SAM2 the part of it round the
+thing (2026-12-31: "if there was a 10mp image, and i said Cut out the lamp ... i would love for the lamp to
+be cut out of that smaller area"), so a small thing in a large photo is traced from its own pixels and cut
+out at its own size.
+
+**@concatenate** (2026-12-31: "pass in two or more images and tell it to stack horizontally or stack
+vertically"). `@concatenate.horizontal` joins the pictures attached or named, in their order, each at the
+first one's height; `.vertical` stacks them at its width; `@concatenate.upscale` has SeedVR2 make those that
+must grow, where the others are resized. After it: `gap 10px`, `on transparent`, and the size of the whole,
+`to 1024 tall`, `to 4mp`. A sheet of cutouts is one message: `@mask.crop.fit the lamp, @mask.crop.fit the
+chair, then @concatenate.upscale`, or `@mask.crop.fit the girl, then @concatenate` with several pictures
+attached. With none named or made it joins what the last reply made
+([docs/28 §134](docs/28-conversation-plus.md)).
 
 **@deepvision** (2026-12-15: "what if there is image of a guy wearing a red hat. The first
 pass doesnt see it's design well, so i say "@deepvision tell me about that red hat"").
@@ -12430,8 +12448,9 @@ mc_seedvr2_runtime.py their process on that card (seedvr2_worker/worker.py): sta
 mc_upscale_blur.py    how soft a picture is, and the size it is no longer too soft at
 mc_plus_edit.py       @edit: a picture scaled, cropped, turned, blurred ... with Pillow, step by step
 mc_plus_mask.py       @mask: what to look for, where the model says it is, a macro kept to it
-mc_plus_chain.py      a message of @edit and @mask read as its calls, with no model
-mc_plus_tools.py      @upscale, @edit and @mask, found where a macro is
+mc_plus_concatenate.py  @concatenate: pictures joined into one, side by side or stacked
+mc_plus_chain.py      a message of @edit, @mask and @concatenate read as its calls, with no model
+mc_plus_tools.py      @upscale, @edit, @mask and @concatenate, found where a macro is
 mc_sam2.py            SAM 2.1 large, on a card in SeedVR2's line or the processor (vendor/sam2/still.py)
 mc_plus_made_with.py  what a picture was made with, for the Gallery's filters
 mc_plus_objects.py    @object: the objects folder, what a message names, reading once,

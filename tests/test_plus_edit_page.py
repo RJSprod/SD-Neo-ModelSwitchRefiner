@@ -47,6 +47,27 @@ def test_the_list_offers_the_conversations_masks(page):
     assert drawn(page) == ["@mask.1"]
 
 
+def test_the_list_offers_the_ways_to_join_pictures(page):
+    room(page)
+    typed(page, "@conca")
+    assert drawn(page) == ["@concatenate."]
+    typed(page, "@concatenate.")
+    assert set(drawn(page)) == {"@concatenate.horizontal", "@concatenate.vertical", "@concatenate.upscale.horizontal",
+                                "@concatenate.upscale.vertical"}
+    typed(page, "@mask.cr")
+    assert drawn(page) == ["@mask.crop.fit"]
+
+
+def test_the_cards_of_a_sheet_and_of_an_upscale_to_a_size_say_what_was_asked(page):
+    page.evaluate("openPlus()")
+    said = shown(page, target="concatenate", prompt="horizontal; upscale",
+                 outputs=[{"kind": "image", "number": 3, "width": 512, "height": 512, "url": OUT.format("t1")}])
+    for words in ("@concatenate", "Joined pictures", "How they stand", "horizontal; upscale", "Again"):
+        assert words in said, words
+    said = shown(page, target="upscale", prompt="to 4mp", seq=9)
+    assert "Its size" in said and "to 4mp" in said
+
+
 def test_the_card_of_an_edit_says_its_steps(page):
     page.evaluate("openPlus()")
     said = shown(page, target="edit", prompt="scale 50%; noise 10%",
@@ -70,3 +91,6 @@ def test_the_card_of_a_mask_shows_it_and_offers_nothing_a_picture_has(page):
           outputs=[{"kind": "image", "number": 3, "width": 200, "height": 100, "url": OUT.format("t2")}])
     titles = page.evaluate("$$('.job-out').map((one) => one.title)")
     assert [title.split(" \u00b7 ")[-1] for title in titles] == ["@image.3", "@mask.1"]
+    # Which of the two is the mask is said on it (2026-12-31: "what this second image is in the reply").
+    assert page.evaluate("$$('.job-out').map((one) => (one.querySelector('.job-mask') || {}).textContent || '')") == [
+        "", "Mask: @mask.1"]

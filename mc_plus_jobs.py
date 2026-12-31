@@ -85,10 +85,11 @@ UPSCALE = "upscale"
 """``@upscale``'s own lane (:mod:`mc_plus_upscale`): it waits for a graphics card by itself
 (:mod:`mc_seedvr2_queue`), whichever comes free, so it stands in neither queue."""
 QUICK = "quick"
-"""The lane of ``@edit`` (:mod:`mc_plus_edit`): it needs no graphics card, so nothing on one holds
-it. ``@mask`` stands with the upscales, whose line for a card it waits in (:mod:`mc_sam2`), and here
+"""The lane of ``@edit`` (:mod:`mc_plus_edit`), and of ``@concatenate`` (:mod:`mc_plus_concatenate`)
+where it upscales nothing: they need no graphics card, so nothing on one holds them. ``@mask`` stands with the upscales, whose line for a card it waits in (:mod:`mc_sam2`), and here
 where Settings has it on the processor."""
-WORDED_TARGETS = ("edit", "mask")
+CONCATENATE = "concatenate"
+WORDED_TARGETS = ("edit", "mask", CONCATENATE)
 TOOL_TARGETS = (UPSCALE,) + WORDED_TARGETS
 LANES = (FORGE, WANGP, UPSCALE, QUICK)
 
@@ -870,6 +871,10 @@ def _lane_of(job: dict) -> str:
         return QUICK if cards.chosen(cards.OUTLINE) == cards.PROCESSOR else UPSCALE
     if target == "edit":
         return QUICK
+    if target == CONCATENATE:
+        import mc_plus_concatenate
+
+        return UPSCALE if mc_plus_concatenate.upscales(job.get("prompt") or job.get("draft")) else QUICK
     return target if target in (WANGP, UPSCALE) else FORGE
 
 
@@ -1076,6 +1081,7 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
     """The job one call of a reply is: as :func:`create` describes."""
     import mc_plus
     import mc_plus_macros as macros
+    import mc_plus_tools
 
     named = context["named"]
     ask_first = context["ask_first"]
@@ -1165,7 +1171,8 @@ def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: d
         own = str((record.get("prompt") or {}).get("own") or "").strip()
         if record["prompt"]["mode"] == macros.FIXED:
             # A quick tool's words are its steps, or what to look for: as its call has them.
-            job["prompt"] = job["draft"] if record["target"] in WORDED_TARGETS else record["prompt"]["text"]
+            job["prompt"] = (mc_plus_tools.words_of(record["target"], job["draft"]) if mc_plus_tools.is_one(record)
+                             else record["prompt"]["text"])
             job["fixed"] = True
         elif own and not job["draft"].strip() and not call.get("added"):
             # A macro of a picture's or a video's own settings, called with no prompt:
@@ -2698,7 +2705,8 @@ def _work(job: dict) -> None:
                 _end_locked(job, DONE)
             return
         if record["target"] in WORDED_TARGETS:
-            outputs, made = (_run_edit if record["target"] == "edit" else _run_mask)(job, pictures, stop, held)
+            run = {"edit": _run_edit, "mask": _run_mask, CONCATENATE: _run_concatenate}[record["target"]]
+            outputs, made = run(job, pictures, stop, held)
             with _lock:
                 job["outputs"] = outputs
                 if made:
@@ -2822,7 +2830,7 @@ def _masked_inputs(job: dict, record: dict, refs: dict) -> dict:
     import mc_plus_macros as macros
     import mc_plus_mask
 
-    if record["target"] not in WORDED_TARGETS and not (
+    if record["target"] not in ("edit", "mask") and not (
             record["kind"] == macros.EDIT and record["target"] in mc_plus.FORGE_TARGETS):
         raise Refused(mc_plus_mask.ONLY_EDITS.format(name=record["name"]))
     found, of = _mask(job, refs["mask"])
@@ -4337,6 +4345,51 @@ def _run_edit(job: dict, pictures: dict, stop, held: dict) -> tuple:
     return _keep_outputs(job, [made]), None
 
 
+def _run_concatenate(job: dict, pictures: dict, stop, held: dict) -> tuple:
+    """``@concatenate``: its pictures as one (:mod:`mc_plus_concatenate`), those that have to grow made
+    larger by SeedVR2 where its call says upscale."""
+    import mc_moss_ref_upscale
+    import mc_plus_concatenate
+    import mc_plus_edit
+    import mc_plus_upscale
+    from mc_seedvr2_runtime import Failed, Stopped
+
+    given = pictures.get("pictures") or []
+    if len(given) < 2:
+        raise Refused(mc_plus_concatenate.TOO_FEW)
+    _set(job, RUNNING, status="Joining the pictures…")
+
+    def note(words: str) -> None:
+        if words not in str(job.get("note") or ""):
+            _set(job, note=_joined_note(job, words))
+
+    def enlarge(picture, size, place: int):
+        if not mc_moss_ref_upscale.ready():
+            raise Refused(mc_plus_upscale.NOT_READY)
+        tick, say = _in_line(job, stop, "Waiting to upscale")
+        _set(job, RUNNING, status=f"Upscaling picture {place + 1} of {len(given)}…")
+        return mc_plus_upscale.upscaled(picture, tick, say, lambda words: note(f"Picture {place + 1}: {words}"), size)
+
+    try:
+        made = mc_plus_concatenate.joined(
+            given, mc_plus_concatenate.options(job.get("prompt") or job.get("draft")), enlarge,
+            _stoppable(job, stop, "Joining"))
+    except mc_plus_edit.EditRefused as said:
+        raise Refused(str(said))
+    except (Refused, _Cancelled):
+        raise
+    except Stopped:
+        raise _Cancelled()
+    except Exception as error:
+        logger.warning("Model Chain: a Conversation+ concatenation failed (%s)", type(error).__name__, exc_info=True)
+        why = f". {error}" if isinstance(error, Failed) else f" ({type(error).__name__})."
+        said = f"The pictures could not be joined{why} model_chain.log has the details."
+        _explained(said)
+        raise Refused(said)
+    _live(job, progress=None, status="Keeping the picture…")
+    return _keep_outputs(job, [made]), None
+
+
 def _run_mask(job: dict, pictures: dict, stop, held: dict) -> tuple:
     """``@mask``: what its call looks for, outlined (:mod:`mc_plus_mask`), or a mask of the thread
     worked on; with ``cutout``, a picture of the thing alone too."""
@@ -4355,7 +4408,8 @@ def _run_mask(job: dict, pictures: dict, stop, held: dict) -> tuple:
             thing, other = mc_plus_mask.sought(looked)
             boxes = _looked_for(job, picture, thing, held)
             _set(job, RUNNING, status="Tracing its outline…")
-            mask = mc_sam2.outlined(_on_white(picture), boxes, tick, say)
+            mask = mc_plus_mask.traced(_on_white(picture), boxes, lambda part, held, told: mc_sam2.outlined(
+                part, held, told, say), tick)
             if mc_plus_mask.share(mask) < mc_plus_mask.EMPTY:
                 raise Refused(mc_plus_mask.NOTHING)
             if other:
@@ -4382,7 +4436,10 @@ def _run_mask(job: dict, pictures: dict, stop, held: dict) -> tuple:
         image.save(root / (name + ".part"), "PNG")
         (root / (name + ".part")).replace(root / name)
     cut = next((one for one in reversed(done) if one["do"] == "cutout"), None)
-    outputs = _keep_outputs(job, [mc_plus_mask.cut_out(picture, mask, cut["colour"])]) if cut else []
+    outputs = []
+    if cut:
+        made = mc_plus_mask.cut_out(picture, mask, cut["colour"])
+        outputs = _keep_outputs(job, [made if cut.get("fit") is None else mc_plus_mask.fit(made, mask, cut["fit"])])
     return outputs, {"number": max(masks(_key(job)), default=0) + 1, "of": _numbered(job),
                      "width": mask.width, "height": mask.height}
 
@@ -4400,7 +4457,8 @@ def _numbered(job: dict) -> str:
 
 def _run_upscale(job: dict, pictures: dict, stop) -> list:
     """``@upscale``: the picture its call names, or the newest when it names none, made four
-    times as large (:mod:`mc_plus_upscale`), kept as any other a macro makes."""
+    times as large, or the size its call says (:mod:`mc_plus_upscale`), kept as any other a macro
+    makes."""
     import mc_moss_ref_upscale
     import mc_plus_upscale
     from mc_seedvr2_runtime import Failed, Stopped
@@ -4420,8 +4478,11 @@ def _run_upscale(job: dict, pictures: dict, stop) -> list:
     def blurred(words: str) -> None:
         _set(job, note=" ".join(filter(None, (job.get("note"), words))))
 
+    wanted, said = mc_plus_upscale.asked_size(picture, job.get("prompt"))
+    if said:
+        blurred(said)
     try:
-        made = mc_plus_upscale.upscaled(picture, tick, say, blurred)
+        made = mc_plus_upscale.upscaled(picture, tick, say, blurred, wanted)
     except Stopped:
         raise _Cancelled()
     except Exception as error:
