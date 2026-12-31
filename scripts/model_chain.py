@@ -1296,7 +1296,7 @@ except Exception:
     errors.report("Model Chain: could not register the MOSS Ref Fast settings section",
                   exc_info=True)
 
-# Upscale: the card SeedVR2 runs on, for @upscale and MOSS Ref Fast (mc_seedvr2_queue).
+# Upscale: the cards SeedVR2 and SAM2 run on, for @upscale, MOSS Ref Fast and @mask (mc_seedvr2_queue).
 try:
     shared.options_templates.update(
         shared.options_section(mc_seedvr2_queue.SECTION, mc_seedvr2_queue.settings(shared)))

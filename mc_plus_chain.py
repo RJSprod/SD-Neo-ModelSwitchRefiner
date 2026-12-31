@@ -59,7 +59,7 @@ def names_in(text) -> bool:
 def named(text) -> list:
     """Which of the two a message names."""
     found = {match[1].lower() for match in AT.finditer(str(text or ""))}
-    return [name for name in tools.QUICK if name in found]
+    return [name for name in tools.WORDED if name in found]
 
 
 def _joins(words) -> bool:

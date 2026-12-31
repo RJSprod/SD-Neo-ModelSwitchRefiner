@@ -38,7 +38,7 @@ HELD = 4 * GB
 def here(machine, host, monkeypatch):  # noqa: F811
     """The two cards with SeedVR2's process made up: what it ran on, and what it is told to do."""
     found = types.SimpleNamespace(machine=machine, ran=[], percent={}, wanted="Automatic", gate=None, broken={},
-                                  answer=None, on=None, state=host.shared.state, said=[], stops=[], order=[],
+                                  answer=None, on=None, network="", wants={}, state=host.shared.state, said=[], stops=[], order=[],
                                   progress=host.progress)
     monkeypatch.setattr(mc_turns, "_ensure_driver", test_turns._DRIVER)
     monkeypatch.setattr(mc_turns, "_sleep", time.sleep)
@@ -52,12 +52,12 @@ def here(machine, host, monkeypatch):  # noqa: F811
         return [queue.Place(BIG, OTHER_CARD, WANGP_UUID, 32 * GB, machine.free[OTHER_CARD]),
                 queue.Place(SMALL, IMAGE_CARD, IMAGE_UUID, 24 * GB, machine.free[IMAGE_CARD])]
 
-    def start(uuid, transformer, autoencoder):
+    def start(uuid, *files, network=runtime.UPSCALER):
         if uuid in found.broken:
             raise found.broken[uuid]
-        if found.on != uuid:
+        if (found.on, found.network) != (uuid, network):
             stop()
-            found.on = uuid
+            found.on, found.network = uuid, network
             machine.take(uuid, HELD)
             machine.log.append("load")
 
@@ -80,12 +80,21 @@ def here(machine, host, monkeypatch):  # noqa: F811
         return numpy.asarray(Image.fromarray(given).resize(size, Image.NEAREST))
 
     monkeypatch.setattr(queue, "cards", cards)
-    monkeypatch.setattr(queue, "chosen", lambda: found.wanted)
+    monkeypatch.setattr(queue, "chosen", lambda work=queue.UPSCALE: found.wants.get(work.network, found.wanted))
     monkeypatch.setattr(queue, "_working", lambda place: found.percent.get(place.uuid, 0))
     monkeypatch.setattr(upscale, "path", lambda weights: weights.file)
     monkeypatch.setattr(runtime, "start", start)
     monkeypatch.setattr(runtime, "stop", stop)
     monkeypatch.setattr(runtime, "picture", picture)
+
+    def outline(given, boxes, tick=None):
+        found.ran.append(found.on)
+        found.boxes = boxes
+        if tick is not None and tick(1, 2):
+            raise runtime.Stopped()
+        return numpy.full((256, 256), 9, numpy.float32)
+
+    monkeypatch.setattr(runtime, "outline", outline)
     monkeypatch.setattr(runtime, "held_bytes", lambda uuid: HELD if found.on and queue._same(found.on, uuid) else 0)
     monkeypatch.setattr(runtime, "working", lambda uuid="": False)
     yield found
@@ -473,6 +482,90 @@ class TestThePicture:
         assert asked.pop()[0] == (1024, 1024)
 
 
+class TestSam2:
+    """2026-12-31: "Can we run the same rules as seedvr2 where I can choose and have fall back? Follow the
+    same rules". The same line and the same process, with a card of its own choosing."""
+
+    BOXES = [(10, 10, 30, 30)]
+
+    def outlined(self, here, **said):
+        import mc_sam2
+
+        return mc_sam2.outlined(PICTURE, self.BOXES, **said)
+
+    @pytest.fixture(autouse=True)
+    def its_folder(self, here, tmp_path, monkeypatch):
+        import mc_sam2
+
+        monkeypatch.setattr(mc_sam2, "folder", lambda: str(tmp_path))
+
+    def test_it_takes_the_card_with_the_most_memory_and_leaves_it(self, here):
+        said = []
+        assert self.outlined(here, say=said.append).size == PICTURE.size
+        assert here.ran == [WANGP_UUID] and here.boxes == self.BOXES and here.network == "sam2"
+        assert said[-1] == f"Tracing its outline on the {BIG}" and here.on is None and here.machine.moved == []
+
+    def test_it_has_a_choice_of_its_own_and_never_goes_above_it(self, here):
+        here.wants = {"sam2": SMALL}
+        here.machine.free[IMAGE_CARD] = 9 * GB
+        self.outlined(here)
+        queue.run(PICTURE, SIZE)
+        assert here.ran == [IMAGE_UUID, WANGP_UUID]
+
+    def test_a_working_card_is_passed_over_for_one_with_less_memory(self, here, monkeypatch):
+        writing(monkeypatch, WANGP_UUID, OTHER_CARD)
+        here.machine.free[IMAGE_CARD] = 9 * GB
+        self.outlined(here)
+        assert here.ran == [IMAGE_UUID]
+
+    def test_it_waits_while_every_card_works(self, here, monkeypatch):
+        here.wants, here.state.job, said, made = {"sam2": SMALL}, "txt2img", [], []
+        asked = threading.Thread(target=lambda: made.append(self.outlined(here, say=said.append)), daemon=True)
+        asked.start()
+        until(lambda: said)
+        time.sleep(0.05)
+        assert said == [f"Waiting for the {SMALL} (Forge is making a picture)"] and here.ran == []
+        assert mc_turns.llm_wait_reason(mc_broker.cuda_execution(IMAGE_CARD, uuid=IMAGE_UUID)).startswith("SAM2")
+        assert mc_turns._display(queue.GUEST) == "SAM2"
+        here.state.job = ""
+        asked.join(10)
+        assert here.ran == [IMAGE_UUID] and made
+
+    def test_it_moves_nothing_where_its_own_few_gigabytes_are_free(self, here):
+        """SeedVR2 would have the image model moved for it there."""
+        here.wants = {"sam2": SMALL}
+        here.machine.free[IMAGE_CARD] = 4 * GB
+        self.outlined(here)
+        assert here.ran == [IMAGE_UUID] and here.machine.moved == []
+        here.machine.free[IMAGE_CARD] = 1 * GB
+        self.outlined(here)
+        assert len(here.machine.moved) == 1
+
+    def test_it_stands_in_the_one_line_with_the_upscales(self, here):
+        gate = threading.Event()
+        here.gate = lambda uuid: gate.wait(5)
+        first = Asked(here)
+        until(lambda: here.ran)
+        said = []
+        asked = threading.Thread(target=lambda: self.outlined(here, say=said.append), daemon=True)
+        asked.start()
+        until(lambda: said)
+        assert said == ["Waiting for the picture before this one"]
+        gate.set()
+        first.done()
+        asked.join(10)
+        assert here.ran == [WANGP_UUID] * 2 and here.machine.log == ["load", "gone", "load", "gone"]
+
+    def test_a_cancel_ends_it(self, here):
+        with pytest.raises(runtime.Stopped):
+            self.outlined(here, tick=lambda done, steps: True)
+        assert here.on is None and here.ran == []
+        until(lambda: not mc_turns.snapshot())  # the card is handed back
+        with pytest.raises(runtime.Stopped):  # under way too
+            self.outlined(here, tick=lambda done, steps: done == 1)
+        assert here.on is None and here.ran == [WANGP_UUID]
+
+
 class TestTheSetting:
     @pytest.fixture
     def found(self, monkeypatch):
@@ -489,14 +582,23 @@ class TestTheSetting:
 
     def test_it_offers_the_nvidia_cards_the_most_memory_first(self, found, monkeypatch):
         assert queue.names() == ["Automatic", BIG, SMALL, f"{SMALL} (2)"]
-        monkeypatch.setattr(queue, "chosen", lambda: "A card taken out")
+        monkeypatch.setattr(queue, "chosen", lambda *_: "A card taken out")
         assert queue.names()[-1] == "A card taken out"
         assert [queue._working(place) for place in queue.cards()] == [88, 7, 0]
-        monkeypatch.setattr(queue, "chosen", lambda: SMALL)
+        monkeypatch.setattr(queue, "chosen", lambda *_: SMALL)
         assert [place.name for place in queue.allowed()] == [SMALL, f"{SMALL} (2)"]
 
     def test_no_nvidia_card_is_no_error_on_the_page(self):
         assert queue.names() == ["Automatic"]
+
+    def test_sam2_has_one_beside_it_and_the_processor_as_well(self, found, host, monkeypatch):
+        import model_chain  # noqa: F401 - registers them
+
+        held = host.shared.options_templates[queue.OPT_OUTLINES]
+        assert held.section == queue.SECTION and held.default == "Automatic" and held.label == "Run SAM2 on"
+        assert queue.names(queue.OUTLINE) == ["Automatic", BIG, SMALL, f"{SMALL} (2)", "Processor"]
+        monkeypatch.setattr(host.shared.opts, queue.OPT_OUTLINES, "Processor", raising=False)
+        assert queue.chosen(queue.OUTLINE) == "Processor" and queue.chosen() == "Automatic"
 
     def test_it_is_a_settings_section_of_its_own(self, host):
         import model_chain  # noqa: F401 - registers them
@@ -515,7 +617,7 @@ class TestTheSetting:
 
 
 WORKER = """
-import sys, time
+import struct, sys, time
 from spatial_worker.worker import read_frame, write_frame
 out = sys.stdout.buffer
 while True:
@@ -539,6 +641,11 @@ while True:
                 break
         else:
             write_frame(out, {"ok": True, "made": True, "held": 9}, bytes(header["across"] * header["down"] * 3))
+    elif header["op"] == "outline":
+        write_frame(out, {"ok": True, "done": 1, "steps": 1})
+        read_frame(sys.stdin.buffer)
+        sure = float("nan") if header["width"] == 13 else float(len(header["boxes"]))
+        write_frame(out, {"ok": True, "made": True}, struct.pack("16f", *[sure] * 16))
     else:
         write_frame(out, {"ok": True, "name": "A card", "uuid": "0a", "held": 5})
 """
@@ -563,6 +670,16 @@ class TestTheProcess:
         assert runtime.held_bytes("GPU-0a") == 9 and not runtime.working()
         runtime.stop()
         assert first.poll() is not None and not runtime.running() and runtime.held_bytes("GPU-0a") == 0
+
+    def test_another_network_is_another_process(self, worker):
+        runtime.start("GPU-0a", "t", "a")
+        first = runtime._process
+        runtime.start("GPU-0a", "w", network=runtime.OUTLINER)
+        assert runtime._process is not first and first.poll() is not None and runtime.label() == "SAM2"
+        found = runtime.outline(numpy.zeros((2, 3, 3), numpy.uint8), [(0, 0, 1, 1)] * 2)
+        assert found.shape == (4, 4) and (found == 2).all()
+        with pytest.raises(runtime.Failed, match="no outline"):
+            runtime.outline(numpy.zeros((2, 13, 3), numpy.uint8), [(0, 0, 1, 1)])
 
     def test_the_largest_picture_does_not_take_long_to_come_back(self, worker):
         runtime.start("GPU-0a", "t", "a")

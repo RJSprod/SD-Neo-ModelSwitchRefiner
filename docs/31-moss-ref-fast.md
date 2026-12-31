@@ -393,5 +393,7 @@ Tiled against whole, no join to be seen. The worker's own process: started, stop
 at an odd size, ended. **Not run on an NVIDIA card, on Windows or in a running Forge**: the time a
 picture takes there, and that the memory is what was measured here, are the user's first run's to say.
 
+**SAM2 stands in the same line** since 2026-12-31, by the same rules (docs/28 §132.5).
+
 Checks: `tests/test_seedvr2_queue.py`, with the cards' real drivers and a made-up process, and a real
 process with a made-up worker; `tests/test_upscale_blur.py`.

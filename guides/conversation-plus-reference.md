@@ -1548,7 +1548,7 @@ A message that names more than 4 is refused too, in a sentence that says how man
 - A picture over 1 megapixel is brought down to 1 megapixel first, so the result is never over about 16 megapixels. A smaller one is not enlarged before.
 - The upscaler only takes away a narrow blur. A picture too blurry for four times its size is made between one and four times as large, never smaller. Its card then says *It was too blurry to be sharp four times as large, so it was made 2.1 times*, with the number.
 - The result is a new picture with a card, a number and the prompt and settings of the first. The first is kept.
-- It runs on an NVIDIA card and nowhere else. Upscales run one at a time, in order, with the pictures MOSS Ref Fast sharpens.
+- It runs on an NVIDIA card and nowhere else. Upscales run one at a time, in order, with the pictures MOSS Ref Fast sharpens and `@mask`'s outlines.
 - If every card is working, it waits and finishes by itself when one is free. Its card says what it waits for, such as *Waiting for the NVIDIA GeForce RTX 3090 (Forge is making a picture)*, then *Making room on* or *Upscaling on* that card, and how far it is.
 - A model that is loaded but idle is unloaded if the card has no room beside it. It needs about 7 GB free. The image model comes back by itself; the language model with your next message. What you ask of that card meanwhile waits until the upscale is done.
 - Which card is chosen in Settings → **Model Chain: Upscale** → **Run SeedVR2 on**: *Automatic*, or one by name. *Automatic* takes the card with the most memory, or another that is free sooner. A card you choose is waited for; one with less memory may be used instead, never one above it.
@@ -1597,7 +1597,7 @@ A message is refused with one of these:
 
 ## @mask: a part of a picture
 
-`@mask the jacket` outlines the jacket. The model finds it in the picture and SAM2 traces it, on the processor: some seconds, and no graphics card. Its card shows the picture with everything else dark. It is `@mask.1` in this conversation, then `@mask.2`. A mask is not a picture: it has no `@image` number and is never the newest one.
+`@mask the jacket` outlines the jacket. The model finds it in the picture and SAM2 traces it. Its card shows the picture with everything else dark. It is `@mask.1` in this conversation, then `@mask.2`. A mask is not a picture: it has no `@image` number and is never the newest one.
 
 - With a macro that edits a picture: `@krea.edit make it red leather @mask the jacket`. The macro runs as always; then only what the mask holds is kept, and the rest of the picture is the first one's, to the pixel. Its card says *Only what the mask holds was changed.* If the model moved things a little, the edge can show: `@mask.grow 10 @mask.1` gives it room.
 - With @edit: `@edit.blur 30% outside @mask the jacket`. With neither word it is inside.
@@ -1606,6 +1606,8 @@ A message is refused with one of these:
 - `@mask.invert`, `@mask.grow 10`, `@mask.shrink 10` and `@mask.soften 10` make a new mask from one: `@mask.grow 10 @mask.1`. The numbers are pixels, or a share with `%`.
 - `@mask the background` is all but the main subject. `@mask` with nothing after it is the main subject.
 - Masks go with macros of **Edit** alone: not with new pictures, MOSS Ref or video.
+- SAM2 runs on an NVIDIA card by the upscaler's rules, one at a time with the upscales: it waits while every card works, its card says for what, and an idle model is unloaded if there is no room. It needs about 3.5 GB free.
+- Which card is chosen in Settings → **Model Chain: Upscale** → **Run SAM2 on**: *Automatic*, one by name (never one above it), or *Processor*, which waits for no card and takes some seconds. Nothing goes to the processor unless you choose it.
 - It needs a model that sees pictures, and SAM2: Settings → **Model Chain: MOSS Ref Fast** → **Download**, once.
 
 A message is refused, or a card says, one of these:

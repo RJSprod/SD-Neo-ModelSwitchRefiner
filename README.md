@@ -622,8 +622,13 @@ default), or one by name. A change counts from the next picture, with no restart
 It runs in a process of its own, which leaves the card as soon as no picture is waiting. Loading its
 2.9 GB is part of the first picture's time, so several asked for together are quicker.
 
+**SAM2**, which traces for `@mask`, follows the same rules and waits in the same line, on a card of its
+own choosing: **Run SAM2 on**, beside the other. It needs about 2.5 GB, plus 1 GB kept free, so it has
+to move less. *Processor* is one more choice there: it waits for no card, takes some 7 to 11 seconds a
+picture and about 3 GB of memory while it works. It is used only when you choose it; nothing falls to it.
+
 If a card fails, or cannot be cleared, the picture goes to the next one it may use. When there is none,
-or no NVIDIA card at all, `@upscale`'s card says why and MOSS Ref Fast resizes the reference plainly.
+or no NVIDIA card at all, `@upscale`'s or `@mask`'s card says why and MOSS Ref Fast resizes the reference plainly.
 `model_chain.log` says where each picture ran, how long it took and what it waited for.
 
 ### Sampling
@@ -4206,8 +4211,8 @@ one named, else the one attached, else the newest, and it is always kept.
 
 **@mask** (2026-12-31: "I was thinking about segment anything (SAM2), could you? I could use that as
 a mask?"). `@mask the jacket`: the conversation's model says where it is and
-[SAM 2.1](https://github.com/facebookresearch/sam2) (large, Apache-2.0, by Meta) traces it, on the
-processor, in some seconds. Its card shows what it holds with the rest dark, and it is `@mask.1` from
+[SAM 2.1](https://github.com/facebookresearch/sam2) (large, Apache-2.0, by Meta) traces it, on a
+graphics card it waits for as `@upscale` does ([where SAM2 runs](#where-seedvr2-runs)). Its card shows what it holds with the rest dark, and it is `@mask.1` from
 then on. `@krea.edit make it red leather @mask the jacket` runs the macro as usual and keeps what it
 made inside the mask alone: everywhere else is the first picture's own pixels. It is a composite, not
 Forge's inpainting: where the model moved the picture a little, the edge can show. `@edit.blur 30%
@@ -12414,14 +12419,14 @@ mc_wildcards_api.py   the wildcards' settings, the folder's operations and their
 mc_raw_prompt.py      the four boxes as typed, written into every picture's infotext and
                       put back on a paste
 mc_script_order.py    Style Variables' process before this extension draws a wildcard
-mc_seedvr2_queue.py   every SeedVR2 request in one line, the card each waits for and its turn there
-mc_seedvr2_runtime.py its process on that card (seedvr2_worker/worker.py): start, ask, end
+mc_seedvr2_queue.py   every SeedVR2 and SAM2 request in one line, the card each waits for and its turn there
+mc_seedvr2_runtime.py their process on that card (seedvr2_worker/worker.py): start, ask, end
 mc_upscale_blur.py    how soft a picture is, and the size it is no longer too soft at
 mc_plus_edit.py       @edit: a picture scaled, cropped, turned, blurred ... with Pillow, step by step
 mc_plus_mask.py       @mask: what to look for, where the model says it is, a macro kept to it
 mc_plus_chain.py      a message of @edit and @mask read as its calls, with no model
 mc_plus_tools.py      @upscale, @edit and @mask, found where a macro is
-mc_sam2.py            SAM 2.1 large on the processor (vendor/sam2/still.py)
+mc_sam2.py            SAM 2.1 large, on a card in SeedVR2's line or the processor (vendor/sam2/still.py)
 mc_plus_objects.py    @object: the objects folder, what a message names, reading once,
                       @object.info's macros
 mc_pipeline_panel.py  the Image Pipeline shell: four stage rows, the drawer
