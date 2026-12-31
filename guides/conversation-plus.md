@@ -556,7 +556,7 @@ With **Switch**:
 - **Change that part alone:** `@krea.edit make it red leather @mask the jacket`. The rest of the
   picture stays exactly as it was.
 - **Or all but that:** `@edit.blur 30% outside @mask the dog`.
-- **Cut it out:** `@mask.crop.fit the dog` gives you the dog alone, with 10 pixels round it at most.
+- **Cut it out:** `@mask.cutout.fit the dog` gives you the dog alone, with 10 pixels round it at most.
   It is on white, or `on transparent`. `@mask.cutout the dog` leaves it where it was in the picture.
 - The dark picture beside a cutout is the mask. It says *Mask: @mask.1*. Use it by that name.
 - `@mask.invert`, `@mask.grow 10`, `@mask.shrink 10` and `@mask.soften 10` change one you have:
@@ -573,9 +573,9 @@ With **Switch**:
 - Or name them: `@concatenate @image.3 @image.5`. With none named it joins what the last reply made.
 - You can add `gap 10px`, `on transparent`, or a size for the whole: `to 4mp`.
 - **A sheet of cutouts:** attach your pictures and write
-  `@mask.crop.fit the girl, then @concatenate.upscale`.
+  `@mask.cutout.fit the girl, then @concatenate.upscale`.
 - **Several things from one picture:**
-  `@mask.crop.fit the lamp, @mask.crop.fit the chair, then @concatenate`.
+  `@mask.cutout.fit the lamp, @mask.cutout.fit the chair, then @concatenate`.
 
 ## Pasting into the box
 

@@ -236,8 +236,10 @@ class TestACropThatFits:
     """2026-12-31: "maximum 10px white space to edge"."""
 
     @pytest.mark.parametrize("words, wanted", [
-        ("crop fit", "crop fit white"), ("crop fit on transparent", "crop fit transparent"), ("crop to fit black 20px", "crop fit black 20px"),
-        ("cutout fit", "crop fit white"), ("crop fit white 0px", "crop fit white 0px")])
+        ("cutout fit", "cutout fit white"), ("cutout fit on transparent", "cutout fit transparent"), ("cutout to fit black 20px", "cutout fit black 20px"),
+        ("cutout fit white 0px", "cutout fit white 0px"),
+        # What its cards said before 2026-12-31's rename: Again runs them still.
+        ("crop fit white", "cutout fit white"), ("crop fit transparent 20px", "cutout fit transparent 20px")])
     def test_how_it_is_said(self, words, wanted):
         one = mask.option(words)
         assert mask.said(one) == wanted and mask.option(wanted) == one
@@ -264,18 +266,19 @@ class TestACropThatFits:
         assert mask.bounds(dot) == (700, 700, 701, 701)
 
     @pytest.mark.parametrize("text, wanted", [
-        ("@mask.crop.fit the girl", "the girl; crop fit white"), ("@mask.crop to fit the girl", "the girl; crop fit white"),
-        ("@mask.cutout.fit the girl", "the girl; crop fit white"), ("@mask.crop.fit 20px the girl", "the girl; crop fit white 20px"),
-        ("@mask.crop.fit the girl on black with a 5px margin", "the girl; crop fit black 5px"),
-        ("@mask.crop.fit the girl with 0px on transparent", "the girl; crop fit transparent 0px"),
-        ("@mask.crop.fit @image.1 the girl", "the girl; crop fit white"), ("@mask.crop.fit", mask.MAIN + "; crop fit white")])
+        ("@mask.cutout.fit the girl", "the girl; cutout fit white"), ("@mask.cutout to fit the girl", "the girl; cutout fit white"),
+        ("@mask.crop.fit the girl", "the girl; cutout fit white"), ("@mask.cutout fit the girl", "the girl; cutout fit white"),
+        ("@mask.cutout the fitted jacket", "the fitted jacket; cutout white"), ("@mask.cutout.fit 20px the girl", "the girl; cutout fit white 20px"),
+        ("@mask.cutout.fit the girl on black with a 5px margin", "the girl; cutout fit black 5px"),
+        ("@mask.cutout.fit the girl with 0px on transparent", "the girl; cutout fit transparent 0px"),
+        ("@mask.cutout.fit @image.1 the girl", "the girl; cutout fit white"), ("@mask.cutout.fit", mask.MAIN + "; cutout fit white")])
     def test_a_message_that_says_it_all(self, text, wanted):
         assert read(text, newest="@image.1") == [f'<macro name="mask" picture="@image.1">{wanted}</macro>']
 
     def test_it_makes_a_picture_of_the_thing_and_no_more(self, plus, monkeypatch):
         Seeing(monkeypatch)
         number = made_picture(plus)
-        send(plus, "@mask.crop.fit the white square on black")
+        send(plus, "@mask.cutout.fit the white square on black")
         (job,) = worked(plus)
         assert job["state"] == "done", job["error"]
         left, top, right, bottom = SQUARE
@@ -284,7 +287,7 @@ class TestACropThatFits:
         assert made.getpixel((0, 0)) == (0, 0, 0) and made.getpixel((30, 35)) == (255, 255, 255)
         # Its mask is still of the whole picture.
         assert (job["mask"]["of"], job["mask"]["width"]) == (f"@image.{number}", 200)
-        send(plus, "@mask.crop.fit 0px @mask.1", "op-2")
+        send(plus, "@mask.cutout.fit 0px @mask.1", "op-2")
         (again,) = worked(plus)
         assert opened(again).size == (40, 50)
 

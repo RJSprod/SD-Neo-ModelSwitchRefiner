@@ -54,8 +54,8 @@ def test_the_list_offers_the_ways_to_join_pictures(page):
     typed(page, "@concatenate.")
     assert set(drawn(page)) == {"@concatenate.horizontal", "@concatenate.vertical", "@concatenate.upscale.horizontal",
                                 "@concatenate.upscale.vertical"}
-    typed(page, "@mask.cr")
-    assert drawn(page) == ["@mask.crop.fit"]
+    typed(page, "@mask.cut")
+    assert drawn(page) == ["@mask.cutout", "@mask.cutout.fit"]
 
 
 def test_the_cards_of_a_sheet_and_of_an_upscale_to_a_size_say_what_was_asked(page):

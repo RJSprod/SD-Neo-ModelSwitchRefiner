@@ -1476,7 +1476,7 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         text = _roles_kept(text, every, notes)
     if each or any(name in text for name in mc_plus_tools.NAMES):
         text = _one_each(text, each or ((), ()), every, notes)
-    text = mc_plus_tools.before_upscale(text)
+    text = mc_plus_tools.joined_as_asked(mc_plus_tools.before_upscale(text), words)
     refused = {}
     read = calls(text)
     cut_at = len(read) - 1 if cut and read and read[-1]["form"] == "open" else None

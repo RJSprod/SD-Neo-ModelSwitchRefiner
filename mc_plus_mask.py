@@ -15,7 +15,7 @@ everywhere else".
   ``<macro name="mask" picture="@image.3">the jacket; grow 10</macro>`` (:func:`options`).
 * **Kept** with its job, never as one of the conversation's pictures: ``@mask.1`` is its number,
   nothing takes it for the newest picture, and its card shows the picture with everything else
-  dimmed (:func:`shown`). ``cutout`` also makes a picture, of the thing alone, where it was; ``crop fit``
+  dimmed (:func:`shown`). ``cutout`` also makes a picture, of the thing alone, where it was; ``cutout fit``
   makes one of nothing but the thing, at most :data:`MARGIN` pixels round it.
 * **Used** as ``mask="@mask.1"`` in a call of ``@edit`` or of a macro that edits a picture, whose
   result is put back into the picture it was given (:func:`put_back`).
@@ -39,10 +39,10 @@ MOST_BOXES = 12
 BOX_TOKENS = 1024
 MAIN = "the main subject"
 OPTIONS = ("cutout", "crop", "invert", "grow", "shrink", "soften")
-SAID = ("cutout", "crop.fit", "invert", "grow", "shrink", "soften")
-"""The options as a message names them."""
+SAID = ("cutout.fit", "cutout", "invert", "grow", "shrink", "soften")
+"""The options as a message names them. ``crop.fit`` is what ``cutout.fit`` was called at first, and is read as it."""
 MARGIN = 10
-"""The most room ``crop fit`` leaves between a thing and the picture's edge, in pixels."""
+"""The most room ``cutout fit`` leaves between a thing and the picture's edge, in pixels."""
 ROUND_IT = 0.25
 """How much of the picture round a box SAM2 sees with it, as a share of the box on each side."""
 LEAST_SEEN = 512
@@ -67,7 +67,7 @@ NO_TOOL = "There is no @mask.{name}. There are @mask, @mask.1 and so on, " + ", 
 NOT_SEEN = "The model did not find that in the picture. Say it another way, or name something larger."
 NOT_ASKED = "The model could not be asked where that is: {why}"
 NOTHING = "Nothing could be outlined there. Say it another way, or name something larger."
-UNREAD = "\"{step}\" could not be read. After what to look for: cutout, crop fit, invert, grow, shrink, soften."
+UNREAD = "\"{step}\" could not be read. After what to look for: cutout, cutout fit, invert, grow, shrink, soften."
 GONE = "@mask.{number} is no longer on disk."
 OTHER_SHAPE = ("The macro's picture came back in another shape than the one it was given, so it is shown whole "
                "and the mask was not used.")
@@ -91,7 +91,7 @@ def record() -> dict:
 
 # --------------------------------------------------------------- its call as words --
 
-_FIT = re.compile(r"^(?:crop(?:\s+to)?(?:\s+fit)?|cut\s?-?out\s+fit)(?:\s+(?:on\s+)?(white|transparent|black|gray|grey))?"
+_FIT = re.compile(r"^(?:crop(?:\s+to)?(?:\s+fit)?|cut\s?-?out(?:\s+to)?\s+fit)(?:\s+(?:on\s+)?(white|transparent|black|gray|grey))?"
                   r"(?:\s+(\d{1,4})\s*(?:px|pixels?)?)?[\s.]*$", re.IGNORECASE)
 _OPTION = re.compile(r"^(?:(cut\s?-?out)(?:\s+(?:on\s+)?(white|transparent|black|gray|grey))?|(invert(?:ed)?)|"
                      r"(grow|expand|shrink|soften|feather)(?:\s+by)?(?:\s+(\d{1,4}(?:\.\d)?)\s*(%|px|pixels)?)?)"
@@ -139,7 +139,7 @@ def said(one: dict) -> str:
     """An option as its call says it."""
     if one["do"] == "cutout":
         if one.get("fit") is not None:
-            return f"crop fit {one['colour']}" + (f" {one['fit']}px" if one["fit"] != MARGIN else "")
+            return f"cutout fit {one['colour']}" + (f" {one['fit']}px" if one["fit"] != MARGIN else "")
         return f"cutout {one['colour']}"
     if one["do"] == "invert":
         return "invert"
@@ -475,8 +475,8 @@ def guide(refs=(), masks=()) -> str:
         "what the mask holds is changed, and the rest of the picture stays exactly as it was. "
         '<macro name="edit" picture="@image.N" mask="@step.1">blur 30% outside</macro> blurs all but the jacket.',
         "After what to outline, with semicolons between: cutout white or cutout transparent makes a picture of it "
-        "alone, still where it was; crop fit white or crop fit transparent makes one cut down to it, 10 pixels "
-        "round it at most, or crop fit white 0px, for a sheet or to use it on its own. A later call can use either "
+        "alone, still where it was; cutout fit white or cutout fit transparent makes one cut down to it, 10 pixels "
+        "round it at most, or cutout fit white 0px, for a sheet or to use it on its own. A later call can use either "
         "as its picture. Also invert; grow 10, shrink 10 or soften 10, in pixels."]
     if masks:
         lines.append("Masks this conversation has, usable by number: " + "; ".join(

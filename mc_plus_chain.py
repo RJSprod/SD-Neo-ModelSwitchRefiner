@@ -13,7 +13,7 @@ guide when its turn comes (``mc_plus_jobs._refine``).
 * **@mask the jacket** beside a macro or an edit is what that keeps to; alone it is a mask for later.
 * **@concatenate** takes every picture made before it in the message and not used since, in order, and
   those named beside it. Cutouts one after another are each of the picture they began with, not of
-  one another, so "@mask.crop.fit the lamp, @mask.crop.fit the chair, then @concatenate" is a sheet.
+  one another, so "@mask.cutout.fit the lamp, @mask.cutout.fit the chair, then @concatenate" is a sheet.
 * **A picture named between a tool and its words** is as one named after them: "@edit.scale @image.3
   to 0.5mp".
 * **Anything not wholly read** -- a bit brighter, a question beside it -- is the model's to answer,
@@ -54,6 +54,8 @@ _MARGIN = re.compile(r"^\s*(?:with\s+)?(\d{1,4})\s*(?:px|pixels?)\b(?:\s+(?:of\s
                      r"\s*,?\s*\b(?:with|and)?\s*(?:an?\s+)?(\d{1,4})\s*(?:px|pixels?)(?:\s+(?:of\s+)?(?:margin|border|"
                      r"(?:white\s+)?(?:room|space)|padding))?(?:\s+(?:around|round)(?:\s+(?:it|them|her|him))?)?\s*$",
                      re.IGNORECASE)
+# "@mask.cutout to fit the girl"; "@mask.cutout fit" alone is no thing to look for either.
+_TO_FIT = re.compile(r"^\s*(?:to\s+fit\b|fit\s*(?:$|\d|(?:to|the|a|an|on|with)\b))", re.IGNORECASE)
 _LEFT_OVER = re.compile(r"\s+(?:on|in|from|of|at)$", re.IGNORECASE)
 _TRAILING = re.compile(r"(?:[\s,;:.→>-]|\b(?:and|then|next|now|please)\b)+$", re.IGNORECASE)
 
@@ -240,7 +242,7 @@ def _mask_unit(name: str, way: str, words: str, held) -> tuple | None:
     elif name == "invert":
         done = [masks.option("invert")]
     elif name in ("cutout", "crop"):
-        fitted, room = name == "crop" or way == "fit", ""
+        fitted, room = name == "crop" or way == "fit" or bool(_TO_FIT.match(said)), ""
 
         def room_round(said, room) -> tuple:
             margin = _MARGIN.search(_TRAILING.sub("", said)) if fitted and not room else None
@@ -248,13 +250,13 @@ def _mask_unit(name: str, way: str, words: str, held) -> tuple | None:
                 said, room)
 
         if fitted:
-            # "@mask.crop to fit the girl on black with 20px round it"
+            # "@mask.cutout to fit the girl on black with 20px round it"
             said = re.sub(r"^\s*(?:to\s+)?fit\b(?=\s*\S)(?:\s+to\b)?", "", said, flags=re.IGNORECASE)
         said, room = room_round(said, room)
         ground = re.search(r"\s*\b(?:on|with|in)?\s*(?:a\s+)?\b(white|transparent|black|gray|grey)\b(?:\s+background)?\s*$",
                            _TRAILING.sub("", said), re.IGNORECASE)
         said, room = room_round(said[:ground.start()] if ground else said, room)
-        done = [masks.option(f"{'crop fit' if fitted else 'cutout'} {ground[1] if ground else 'white'}{room}")]
+        done = [masks.option(f"{'cutout fit' if fitted else 'cutout'} {ground[1] if ground else 'white'}{room}")]
     said = _TRAILING.sub("", said)
     if _AND_DO.search(said):
         return None
