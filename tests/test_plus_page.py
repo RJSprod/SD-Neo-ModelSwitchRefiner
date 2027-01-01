@@ -1711,14 +1711,14 @@ def test_a_card_whose_job_did_not_change_is_kept_as_it_was(page):
     settle(page, 150)
     # The card shows the run the reader tapped: j1's, which does not change.
     pick_run(page, "j1")
-    page.evaluate("""() => { $$('.job').forEach((card) => { card.kept = card.dataset.job; });
+    page.evaluate("""() => { $$('.job').forEach((card) => { card.querySelector('.job-head').kept = card.dataset.job; });
         window.keptTiles = $$('.strip-item');
         window.askedBefore = calls.filter((c) => c[0] === 'picture').length; }""")
     page.evaluate("""() => { const plus = fake.view.conversation.plus;
         plus.jobs.j2 = Object.assign({}, plus.jobs.j2, {state: "done", state_text: "Done", seq: 9, over: true});
         setPlus(plus); }""")
     settle(page, 150)
-    found = page.evaluate("""() => ({kept: $$('.job').map((card) => card.kept || ''),
+    found = page.evaluate("""() => ({kept: $$('.job').map((card) => card.querySelector('.job-head').kept || ''),
         states: $$('.job').map((card) => card.dataset.state),
         tiles: $$('.strip-item').length === keptTiles.length
             && $$('.strip-item').every((tile, at) => tile === keptTiles[at]),
@@ -1732,7 +1732,8 @@ def test_a_card_whose_job_did_not_change_is_kept_as_it_was(page):
     # The run that ended is the card's, drawn again, once it is tapped.
     assert found["j2"] == "Picture 2 · Nothing made"
     pick_run(page, "j2")
-    assert page.evaluate("$$('.job').map((card) => [card.dataset.job, card.dataset.state, card.kept || ''])") \
+    assert page.evaluate("$$('.job').map((card) => [card.dataset.job, card.dataset.state, "
+                         "card.querySelector('.job-head').kept || ''])") \
         == [["j2", "done", ""]]
 
 

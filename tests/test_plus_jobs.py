@@ -248,6 +248,27 @@ class TestMakingJobs:
         assert found[third["id"]]["state"] == "done"
         assert job(first["id"])["written"] is False
 
+    def test_a_page_that_has_the_rest_is_told_what_changed(self, key):
+        """A long thread's jobs were all sent every two seconds while one ran (docs/28 §135)."""
+        macro("krea.cat")
+        first, second, third = made(key, [call("krea.cat")] * 3, named=["krea.cat"])
+
+        def told(since):
+            return {item["id"]: item["state"] for item in jobs.for_thread(key, since=jobs.changes_since(since))}
+
+        with jobs._lock:
+            jobs._end_locked(job(first["id"]), jobs.DONE)
+        at = jobs.changes_at()
+        # One that is over and was told already is not told again; those not over always are.
+        assert told(at) == {second["id"]: "queued", third["id"]: "queued"}
+        with jobs._lock:
+            jobs._end_locked(job(second["id"]), jobs.CANCELLED)
+        assert told(at) == {second["id"]: "cancelled", third["id"]: "queued"}
+        assert told(jobs.changes_at()) == {third["id"]: "queued"}
+        # Another process's count, or none, or not one: every job.
+        for said in ("", None, "other.3", at.partition(".")[0] + ".x", at.partition(".")[0]):
+            assert len(told(said)) == 3
+
     def test_a_file_that_cannot_be_read_is_no_jobs(self, data):
         (data / jobs.FILE_NAME).write_text("{not json", encoding="utf-8")
         assert jobs.for_ids(["j0123456789abcdef"])[0]["state"] == "gone"

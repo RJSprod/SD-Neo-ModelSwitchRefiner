@@ -19,8 +19,20 @@
 // composer's own box, which the panel did next, displaced the draft, turned
 // Send into Save and needed a strip to say which message the box held -- and
 // LLM Studio's edit row did the same under its transcript. A native `<dialog>`
-// opened with `showModal()` is in the top layer, contains focus, takes Escape,
-// and needs neither surface to change shape.
+// in the top layer contains focus, takes Escape, and needs neither surface to
+// change shape.
+//
+// Why it is not `showModal()`
+// ---------------------------
+// "I am still getting very bad performance when opening the edit" (2027-01-01).
+// A modal dialog makes everything else on the page inert, and the browser works
+// out the style of every element again to do it -- Forge's page has tens of
+// thousands -- once as it opens and once as it closes: 0.4 s each on a page of
+// that size with a slowed processor, the whole page standing still. The dialog
+// is shown in a layer of its own instead (`layer`): a popover over the whole
+// window, in the same top layer, that takes every press meant for the page, with
+// the Tab key kept inside it (`keepInside`). A browser without popovers has
+// `showModal()` as before.
 //
 // Why it is not full screen
 // -------------------------
@@ -142,8 +154,19 @@
                 height: root.clientHeight || window.innerHeight || 640};
     }
 
+    /** What has the keyboard, a shadow root's own where it is in one. */
+    function focused() {
+        let found = document.activeElement || null;
+        while (found && found.shadowRoot && found.shadowRoot.activeElement) found = found.shadowRoot.activeElement;
+        return found && found !== document.body ? found : null;
+    }
+
     function Editor() {
         this.dialog = null;
+        // The popover the dialog is shown in, where the browser has them, and what had
+        // the keyboard before it.
+        this.layer = null;
+        this.before = null;
         this.controls = {};
         // What the opener put over the box while it is open (`tools`).
         this.tools = null;
@@ -224,6 +247,21 @@
         const dialog = this.dialog;
         if (this.shown) return;
         this.shown = true;
+        this.before = focused();
+        if (this.layer) {
+            try {
+                dialog.setAttribute("open", "");
+                this.layer.showPopover();
+                this.follow(true);
+                return;
+            } catch (error) {
+                // Not to be had after all: the dialog on the page's body, as a modal one.
+                dialog.removeAttribute("open");
+                document.body.appendChild(dialog);
+                document.body.removeChild(this.layer);
+                this.layer = null;
+            }
+        }
         try {
             if (typeof dialog.showModal === "function") dialog.showModal();
             else dialog.setAttribute("open", "");
@@ -241,8 +279,17 @@
         this.follow(false);
         this.dropTools();
         this.showPictures(null);
-        if (typeof this.dialog.close === "function") this.dialog.close();
+        if (this.layer) {
+            this.dialog.removeAttribute("open");
+            this.layer.hidePopover();
+        } else if (typeof this.dialog.close === "function") this.dialog.close();
         else this.dialog.removeAttribute("open");
+        // The keyboard back where it was, as a modal dialog gives it back.
+        const before = this.before;
+        this.before = null;
+        if (this.layer && before && before.isConnected && typeof before.focus === "function") {
+            before.focus({preventScroll: true});
+        }
         return true;
     };
 
@@ -583,6 +630,19 @@
         view[verb]("scroll", this._refit);
     };
 
+    /** Tab goes round inside the dialog, as in a modal one. */
+    Editor.prototype.keepInside = function (event) {
+        if (event.key !== "Tab" || !this.layer || event.altKey || event.ctrlKey || event.metaKey) return;
+        const stops = Array.prototype.filter.call(
+            this.dialog.querySelectorAll("button, textarea, input, select, a[href]"),
+            (node) => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length > 0);
+        if (!stops.length) return;
+        const edge = event.shiftKey ? stops[0] : stops[stops.length - 1];
+        if (document.activeElement !== edge && this.dialog.contains(document.activeElement)) return;
+        event.preventDefault();
+        (event.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
+    };
+
     Editor.prototype.keyed = function (event) {
         if (event.isComposing || event.keyCode === 229) return;   // IME
         if (event.key !== "Enter") return;
@@ -706,6 +766,7 @@
             this.cancel();
         });
         dialog.addEventListener("keydown", (event) => {
+            this.keepInside(event);
             if (event.key !== "Escape") return;
             event.preventDefault();
             event.stopPropagation();
@@ -713,7 +774,23 @@
         });
 
         Object.assign(c, {heading, warning, figure, picture, strip, tiles, add, file, text, hint, note, cancel, done});
-        document.body.appendChild(dialog);
+        if (typeof dialog.showPopover === "function") {
+            const layer = make("div", "mc-message-editor-layer");
+            layer.setAttribute("popover", "manual");
+            // Over the page like the dialog in it, to whatever asks (the Forge Assistant's
+            // focus mode, its tap outside, the pop-over's Escape).
+            layer.setAttribute("role", "presentation");
+            layer.setAttribute("aria-modal", "true");
+            // A press beside the dialog is nobody's, and leaves the keyboard in the words.
+            layer.addEventListener("mousedown", (event) => {
+                if (event.target === layer) event.preventDefault();
+            });
+            layer.appendChild(dialog);
+            document.body.appendChild(layer);
+            this.layer = layer;
+        } else {
+            document.body.appendChild(dialog);
+        }
         this.dialog = dialog;
     };
 

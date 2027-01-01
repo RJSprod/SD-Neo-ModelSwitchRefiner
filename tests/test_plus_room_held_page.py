@@ -79,9 +79,13 @@ def test_a_reply_cleared_under_the_reader_leaves_them_where_they_are(page):
 
 def test_a_press_on_the_transcript_as_it_shrinks_does_not_dock_them(page):
     before = opened(page)
+    # Beside the messages: a press on one is a tap of it as it ends, since it stays the same
+    # element (docs/28 §135), and shows its actions.
+    spot = page.evaluate("""() => { const r = $('.transcript [data-row="13"]').getBoundingClientRect();
+        return [$('.transcript').getBoundingClientRect().left + 6, r.top + r.height / 2]; }""")
+    page.mouse.move(*spot)
     page.mouse.down()
     draw(page, "…")
-    # Longer than a tap, which would show the message's actions (docs/28 §122).
     settle(page, 520)
     page.mouse.up()
     settle(page, 500)

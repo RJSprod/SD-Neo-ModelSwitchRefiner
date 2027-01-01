@@ -9900,6 +9900,26 @@
     overflow: hidden;
 }
 
+/* What it is shown in where the browser has popovers: the whole window, over the page
+   and taking every press meant for it, with nothing of the page made inert -- which
+   costs the whole page's style, twice (mc_message_editor.js). Nothing says its
+   `display`: a popover that is not shown is the browser's to hide. */
+.mc-message-editor-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 2100;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--body-text-color, CanvasText) 40%, transparent);
+    color: inherit;
+}
+
 /* The page behind it, dimmed in the theme's own ink rather than a colour of
    this file's: dark under a light theme, light under a dark one. */
 .mc-message-editor::backdrop {
