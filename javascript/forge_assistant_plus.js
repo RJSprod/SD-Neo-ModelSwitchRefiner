@@ -1135,6 +1135,25 @@
             .replace(/\n{3,}/g, "\n\n").replace(/[ \t]+\n/g, "\n").trim();
     }
 
+    /** A message's words but for the lines that say what its macros made, which its thread
+     *  gains one by one as they come (the room's `sameMessage`). */
+    function withoutResults(text) {
+        return String(text || "").replace(RESULT_LINE, "").replace(/\s+$/, "");
+    }
+
+    /** A row of a thread as one string, kept with the row: it is the same object until the
+     *  thread is read again, and then mostly says the same. */
+    const rowMarks = new WeakMap();
+
+    function rowMark(row) {
+        let mark = rowMarks.get(row);
+        if (mark === undefined) {
+            mark = JSON.stringify(row);
+            rowMarks.set(row, mark);
+        }
+        return mark;
+    }
+
     /** The macros a reply calls, in order: what the cards are drawn for. */
     function callNames(text) {
         const names = [];
@@ -3718,6 +3737,10 @@
         this.seenActive = new Set();
         this.goneTries = new Map();
         this.drawnCards = new Map();
+        // What each bubble was last painted from (`paint`, `asPainted`), and what was last
+        // taken in (`merge`).
+        this.painted = new Map();
+        this.merged = null;
         this.view = null;
         this.nearFor = "";
         this.pollTimer = 0;
@@ -3958,7 +3981,12 @@
     };
 
     /** Every one attached marked wherever this place draws it, and nothing else. */
+    Cards.prototype.attachedKey = function () {
+        return this.attachedRefs().map((ref) => (ref.thread || "") + ":" + ref.kind + ":" + ref.number).join(",");
+    };
+
     Cards.prototype.markAttached = function () {
+        this.attachedDrawn = this.attachedKey();
         const wanted = new Set(this.attachedRefs().filter((ref) => !ref.thread).map((ref) =>
             (ref.kind === "video" ? "video." : "image.") + (Number(ref.number) || 0)));
         this.drawnCards.forEach((entry) => {
@@ -4002,9 +4030,10 @@
         if (!this.opened || this.opened.key !== key) this.opened = {key, asked: false, polled: false};
         this.view = view;
         this.merge(view);
-        this.paint();
+        const changed = this.paint(true);
         this.schedule();
         this.resumeHeld();
+        if (!changed && this.nearFor) return;
         // A thread opened, or a picture more in it: not every time it is drawn.
         const pictures = this.threadKey() + " " + this.mediaList().length;
         if (pictures !== this.nearFor) this.nearSoon();
@@ -4121,8 +4150,10 @@
         this.refreshTimers.forEach((timer) => window.clearTimeout(timer));
         this.refreshTimers = [];
         this.drawnCards = new Map();
+        this.painted = new Map();
+        this.merged = null;
         this.live = new Map();
-        this.strips.forEach(dropStrip);
+        this.strips.forEach((kept) => this.forgetStrip(kept));
         this.strips = new Map();
         this.writingAt = new Map();
         this.figures = new Map();
@@ -4132,6 +4163,12 @@
             } catch (error) { /* its document is gone */ }
         }
         this.mediaWatch = null;
+        if (this.rowWatch) {
+            try {
+                this.rowWatch.disconnect();
+            } catch (error) { /* its document is gone */ }
+        }
+        this.rowWatch = null;
         this.watched = new Set();
         this.view = null;
     };
@@ -4143,8 +4180,9 @@
     Cards.prototype.mergeJob = function (job) {
         if (!job || !job.id) return false;
         const had = this.jobs.get(job.id);
+        if (had === job) return false;
         if (had && job.state !== "gone" && (Number(had.seq) || 0) > (Number(job.seq) || 0)) return false;
-        if (had && JSON.stringify(had) === JSON.stringify(job)) return false;
+        if (had && rowMark(had) === rowMark(job)) return false;
         this.jobs.set(job.id, job);
         if (isActive(job) || job.state === "proposed") this.seenActive.add(job.id);
         else if (isOver(job) && this.seenActive.has(job.id)) {
@@ -4158,6 +4196,11 @@
     Cards.prototype.merge = function (view) {
         const plus = view.conversation && view.conversation.plus;
         const key = viewKey(view);
+        // Nothing read since: the view is drawn again for a piece of a reply, a key typed.
+        const messages = (view.conversation && view.conversation.messages) || null;
+        const last = this.merged;
+        if (last && last.key === key && last.plus === plus && last.messages === messages) return;
+        this.merged = {key, plus, messages};
         const ids = new Set(this.idsByKey.get(key) || []);
         ((view.conversation && view.conversation.messages) || []).forEach((row) => {
             (row.plus_jobs || []).forEach((id) => ids.add(id));
@@ -4241,8 +4284,9 @@
         const key = viewKey(view);
         this.polling = true;
         const path = "/jobs?character=" + encodeURIComponent(selection.character)
-            + "&thread=" + encodeURIComponent(selection.thread);
+            + "&thread=" + encodeURIComponent(selection.thread) + this.sinceOf(key);
         return api(path, {deadline: REQUEST_MS}).then((found) => {
+            this.askedAt = {key, at: String(found.at || "")};
             const ids = new Set(this.idsByKey.get(key) || []);
             let changed = false;
             (found.jobs || []).forEach((job) => {
@@ -4258,7 +4302,7 @@
             });
             this.idsByKey.set(key, Array.from(ids));
             this.busyByKey.set(key, !!found.busy);
-            if (changed && this.view) this.paint();
+            if (changed && this.view) this.paint(true);
             if (this.opened && this.opened.key === key) {
                 this.opened.polled = true;
                 this.resumeHeld();
@@ -4269,6 +4313,16 @@
             this.schedule();
             return done;
         });
+    };
+
+    /** What a poll says of the one before it: where the changes stood then, so the server
+     *  answers the jobs that changed after it and not every job of a long thread again --
+     *  once every job this thread's replies name is here. */
+    Cards.prototype.sinceOf = function (key) {
+        const last = this.askedAt;
+        if (!last || last.key !== key || !last.at) return "";
+        const whole = this.idsOf().every((id) => this.jobs.has(id) && !this.starting(id));
+        return whole ? "&since=" + encodeURIComponent(last.at) : "";
     };
 
     Cards.prototype.forgeRunning = function () {
@@ -4314,16 +4368,46 @@
         });
     };
 
+    /** What a bubble's cards are painted from, beside its own row: each run of its gallery
+     *  as it is known now, the one chosen, and whether its message shows its actions. */
+    Cards.prototype.paintedFrom = function (node, row) {
+        const group = this.groupsOf(Array.isArray(row.plus_jobs) ? row.plus_jobs : [])[0];
+        const runs = [];
+        if (group) {
+            group.ids.forEach((id) => {
+                const job = this.jobs.get(id);
+                runs.push(id, job, (!job || job.state === "gone") && this.starting(id));
+            });
+            runs.push(this.chosen.get(group.call));
+        }
+        return {node, mark: rowMark(row), open: this.messageOpen(node, row), runs};
+    };
+
+    /** Whether a bubble's cards stand as they were painted: nothing of them has changed. */
+    function asPainted(was, now) {
+        return !!was && was.node === now.node && was.open === now.open && was.mark === now.mark
+            && was.runs.length === now.runs.length && was.runs.every((one, at) => one === now.runs[at]);
+    }
+
     /** A card in every reply for each macro it called, and the number a picture of
      *  yours goes by on your message. A card is made again only when its job
-     *  changed: a picture already shown stays as it is. */
-    Cards.prototype.paint = function () {
+     *  changed: a picture already shown stays as it is. `changed`: only the bubbles
+     *  something changed in are painted, the rest left as they stand -- a piece of a
+     *  reply, a picture that came, is one bubble's, and every card of a long thread was
+     *  gone over for each (2027-01-01: "while images are being generated the UI is slow,
+     *  like hard to interact with"). Whether anything was painted. */
+    Cards.prototype.paint = function (changed) {
         const view = this.view;
         const doc = this.ask("doc");
-        if (!view || !doc) return;
+        if (!view || !doc) return false;
         const bubbles = this.ask("bubbles") || [];
         const drawn = new Map();
+        const painted = new Map();
+        // The galleries and cards painted now: what is laid out again after.
+        const calls = new Set();
+        const cards = new Set();
         let moved = false;
+        let some = !changed || bubbles.length !== this.painted.size;
         // Each call's card as it was drawn, before any is drawn again.
         const before = new Map();
         this.drawnCards.forEach((entry) => {
@@ -4337,11 +4421,25 @@
             const node = entry && entry.node;
             const row = entry && entry.row;
             if (!node || !row) return;
+            const was = this.painted.get(node);
+            const now = this.paintedFrom(node, row);
+            const answers = row.role !== "user" && !!(asked || opened || looked);
+            // A LoRA compare, boxes or notes under it are their own to paint, and so is taking
+            // them away.
+            now.answers = answers;
+            const stands = !!changed && !row.provisional && !answers && asPainted(was, now) && !was.answers;
+            painted.set(node, now);
+            if (!stands) some = true;
             if (row.role === "user") {
                 asked = row.lora_compare || null;
                 opened = row.boxes || null;
                 looked = row.inspect || null;
-                if (this.paintBadge(node, row, doc)) moved = true;
+                if (!stands && this.paintBadge(node, row, doc)) moved = true;
+                return;
+            }
+            if (stands) {
+                (was.cards || []).forEach(([id, card]) => drawn.set(id, card));
+                now.cards = was.cards;
                 return;
             }
             const compared = asked ? this.compareOf(asked, !!row.provisional)
@@ -4362,6 +4460,7 @@
             const place = this.ask("holder", node, true);
             if (!place || !place.box) return;
             const box = place.box;
+            now.cards = [];
             // One card a reply: its gallery of every picture its calls made, the card
             // under it the run selected (2026-12-21).
             const wanted = this.groupsOf(ids).map((group) => {
@@ -4380,15 +4479,35 @@
                     ? Object.assign({}, known, {starting: true}) : known;
                 const key = cardKey(job);
                 const kept = this.drawnCards.get(id);
-                const card = kept && kept.key === key && kept.node.ownerDocument === doc
-                    ? kept.node : this.card(job, doc);
+                const one = before.get(group.call);
+                // As it stands, for what its next run has not (`keepCardShape`).
+                const shape = one && kept !== one || one && one.key !== key
+                    ? (one.node.isConnected ? cardShape(one.node) : one.shape) : null;
+                let card = kept && kept.key === key && kept.node.ownerDocument === doc ? kept.node : null;
+                const fresh = !card;
+                if (!card) {
+                    card = this.card(job, doc);
+                    // The card that is there is given what the new one holds, its gallery
+                    // left where it stands: moved from card to card as each run started, the
+                    // row lost its scroll every time, and whatever was scrolling it
+                    // (2027-01-01: "while they draw, i get scrolled through the gallery to
+                    // the first as they come in").
+                    if (one && one.node.parentNode === box && one.node.ownerDocument === doc) {
+                        card = becomeCard(one.node, card);
+                    }
+                }
                 // Its details while its message shows its actions, whichever run it shows.
-                if (setDetails(card, this.messageOpen(node, row))) moved = true;
-                this.keepCardShape(card, before.get(group.call), group);
+                if (setDetails(card, now.open)) moved = true;
+                this.keepCardShape(card, shape, group, fresh);
                 this.paintLabel(card, job, doc);
                 this.paintGallery(card, group, id, doc);
                 this.paintStopAll(card, group, doc);
-                drawn.set(id, {node: card, key, call: group.call, ids: group.ids, bubble: node, row});
+                const entryNow = {id, node: card, key, call: group.call, ids: group.ids, bubble: node, row,
+                                  shape: kept && kept.node === card ? kept.shape : null};
+                drawn.set(id, entryNow);
+                now.cards.push([id, entryNow]);
+                calls.add(group.call);
+                cards.add(entryNow);
                 return card;
             });
             if (compared) wanted.unshift(compared);
@@ -4400,26 +4519,51 @@
             });
             wanted.forEach((card, at) => {
                 if (box.children[at] === card) return;
+                // A row put in another place in the page is at its start there, whoever's
+                // hand is on it: it is put back where it was (`settleStrips`). Left to the
+                // hand, a row being scrolled as a picture came went to its first.
+                now.cards.forEach(([, one]) => {
+                    const kept = one.node === card ? this.strips.get(one.call) : null;
+                    if (kept) kept.laid = false;
+                });
                 box.insertBefore(card, box.children[at] || null);
                 moved = true;
             });
         });
         this.drawnCards = drawn;
-        drawn.forEach((entry, id) => this.paintLive(id));
+        this.painted = painted;
+        // What is attached is the draft's to say, whatever was painted.
+        if (some || this.attachedKey() !== this.attachedDrawn) this.markAttached();
+        if (!some) return false;
+        cards.forEach((entry) => this.paintCard(entry));
+        // And how far each run of theirs has got, in its tile.
+        calls.forEach((call) => this.paintRow(this.strips.get(call)));
         // Rows of runs laid out once they are in the page, where they were scrolled to;
         // a lone picture as tall as a picture of the row would be.
-        this.settleStrips();
-        this.fitMedia();
+        this.settleStrips(calls);
+        this.fitMedia(cards);
         this.watchMedia();
-        this.markAttached();
-        this.noteCardShapes();
+        this.noteCardShapes(cards);
         if (moved) this.ask("drawn");
         // What the place's Send says may follow the jobs: Stop while a prompt is being
         // written (the room's `paintSend`).
         this.ask("painted");
         // A view full screen of this conversation moves through what it has now.
         if (viewing && viewing.cards === this) viewing.refresh();
+        return true;
     };
+
+    /** The card `standing` made the one `made` is -- its run, its state and everything under
+     *  its gallery -- with the gallery never taken out of the page. */
+    function becomeCard(standing, made) {
+        Array.prototype.slice.call(standing.childNodes).forEach((child) => {
+            if (!child.classList || !child.classList.contains("job-strip")) standing.removeChild(child);
+        });
+        while (made.firstChild) standing.appendChild(made.firstChild);
+        standing.dataset.job = made.dataset.job;
+        standing.dataset.state = made.dataset.state;
+        return standing;
+    }
 
     /** Stop all images -- or videos -- on the reply's card while any of its runs is still
      *  to be made, whichever run is selected (2026-12-21: "Stop all images stays for the
@@ -4519,7 +4663,7 @@
         const call = place + ":" + writing;
         const before = this.writingAt.get(place);
         if (before && before !== call) {
-            dropStrip(this.strips.get(before));
+            this.forgetStrip(this.strips.get(before));
             this.strips.delete(before);
             this.chosen.delete(before);
         }
@@ -4538,7 +4682,7 @@
         const kept = this.strips.get(was);
         if (!kept || this.strips.has(group.call)) {
             // The saved reply has a row already: the one it was written in goes.
-            if (kept) dropStrip(kept);
+            if (kept) this.forgetStrip(kept);
             this.strips.delete(was);
             this.chosen.delete(was);
             return;
@@ -4582,7 +4726,7 @@
      *  room of the same height, so the row stays where it was; and while a run of it is
      *  still being made, or it shows a run the reader chose, the card is at least as tall
      *  as the one before, so nothing under it moves up. Until the row is turned to one run at a time. */
-    Cards.prototype.keepCardShape = function (card, was, group) {
+    Cards.prototype.keepCardShape = function (card, shape, group, fresh) {
         const open = this.rowOpen(group.call) && group.ids.length > 1;
         if (!open) {
             Array.prototype.slice.call(card.querySelectorAll(":scope > .job-line-kept"))
@@ -4590,11 +4734,9 @@
             if (card.style.minHeight) card.style.minHeight = "";
             return;
         }
-        if (!was || was.node === card) return;
-        // Its reply drawn again for a new revision, the card it takes the place of is out
-        // of the page: as it was last drawn (`noteCardShapes`).
-        const shape = was.node.isConnected ? cardShape(was.node) : was.shape;
-        if (!shape) return;
+        // `shape`: the card it takes the place of, as it stood -- or, its reply drawn again
+        // and it out of the page with it, as it was last drawn (`noteCardShapes`).
+        if (!shape || !fresh) return;
         let after = card.querySelector(":scope > .job-head");
         shape.lines.forEach((wanted) => {
             const found = Array.prototype.find.call(card.children, (child) =>
@@ -4631,8 +4773,8 @@
     };
 
     /** The shape of each card whose runs show as the row, once drawn. */
-    Cards.prototype.noteCardShapes = function () {
-        this.drawnCards.forEach((entry) => {
+    Cards.prototype.noteCardShapes = function (entries) {
+        (entries || this.drawnCards).forEach((entry) => {
             if (entry.ids && entry.ids.length > 1 && entry.node.isConnected && this.rowOpen(entry.call)) {
                 entry.shape = cardShape(entry.node);
             }
@@ -4798,12 +4940,6 @@
     /** A row taken out for good: out of its card, and nothing watching it. */
     function dropStrip(kept) {
         if (!kept) return;
-        if (kept.watch) {
-            try {
-                kept.watch.disconnect();
-            } catch (error) { /* its document is gone */ }
-            kept.watch = null;
-        }
         if (kept.node && kept.node.parentNode) kept.node.parentNode.removeChild(kept.node);
     }
 
@@ -4905,8 +5041,8 @@
     /** A card's lone picture or video and a cancelled run's tile as tall as a picture of
      *  its gallery: `--job-tile` on the card (`CARD_STYLE`), written only when it
      *  changed. Whether it changed. */
-    function fitCardMedia(card) {
-        const width = cardInner(card);
+    function fitCardMedia(card, inner) {
+        const width = inner === undefined ? cardInner(card) : inner;
         if (!width) return false;
         const side = galleryShown(card.ownerDocument.defaultView, width);
         const tile = side + "px";
@@ -4954,19 +5090,24 @@
 
     /** Every row, and every card's lone picture, sized to the gallery's height again. */
     Cards.prototype.fitAll = function () {
-        this.strips.forEach((kept) => {
-            if (kept.node.isConnected) this.fitStrip(kept);
-        });
+        this.fitStrips(Array.from(this.strips.values()));
         this.fitMedia();
     };
 
-    Cards.prototype.fitMedia = function () {
-        let moved = false;
-        this.drawnCards.forEach((entry) => {
-            if (entry && entry.node && fitCardMedia(entry.node)) moved = true;
+    Cards.prototype.fitMedia = function (entries) {
+        const cards = [];
+        (entries || this.drawnCards).forEach((entry) => {
+            if (entry && entry.node) cards.push(entry.node);
         });
-        if (moved) this.ask("drawn");
+        if (fitCards(cards)) this.ask("drawn");
     };
+
+    /** Cards' media sized, every width read before any size is written: written between, each
+     *  read laid the whole conversation out again. Whether any changed. */
+    function fitCards(cards) {
+        const widths = cards.map(cardInner);
+        return cards.filter((card, at) => fitCardMedia(card, widths[at])).length > 0;
+    }
 
     /** The cards drawn, watched for a change of their width -- a window, a panel or a
      *  bubble made wider or narrower -- and a lone picture sized again after it. The size
@@ -4981,11 +5122,15 @@
             this.mediaWatch = new win.ResizeObserver((entries) => {
                 const cards = entries.map((entry) => entry.target);
                 win.requestAnimationFrame(() => {
-                    let moved = false;
-                    cards.forEach((card) => {
-                        if (card.isConnected && fitCardMedia(card)) moved = true;
+                    const there = cards.filter((card) => card.isConnected);
+                    if (fitCards(there)) this.ask("drawn");
+                    // And as they stand now, should their reply be drawn again.
+                    const sized = new Set(there);
+                    const entries = [];
+                    this.drawnCards.forEach((entry) => {
+                        if (sized.has(entry.node)) entries.push(entry);
                     });
-                    if (moved) this.ask("drawn");
+                    this.noteCardShapes(entries);
                 });
             });
         }
@@ -5049,12 +5194,13 @@
         const key = JSON.stringify(this.tilesOf(group).map((tile) => [tile.key, tile.state, tile.runId]));
         let kept = this.strips.get(call);
         if (!kept || kept.node.ownerDocument !== doc) {
-            if (kept) dropStrip(kept);
+            if (kept) this.forgetStrip(kept);
             kept = {node: this.strip(group, doc), key: "", call, scroll: 0, laid: false,
                     moved: false, opened: false, pressed: false};
             this.strips.set(call, kept);
             this.wireStrip(kept);
         }
+        kept.ids = new Set(group.ids);
         if (kept.key !== key) {
             this.fillStrip(kept, group, doc);
             kept.key = key;
@@ -5091,6 +5237,9 @@
      *  slider of its height at the right. */
     Cards.prototype.strip = function (group, doc) {
         const strip = make(doc, "div", "job-strip");
+        // Its height from the first, so a thread opened is laid out once: `fitStrips` finds it
+        // as it is to be (but where an old count of pictures in view is still to be read).
+        strip.style.setProperty("--strip-tile", galleryShown(doc.defaultView || window, 0) + "px");
         // Said only where nothing else has words of its own: the space around the pictures.
         strip.title = "Tap the message or the space around the pictures to show or hide its actions and details";
         const row = make(doc, "div", "strip-row");
@@ -5307,11 +5456,15 @@
     /** Every drawn tile of a run -- or of every run -- painted as its run is now. */
     Cards.prototype.paintTiles = function (id) {
         this.strips.forEach((kept) => {
-            const row = kept && kept.node && kept.node.querySelector(".strip-row");
-            if (!row) return;
-            Array.prototype.forEach.call(row.children, (item) => {
-                if (!id || item.getAttribute("data-run") === id) this.paintTile(item);
-            });
+            if (!id || !kept.ids || kept.ids.has(id)) this.paintRow(kept, id);
+        });
+    };
+
+    Cards.prototype.paintRow = function (kept, id) {
+        const row = kept && kept.node && kept.node.querySelector(".strip-row");
+        if (!row) return;
+        Array.prototype.forEach.call(row.children, (item) => {
+            if (!id || item.getAttribute("data-run") === id) this.paintTile(item);
         });
     };
 
@@ -5465,6 +5618,36 @@
         onTaps(face, {single: choose, double: () => {}, key: "run:" + tile.key});
     };
 
+    /** A row watched for its width: every row by one observer, so a window made wider is
+     *  one pass over all of them (`fitStrips`), not each in turn. */
+    Cards.prototype.watchRow = function (kept, row) {
+        if (typeof ResizeObserver !== "function") return;
+        if (!this.rowWatch) {
+            this.rowWatch = new ResizeObserver((entries) => {
+                const rows = new Set(entries.map((entry) => entry.target));
+                const changed = [];
+                this.strips.forEach((one) => {
+                    if (!rows.has(one.row)) return;
+                    const width = one.row.clientWidth;
+                    if (width === one.width) return;
+                    one.width = width;
+                    changed.push(one);
+                });
+                this.fitStrips(changed);
+            });
+        }
+        kept.row = row;
+        kept.width = 0;
+        this.rowWatch.observe(row);
+    };
+
+    /** A gallery taken out for good, and its row no longer watched. */
+    Cards.prototype.forgetStrip = function (kept) {
+        if (!kept) return;
+        if (this.rowWatch && kept.row) this.rowWatch.unobserve(kept.row);
+        dropStrip(kept);
+    };
+
     /** A row's own listeners: its size, its scroll, the wheel, its scrubber. */
     Cards.prototype.wireStrip = function (kept) {
         const strip = kept.node;
@@ -5503,15 +5686,7 @@
             if (event.ctrlKey || event.metaKey) return;
             if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) hand();
         }, {passive: true});
-        if (typeof ResizeObserver === "function") {
-            let width = 0;
-            kept.watch = new ResizeObserver(() => {
-                if (row.clientWidth === width) return;
-                width = row.clientWidth;
-                this.fitStrip(kept);
-            });
-            kept.watch.observe(row);
-        }
+        this.watchRow(kept, row);
         // A finger's swipe past either end of the row is not the browser's Back.
         row.addEventListener("touchstart", () => {
             touching = true;
@@ -5654,33 +5829,40 @@
      *  it was: to its end when a run came while it was open, back to where it was
      *  when it was moved in the page; and then the card's run brought into view where
      *  it is to be. */
-    Cards.prototype.settleStrips = function () {
-        this.strips.forEach((kept) => {
-            if (!kept.node.isConnected) return;
-            this.fitStrip(kept);
-            const row = kept.node.querySelector(".strip-row");
-            if (!kept.laid && row.clientWidth > 0) {
-                kept.laid = true;
+    Cards.prototype.settleStrips = function (calls) {
+        const shown = [];
+        this.strips.forEach((kept, call) => {
+            if (kept.node.isConnected && (!calls || calls.has(call) || kept.reveal)) shown.push(kept);
+        });
+        this.fitStrips(shown, () => {
+            // Where each row is to be, read for all before any is moved.
+            const places = shown.map((kept) => {
+                const row = kept.node.querySelector(".strip-row");
+                if (!(row.clientWidth > 0) || (kept.laid && kept.moving())) return null;
                 const room = Math.max(0, row.scrollWidth - row.clientWidth);
                 const wanted = Math.min(room, Math.max(0, kept.scroll === Infinity ? room : kept.scroll || 0));
-                if (Math.abs(row.scrollLeft - wanted) >= 1) row.scrollLeft = wanted;
-                kept.scroll = wanted;
-            } else if (row.clientWidth > 0 && !kept.moving()) {
+                return {kept, row, wanted, now: row.scrollLeft};
+            });
+            places.forEach((place) => {
+                if (!place) return;
                 // A row moved in the page -- its reply drawn again, for a new revision --
                 // loses its scroll and says nothing: it goes back to where it was.
-                const room = Math.max(0, row.scrollWidth - row.clientWidth);
-                const wanted = Math.min(room, Math.max(0, kept.scroll || 0));
-                if (Math.abs(row.scrollLeft - wanted) >= 1) row.scrollLeft = wanted;
-            }
-            // Not under a tap: the row slid along between the two taps of a double tap
-            // put the second on another picture, or none. Once the tap is over.
-            if (kept.reveal && kept.laid && tapping()) {
-                this.settleAfterTap();
-            } else if (kept.reveal && kept.laid) {
+                if (Math.abs(place.now - place.wanted) >= 1) place.row.scrollLeft = place.wanted;
+                if (place.kept.laid) return;
+                place.kept.laid = true;
+                place.kept.scroll = place.wanted;
+            });
+            shown.forEach((kept) => {
+                if (!kept.reveal || !kept.laid) return;
+                // Not under a tap: the row slid along between the two taps of a double tap
+                // put the second on another picture, or none. Once the tap is over.
+                if (tapping()) {
+                    this.settleAfterTap();
+                    return;
+                }
                 kept.reveal = false;
                 this.revealRun(kept);
-            }
-            this.drawScrubber(kept);
+            });
         });
     };
 
@@ -5716,87 +5898,127 @@
      *  and its slider saying so. Its tiles are as wide as they are tall, so
      *  the row's place is scaled with the height: what was at its left edge stays there. */
     Cards.prototype.fitStrip = function (kept) {
-        const strip = kept.node;
-        const row = strip.querySelector(".strip-row");
-        const width = row ? row.clientWidth : 0;
-        const win = strip.ownerDocument.defaultView || window;
+        this.fitStrips([kept]);
+    };
+
+    /** Rows sized together: every one read, then every one written, and only then the next
+     *  thing read. Done a row at a time, each read after another's write laid the whole
+     *  conversation out again, once or twice for every reply in it: a long thread stood still
+     *  for a second as it was opened, and for half of one at every picture that came
+     *  (2027-01-01). `place`: what puts the rows where they were, between their sizes and
+     *  their scrubbers. */
+    Cards.prototype.fitStrips = function (rows, place) {
+        const shown = rows.filter((kept) => kept && kept.node && kept.node.isConnected);
+        if (!shown.length) return;
+        const win = shown[0].node.ownerDocument.defaultView || window;
         const highest = galleryHighest(win);
-        const height = galleryShown(win, width);
-        const tile = height + "px";
-        const was = parseFloat(strip.style.getPropertyValue("--strip-tile")) || 0;
-        if (strip.style.getPropertyValue("--strip-tile") !== tile) {
-            strip.style.setProperty("--strip-tile", tile);
-            if (was > 0 && width > 0 && kept.laid && row.scrollLeft > 0) {
-                const room = Math.max(0, row.scrollWidth - row.clientWidth);
-                const to = Math.min(room, Math.round(row.scrollLeft * height / was));
-                if (Math.abs(row.scrollLeft - to) >= 1) row.scrollLeft = to;
-                kept.scroll = row.scrollLeft;
+        const sized = shown.map((kept) => {
+            const row = kept.node.querySelector(".strip-row");
+            return {kept, row, width: row ? row.clientWidth : 0, scroll: row && kept.laid ? row.scrollLeft : 0};
+        });
+        const scaled = [];
+        sized.forEach((one) => {
+            const strip = one.kept.node;
+            const height = Math.min(galleryHeight(one.width), highest);
+            const tile = height + "px";
+            const was = parseFloat(strip.style.getPropertyValue("--strip-tile")) || 0;
+            if (strip.style.getPropertyValue("--strip-tile") !== tile) {
+                strip.style.setProperty("--strip-tile", tile);
+                if (was > 0 && one.width > 0 && one.scroll > 0) scaled.push({one, share: height / was});
             }
-        }
-        const size = strip.querySelector(".strip-size-input");
-        if (size) {
+            const size = strip.querySelector(".strip-size-input");
+            if (!size) return;
             if (size.max !== String(highest)) size.max = String(highest);
             if (size.value !== String(height)) size.value = String(height);
             const words = height + " pixels tall";
             if (size.getAttribute("aria-valuetext") !== words) size.setAttribute("aria-valuetext", words);
-        }
-        this.drawScrubber(kept);
+        });
+        scaled.forEach(({one, share}) => {
+            const room = Math.max(0, one.row.scrollWidth - one.row.clientWidth);
+            const to = Math.min(room, Math.round(one.scroll * share));
+            if (Math.abs(one.row.scrollLeft - to) >= 1) one.row.scrollLeft = to;
+            one.kept.scroll = one.row.scrollLeft;
+        });
+        if (place) place();
+        this.drawScrubbers(shown);
     };
 
     /** The scrubber as the row stands: shown while the row holds more than it shows. */
     Cards.prototype.drawScrubber = function (kept) {
-        const strip = kept.node;
-        const row = strip.querySelector(".strip-row");
-        const bar = strip.querySelector(".strip-scrubber");
-        if (!row || !bar) return;
-        const room = Math.max(0, row.scrollWidth - row.clientWidth);
-        const shown = row.clientWidth > 0 && room > 2;
-        if (bar.hidden === shown) bar.hidden = !shown;
-        if (!shown) return;
+        this.drawScrubbers([kept]);
+    };
+
+    Cards.prototype.drawScrubbers = function (rows) {
+        const shown = [];
+        rows.map((kept) => {
+            const row = kept.node.querySelector(".strip-row");
+            const bar = kept.node.querySelector(".strip-scrubber");
+            return row && bar ? {kept, row, bar, view: row.clientWidth, whole: row.scrollWidth} : null;
+        }).forEach((one) => {
+            if (!one) return;
+            one.room = Math.max(0, one.whole - one.view);
+            const on = one.view > 0 && one.room > 2;
+            if (one.bar.hidden === on) one.bar.hidden = !on;
+            if (on) shown.push(one);
+        });
+        shown.map(scrubberAt).forEach(writeScrubber);
+    };
+
+    /** Where a scrubber's parts go: everything read, nothing written. */
+    function scrubberAt(one) {
+        const {kept, row, bar, view, room} = one;
         const width = bar.clientWidth || 0;
-        const whole = row.scrollWidth || 1;
-        const size = Math.min(width, Math.max(SCRUB_MIN_HANDLE, width * row.clientWidth / whole));
+        const whole = one.whole || 1;
+        const scroll = row.scrollLeft;
+        const size = Math.min(width, Math.max(SCRUB_MIN_HANDLE, width * view / whole));
         const travel = Math.max(0, width - size);
-        const left = travel * Math.min(1, Math.max(0, row.scrollLeft / room));
-        const handle = bar.querySelector(".strip-handle");
-        const place = Math.round(left) + "px";
-        const across = Math.round(size) + "px";
-        if (handle.style.left !== place) handle.style.left = place;
-        if (handle.style.width !== across) handle.style.width = across;
-        const now = String(Math.round(100 * row.scrollLeft / room));
-        if (bar.getAttribute("aria-valuenow") !== now) bar.setAttribute("aria-valuenow", now);
+        const left = travel * Math.min(1, Math.max(0, scroll / room));
         // The card's run, where it is in the whole row, while it is out of view.
-        const mark = bar.querySelector(".strip-mark");
         const current = row.querySelector(".strip-item.current");
-        let marked = false;
-        if (current && mark) {
+        let mark = null;
+        if (current) {
             const start = current.offsetLeft;
-            const inView = start >= row.scrollLeft - 1 && start + current.offsetWidth <= row.scrollLeft + row.clientWidth + 1;
-            if (!inView) {
-                const middle = start + current.offsetWidth / 2;
-                mark.style.left = Math.round(Math.min(width, Math.max(0, width * middle / whole)) - 6) + "px";
-                marked = true;
+            const long = current.offsetWidth;
+            if (!(start >= scroll - 1 && start + long <= scroll + view + 1)) {
+                mark = Math.round(Math.min(width, Math.max(0, width * (start + long / 2) / whole)) - 6) + "px";
             }
         }
-        if (mark && mark.hidden === marked) mark.hidden = !marked;
         // While it is held: which run the view starts at, as the Clipboard's says
         // which picture its view starts at -- and at the end of the row, the last.
+        let words = null;
+        if (typeof kept.scrubbing === "function" && kept.scrubbing()) {
+            const items = Array.prototype.slice.call(row.querySelectorAll(".strip-item"));
+            const atEnd = scroll >= room - 1;
+            const at = atEnd ? items[items.length - 1]
+                : items.find((item) => item.offsetLeft + item.offsetWidth / 2 >= scroll) || items[items.length - 1];
+            words = at ? "Picture " + (items.indexOf(at) + 1) + " of " + items.length : "";
+        }
+        return {bar, left, size, mark, words, now: String(Math.round(100 * scroll / room))};
+    }
+
+    function writeScrubber(at) {
+        const bar = at.bar;
+        const handle = bar.querySelector(".strip-handle");
+        const place = Math.round(at.left) + "px";
+        const across = Math.round(at.size) + "px";
+        if (handle.style.left !== place) handle.style.left = place;
+        if (handle.style.width !== across) handle.style.width = across;
+        if (bar.getAttribute("aria-valuenow") !== at.now) bar.setAttribute("aria-valuenow", at.now);
+        const mark = bar.querySelector(".strip-mark");
+        if (mark) {
+            if (at.mark !== null && mark.style.left !== at.mark) mark.style.left = at.mark;
+            if (mark.hidden !== (at.mark === null)) mark.hidden = at.mark === null;
+        }
         const bubble = bar.querySelector(".strip-bubble");
         if (!bubble) return;
-        const held = typeof kept.scrubbing === "function" && kept.scrubbing();
-        if (!held) {
+        if (at.words === null) {
             if (!bubble.hidden) bubble.hidden = true;
             return;
         }
-        const items = Array.prototype.slice.call(row.querySelectorAll(".strip-item"));
-        const atEnd = row.scrollLeft >= row.scrollWidth - row.clientWidth - 1;
-        const at = atEnd ? items[items.length - 1]
-            : items.find((item) => item.offsetLeft + item.offsetWidth / 2 >= row.scrollLeft) || items[items.length - 1];
-        const words = at ? "Picture " + (items.indexOf(at) + 1) + " of " + items.length : "";
-        if (bubble.textContent !== words) bubble.textContent = words;
+        if (bubble.textContent !== at.words) bubble.textContent = at.words;
         bubble.hidden = false;
-        bubble.style.left = Math.round(left + size / 2) + "px";
-    };
+        bubble.style.left = Math.round(at.left + at.size / 2) + "px";
+    }
 
     /** The card's own run brought into the middle of the row. */
     Cards.prototype.showCurrent = function (kept) {
@@ -6475,8 +6697,13 @@
         // Its tiles' bars, whichever run the card shows.
         this.paintTiles(id);
         const entry = this.drawnCards.get(id);
-        const card = entry && entry.node;
-        if (!card) return;
+        if (entry) this.paintCard(entry, id);
+    };
+
+    /** A card's meter and its words for how far its run has got. */
+    Cards.prototype.paintCard = function (entry, run) {
+        const card = entry.node;
+        const id = run || entry.id;
         const live = this.live.get(id);
         const job = this.jobs.get(id);
         if (job && job.progress && !isOver(job)) {
@@ -6837,7 +7064,7 @@
                 if (this.view) this.render(this.view);
             };
             catalog.listeners.add(this.catalogListener);
-            this.unsubscribe = store.subscribeState((view) => this.render(view));
+            this.unsubscribe = store.subscribeState((view) => this.renderSoon(view));
             this.watchShown();
             loadCatalog(false).catch(() => null);
             return true;
@@ -8240,6 +8467,19 @@
             return (this.view && this.view.conversation && drawn) || base.rowAt.call(this, index);
         };
 
+        Plus.prototype.rowsByPlace = function () {
+            const found = base.rowsByPlace.call(this);
+            if (!this.view || !this.view.conversation) return found;
+            const drawn = new Map();
+            (this.drawnRows || []).forEach((row) => {
+                if (!drawn.has(row.index)) drawn.set(row.index, row);
+            });
+            found.forEach((row, index) => {
+                if (!drawn.has(index)) drawn.set(index, row);
+            });
+            return drawn;
+        };
+
         // -- while a reply is being written (2026-12-28: "when LLM is replying I can't
         //    navigate the threads branch or see actions by tapping the reply component. I
         //    know it's live, but I need it to still work in all scenario") ------------- //
@@ -8806,6 +9046,12 @@
             const node = base.bubble.call(this, row, acts);
             this.paintVersions(node, row);
             return node;
+        };
+
+        /** The same message as another reading of the thread has it: its versions too. */
+        Plus.prototype.updateBubble = function (node, row) {
+            base.updateBubble.call(this, node, row);
+            this.paintVersions(node, row);
         };
 
         Plus.prototype.paintWays = function (view) {
@@ -14229,6 +14475,8 @@
         shownText,
         promptText,
         wordsOf,
+        withoutResults,
+        rowMark,
         promptOf,
         plusOn,
         showsMacros,

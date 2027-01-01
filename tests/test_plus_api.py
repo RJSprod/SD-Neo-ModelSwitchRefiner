@@ -547,6 +547,11 @@ class TestTheJobs:
         assert status == 200 and [item["id"] for item in answer["jobs"]] == [found["id"]]
         assert answer["busy"] is False
         assert api.jobs({"thread": "t1"})[0] == 400
+        # Asked again from there: what has changed since, and where that stands.
+        jobs.dismiss(found["id"])
+        status, later = api.jobs({"character": "Ada", "thread": "t1", "since": answer["at"]})
+        assert [item["state"] for item in later["jobs"]] == ["dismissed"] and later["at"] != answer["at"]
+        assert api.jobs({"character": "Ada", "thread": "t1", "since": later["at"]})[1]["jobs"] == []
 
     def test_each_action_a_card_has(self):
         _, found = self.job()

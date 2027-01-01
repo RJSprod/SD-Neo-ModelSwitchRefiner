@@ -264,9 +264,10 @@ def test_away_from_the_end_a_redraw_with_a_picture_arriving_late_above_moves_not
     wheel_to(page, "image.2")
     before = page.evaluate(SPOT, "image.2")
 
-    # A new revision draws every message again: the picture of the first, above the
-    # reader, comes a moment later. Looked at while it is on its way and after.
-    page.evaluate("""() => { fake.view.conversation.conversation.revision = 'r2'; fake.announce(); }""")
+    # The first message, above the reader, is drawn again -- its words changed -- and its
+    # picture comes a moment later. Looked at while it is on its way and after.
+    page.evaluate("""() => { fake.view.conversation.conversation.revision = 'r2';
+        fake.view.conversation.messages[0].text = 'Hallo.'; fake.announce(); }""")
     settle(page, 120)
     while_late = page.evaluate(SPOT, "image.2")
     settle(page, 500)

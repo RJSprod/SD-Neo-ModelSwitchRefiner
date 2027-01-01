@@ -705,12 +705,14 @@ def maker_of(record) -> str | None:
     return str((job or {}).get("thread_id") or "")
 
 
-def for_thread(key, conversation=None, show=None) -> list:
+def for_thread(key, conversation=None, show=None, since: int | None = None) -> list:
     """Every job of a thread, oldest first: its own, and those of the replies it copied
     from the thread it was branched from, whose cards it shows (:func:`mc_plus.reply_jobs`).
     Older ones are read from their own files, and those lost made again (:func:`_recall`).
     ``conversation``: the thread's, for a caller that has just read it. ``show``: what each is
-    answered as, :func:`describe` when not said."""
+    answered as, :func:`describe` when not said. ``since`` (:func:`changes_since`): only
+    those that are not over, or have changed after it -- a page that has the rest asks every
+    two seconds while one runs, and a long thread's were all sent each time."""
     import mc_plus
     import mc_plus_old_jobs
 
@@ -724,6 +726,8 @@ def for_thread(key, conversation=None, show=None) -> list:
         found = [job for job in list(_jobs.values()) + [job for job in old if job["id"] not in _jobs]
                  if (job.get("character") == key.character and job.get("thread_id") == key.thread_id)
                  or job.get("id") in shown]
+        if since is not None:
+            found = [job for job in found if job.get("state") not in OVER or _changed_after(job, since)]
         return [show(job) for job in sorted(found, key=lambda job: (job.get("created") or 0.0, job.get("step") or 0))]
 
 
@@ -2577,9 +2581,36 @@ def _blocked_by(job: dict) -> str:
     return ""
 
 
+_changes = {"from": secrets.token_hex(4), "count": 0, "jobs": {}, "began": time.time()}
+"""Which jobs changed since this process started, in order: ``jobs`` the count at each one's
+last change, ``from`` this process, whose counts mean nothing to another."""
+
+
 def _touch(job: dict) -> None:
     """A job changed: what a page compares two readings of it by."""
     job["seq"] = int(job.get("seq") or 0) + 1
+    with _lock:
+        _changes["count"] += 1
+        _changes["jobs"][job.get("id")] = _changes["count"]
+
+
+def changes_at() -> str:
+    """Where the changes stand now, for a page to ask :func:`for_thread` from next time."""
+    with _lock:
+        return f"{_changes['from']}.{_changes['count']}"
+
+
+def _changed_after(job: dict, since: int) -> bool:
+    """Whether ``job`` changed after the count ``since``. One with no change counted is as it
+    was read from its file, or was made over (refused as it was made): told each time."""
+    count = _changes["jobs"].get(job.get("id"))
+    return count > since if count is not None else float(job.get("created") or 0.0) >= _changes["began"]
+
+
+def changes_since(said) -> int | None:
+    """The count :func:`changes_at` said, or None for one of another process or none."""
+    came_from, _, count = str(said or "").partition(".")
+    return int(count) if came_from == _changes["from"] and count.isdigit() else None
 
 
 def _live(job: dict, **changes) -> None:

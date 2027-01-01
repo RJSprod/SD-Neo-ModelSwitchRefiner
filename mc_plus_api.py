@@ -138,6 +138,7 @@ import threading
 import time
 from pathlib import Path
 
+import mc_packed_answer
 from prompt_master.chat.history import FileMemo
 
 logger = logging.getLogger("model_chain")
@@ -1254,7 +1255,12 @@ def jobs(query: dict) -> tuple:
         key = _key(query.get("character"), query.get("thread"))
     except Refused as said:
         return _error(str(said))
-    return 200, {"ok": True, "jobs": mc_plus_jobs.for_thread(key), "busy": mc_plus_jobs.busy(key)}
+    # Where the changes stood before the jobs are read: what the page sends back as
+    # ``since``, to be told next time only what has changed after it.
+    at = mc_plus_jobs.changes_at()
+    since = mc_plus_jobs.changes_since(query.get("since"))
+    return 200, {"ok": True, "at": at, "busy": mc_plus_jobs.busy(key),
+                 "jobs": mc_plus_jobs.for_thread(key, since=since)}
 
 
 def _thread_of(body) -> str:
@@ -1724,7 +1730,9 @@ def install(_demo=None, app=None) -> bool:
         refused = gate(request)
         if refused is not None:
             return refused
-        return answered(await _offload(jobs, dict(request.query_params)))
+        status, found = await _offload(jobs, dict(request.query_params))
+        # Written out and compressed off the loop: it is asked for every two seconds.
+        return await mc_packed_answer.answer(request, _offload, found, status, {"Cache-Control": "no-store"})
 
     async def job_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)

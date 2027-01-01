@@ -77,6 +77,10 @@
     // still held, while the window settles back from the browser's full screen.
     const PLACE_SETTLE_MS = 600;
     const TOLD_FOR = 6000;
+    // More words of a reply drawn no sooner than this after the last, and at most this
+    // long after (`renderSoon`).
+    const DRAW_GAP_MS = 30;
+    const DRAW_GAP_MOST_MS = 250;
     const COMPOSER_MAX_LINES = 8;
     const WHERE = "the WanGP studio's conversation";
     const KINDS = ["first", "last", "reference"];
@@ -269,6 +273,9 @@
         this.draftKey = null;
         this.opened = -1;
         this.sending = false;
+        // What is drawn once the last drawing is a moment ago (`renderSoon`).
+        this.drawTimer = 0;
+        this.drawNext = null;
         this.observers = [];
         this.listeners = [];
         // Conversation+'s cards (forge_assistant_plus.js, `NS.plus.Cards`): made
@@ -339,7 +346,7 @@
         this.picturesKey = "";
         this.following = true;
         this.build();
-        this.unsubscribe = store.subscribeState((view) => this.render(view));
+        this.unsubscribe = store.subscribeState((view) => this.renderSoon(view));
         if (typeof store.setStudioShown === "function") store.setStudioShown(true);
         // Fresh: the conversation may have moved in LLM Studio meanwhile.
         if (typeof store.look === "function") {
@@ -357,6 +364,7 @@
     Studio.prototype.close = function () {
         if (this.timer) window.clearInterval(this.timer);
         this.timer = 0;
+        this.restDrawing();
         if (this.cards) this.cards.reset();
         if (this.unsubscribe) {
             try {
@@ -695,6 +703,58 @@
 
     // -- rendering ------------------------------------------------------------ //
 
+    /** Whether `view` is only more of the reply that `before` has: the same thread as it
+     *  was read, the same reply still being written, the same draft. */
+    function onlyMoreWords(before, view) {
+        const was = before && before.operation;
+        const now = view && view.operation;
+        if (!was || !now || was.id !== now.id || was.terminal || now.terminal || was.phase !== now.phase) return false;
+        if (!view.conversation || before.conversation !== view.conversation) return false;
+        const one = before.selection || {};
+        const other = view.selection || {};
+        const typed = before.draft || {};
+        const box = view.draft || {};
+        return one.epoch === other.epoch && before.ready === view.ready && before.error === view.error
+            && typed.text === box.text && typed.attachment === box.attachment && typed.more === box.more;
+    }
+
+    /** What the store said, drawn at once -- but more words of the reply being written no
+     *  more often than the room can keep up with (2027-01-01: "the UI draws slowly or locks
+     *  up, so I can't actually do other actions before the reply is complete"). A piece came
+     *  many times a second and each drew the room; where that took longer than the pieces
+     *  were apart, they queued, and a press waited behind all of them. The latest is drawn
+     *  DRAW_GAP_MS after the last, or after twice the time the last took, up to
+     *  DRAW_GAP_MOST_MS: a slow machine has most of its time for the reader's hand. */
+    Studio.prototype.renderSoon = function (view) {
+        if (!this.root || !view) return;
+        if (this.drawTimer && onlyMoreWords(this.view, view)) {
+            this.drawNext = view;
+            return;
+        }
+        this.restDrawing();
+        const began = Date.now();
+        this.render(view);
+        const gap = Math.min(DRAW_GAP_MOST_MS, Math.max(DRAW_GAP_MS, (Date.now() - began) * 2));
+        this.drawTimer = window.setTimeout(() => {
+            this.drawTimer = 0;
+            const next = this.drawNext;
+            this.drawNext = null;
+            if (!next) return;
+            try {
+                this.renderSoon(next);
+            } catch (error) {
+                console.error("Forge Assistant: the conversation could not be drawn", error);
+            }
+        }, gap);
+    };
+
+    /** Nothing waiting to be drawn. */
+    Studio.prototype.restDrawing = function () {
+        if (this.drawTimer) window.clearTimeout(this.drawTimer);
+        this.drawTimer = 0;
+        this.drawNext = null;
+    };
+
     Studio.prototype.render = function (view) {
         if (!this.root || !view) return;
         this.view = view;
@@ -702,6 +762,10 @@
         this.paintRamDisk(view);
         this.renderTranscript(view);
         this.renderCards(view);
+        // Docked at the end once the cards are in too: each look at where the end is lays
+        // out everything drawn since the last.
+        if (this.following) this.pin();
+        this.showJump();
         this.renderStatus(view);
         this.renderAttached(view);
         this.renderComposer(view);
@@ -779,7 +843,6 @@
             while (transcript.firstChild) transcript.removeChild(transcript.firstChild);
             this.lastRendered = "";
             this.observeRows();
-            this.showJump();
             return;
         }
         let rows = conversation.messages.slice();
@@ -810,16 +873,14 @@
         const revision = conversation.conversation && conversation.conversation.revision;
         // Whether a reply's calls show by name (Conversation+) is part of what was drawn.
         const macros = !!(NS.plus && typeof NS.plus.plusOn === "function" && NS.plus.plusOn(view));
-        // And what a character wrote down about a video: it comes after its reply
-        // is saved, and changes when it is edited or deleted (mc_llm_media).
-        const sawMark = typeof NS.sawMark === "function" ? NS.sawMark : () => "";
-        const fingerprint = JSON.stringify([revision, newest, this.opened, macros,
-            rows.map((row) => [row.index, row.role, row.text, row.active, !!row.provisional,
-                               row.thinking || "", !!row.attachment, (row.plus_jobs || []).join(","),
-                               sawMark(row.saw)])]);
-        if (fingerprint !== this.lastRendered) {
-            this.lastRendered = fingerprint;
-            const stamp = epoch + ":" + revision + ":";
+        // What it is drawn from: each row's own words (`rowMark`), compared one by one, so a
+        // piece of a reply costs its own row and not the whole thread read over again.
+        const drawing = [revision, newest, this.opened, macros].concat(rows.map(rowMark));
+        const before = this.lastRendered;
+        const changed = !before || before.length !== drawing.length
+            || drawing.some((mark, at) => mark !== before[at]);
+        if (changed) {
+            this.lastRendered = drawing;
             const existing = new Map();
             // Another thread of the conversation holds most of its messages word for word:
             // each of those is the bubble that is there, its pictures and its cards in it
@@ -833,15 +894,27 @@
                 if (moved && node.drawnFrom) same.set(drawnAs(node.drawnFrom), node);
             });
             const wanted = [];
+            const touched = [];
             rows.forEach((row) => {
                 const acts = this.showsActions(row, newest);
-                const key = stamp + row.index + ":" + (row.active || 0) + ":"
-                    + (row.provisional ? "p" : "s") + ":" + (acts ? "a" : "-");
+                // A message keeps its bubble from one revision of the thread to the next
+                // while it is the same message (`sameMessage`): every one was made again for
+                // each revision -- your message accepted, a reply saved, every picture that
+                // came -- and a long thread stood still for it (2027-01-01). Its actions say
+                // what they would do to the thread as it is, so a message that shows them is
+                // drawn for its revision.
+                const key = epoch + ":" + row.index + ":" + (row.active || 0) + ":"
+                    + (row.provisional ? "p" + String(row.operation || revision) : "s") + ":"
+                    + (acts ? "a" + revision : "-");
+                const from = row.provisional ? null : {row, acts, macros};
                 let node = existing.get(key);
-                if (!node && moved && !row.provisional) node = same.get(drawnAs({row, acts, macros})) || null;
+                if (node && !row.provisional && !sameMessage(node.drawnFrom, from)) node = null;
+                const there = !!node;
+                if (!node && moved && !row.provisional) node = same.get(drawnAs(from)) || null;
                 if (!node) node = this.bubble(row, acts);
-                else if (existing.has(key)) this.updateBubble(node, row);
-                node.drawnFrom = row.provisional ? null : {row, acts, macros};
+                else if (there && (!from || rowMark(node.drawnFrom.row) !== rowMark(row))) this.updateBubble(node, row);
+                if (!there || !from || node.drawnFrom.row !== row) touched.push(node);
+                node.drawnFrom = from;
                 node.dataset.key = key;
                 node.dataset.row = String(row.index);
                 wanted.push(node);
@@ -855,13 +928,41 @@
                     transcript.insertBefore(node, transcript.children[at] || null);
                 }
             });
-            this.keepFolds();
+            this.keepFolds(touched);
             this.typeset();
         }
         this.observeRows();
-        if (this.following) this.pin();
-        this.showJump();
     };
+
+    /** A row as one string, to tell one reading of the thread from the next. */
+    function rowMark(row) {
+        return NS.plus && typeof NS.plus.rowMark === "function" ? NS.plus.rowMark(row) : JSON.stringify(row);
+    }
+
+    /** Whether a bubble drawn from `was` is the one for `now`, another reading of the thread:
+     *  the same message, by what only `bubble` draws -- who wrote it, its pictures, how its
+     *  calls show -- and by its words as the thread has them, but for the lines that say what
+     *  its macros made and the jobs they ran, which `updateBubble` and the cards bring up to
+     *  date in place. */
+    function sameMessage(was, now) {
+        if (!was || was.acts !== now.acts || was.macros !== now.macros) return false;
+        if (was.row === now.row || rowMark(was.row) === rowMark(now.row)) return true;
+        return messageAs(was.row) === messageAs(now.row);
+    }
+
+    const messagesAs = new WeakMap();
+
+    function messageAs(row) {
+        const kept = messagesAs.get(row);
+        if (kept !== undefined) return kept;
+        const plus = NS.plus;
+        const words = plus && typeof plus.withoutResults === "function" ? plus.withoutResults(row.text)
+            : String(row.text || "");
+        const said = JSON.stringify([row.index, row.role, row.active || 0, words, row.thinking || "",
+                                     row.attachment || null]);
+        messagesAs.set(row, said);
+        return said;
+    }
 
     /** What a bubble was drawn from, to tell whether another thread's message is the same:
      *  its place, its words and versions, its pictures, its cards and its actions. */
@@ -1057,14 +1158,26 @@
     Studio.prototype.cardBubbles = function () {
         const transcript = this.nodes.transcript;
         if (!transcript) return [];
+        const saved = this.rowsByPlace();
         // The reply being written is its row as drawn, `provisional`: its gallery's
         // frames are painted from its words while they come (Cards' `provisional`).
         const written = (index) => (this.drawnRows || []).find((row) =>
             row.provisional && row.index === index) || null;
         return Array.prototype.map.call(transcript.children, (node) => {
             const index = Number(node.dataset.index);
-            return {node, row: node.classList.contains("provisional") ? written(index) : this.rowAt(index)};
+            return {node, row: node.classList.contains("provisional") ? written(index) : saved.get(index) || null};
         });
+    };
+
+    /** Every message by its place, as `rowAt` answers one: looked for through the thread for
+     *  each bubble, a long one's were a walk a bubble, many times a second. */
+    Studio.prototype.rowsByPlace = function () {
+        const found = new Map();
+        const conversation = this.view && this.view.conversation;
+        ((conversation && conversation.messages) || []).forEach((row) => {
+            if (!found.has(row.index)) found.set(row.index, row);
+        });
+        return found;
     };
 
     /** A bubble's box for its cards, after its words and before its actions. */
@@ -1236,12 +1349,16 @@
         return bubble ? conversationKey(this.view) + "#" + bubble.dataset.index : "";
     };
 
-    /** Every box drawn given what the reader left it as: a reply being written
+    /** Every box of the `bubbles` just drawn given what the reader left it as: a reply being written
      *  starts as the reader last left one in this browser, a written one shut;
      *  a box at that index whose words begin otherwise is another reply's. */
-    Studio.prototype.keepFolds = function () {
-        const transcript = this.nodes.transcript;
-        Array.prototype.forEach.call(transcript.querySelectorAll("details.forge-assistant-thinking"), (fold) => {
+    Studio.prototype.keepFolds = function (bubbles) {
+        const found = [];
+        bubbles.forEach((node) => {
+            Array.prototype.push.apply(found, Array.prototype.slice.call(
+                node.querySelectorAll("details.forge-assistant-thinking")));
+        });
+        found.forEach((fold) => {
             const key = this.foldKey(fold);
             if (!key) return;
             const live = fold.getAttribute("data-thinking") === "live";
@@ -1409,8 +1526,16 @@
         const transcript = this.nodes.transcript;
         if (!transcript || this.following || this.placeHeld) return;
         const top = transcript.getBoundingClientRect().top;
-        const row = Array.prototype.find.call(transcript.children,
-            (node) => node.getBoundingClientRect().bottom > top + 1);
+        // The first whose foot is below the top, by halves: they stand one under another.
+        const rows = transcript.children;
+        let low = 0;
+        let high = rows.length;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            if (rows[middle].getBoundingClientRect().bottom > top + 1) high = middle;
+            else low = middle + 1;
+        }
+        const row = rows[low] || null;
         if (!row) {
             this.place = null;
             return;

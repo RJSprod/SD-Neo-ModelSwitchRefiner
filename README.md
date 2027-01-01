@@ -4184,6 +4184,22 @@ whole, and the one you tapped waited behind them. Now:
 - Pictures and videos are no longer compressed again by Forge on their way, which gained nothing
   and held up everything else the page had asked for.
 
+<a id="long-conversations"></a>**A long conversation stays quick** (2027-01-01: "the UI draws slowly or locks up, so I can't
+actually do other actions before the reply is complete"). Only what changed is drawn:
+
+- **While a reply is written**, its words are drawn as often as the page keeps up with, up to about
+  30 times a second and never less than 4, so a slow moment costs words their smoothness and not
+  you your taps.
+- **A message sent, a reply saved or a picture that came** draws that one message again, and no
+  other. In a conversation of 160 messages each of those had stopped the page for a third to two
+  thirds of a second on a slow processor; now for 20 to 35 milliseconds.
+- **Edit** opens and closes without touching the page behind it. Nothing behind it can be pressed
+  while it is open, as before.
+- **A reply's gallery stays where you scrolled it** as its pictures come, also after you have tapped
+  one of them: it had gone back to the first at each.
+- **The server** sends a card's news alone while pictures are made, not every card's every two
+  seconds.
+
 **@upscale** (2026-12-29: "I should be able to tell the LLM to upscale an image winky with
 @upscale"). In a Conversation+ thread it makes a picture four times as wide and tall, and sharper,
 with [SeedVR2](https://github.com/ByteDance-Seed/SeedVR). `@upscale the one with the

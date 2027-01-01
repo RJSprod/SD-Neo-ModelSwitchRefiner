@@ -207,7 +207,7 @@ def test_a_run_waiting_its_turn_is_drawn_where_its_tap_lands(page):
 
 
 def test_a_double_tap_on_your_own_picture_counts_across_its_message_drawn_again(page):
-    """A new revision draws every message again, your picture with it: a new element,
+    """Your message drawn again, your picture with it: a new element,
     without a size for a moment, which pulled the docked room's scroll in under the
     first tap's hand -- the room undocked and the picture moved down from under the
     second tap."""
@@ -226,6 +226,8 @@ def test_a_double_tap_on_your_own_picture_counts_across_its_message_drawn_again(
 
     page.mouse.click(spot["x"], spot["y"])
     page.evaluate("window.message = [...$('.transcript').children].find((c) => c.dataset.row === '9')")
+    # Only a message that changed is drawn again (docs/28 §135): this one's words did.
+    rows[9]["text"] += " Please."
     draw(page, count(done=3, now=0), rows)
     settle(page, 60)
     assert page.evaluate("!message.isConnected") is True

@@ -8029,3 +8029,80 @@ words can be: anything else a model writes there is dropped.
 Checks: `tests/test_plus_concatenate.py`, `test_plus_mask.py`, `test_plus_upscale.py`, `test_plus_edit.py`,
 `test_plus_edit_page.py`; SAM2's real weights on the processor. Not run in a running Forge or on an NVIDIA
 card.
+
+## 135. The room keeps up in a long thread (2027-01-01)
+
+> "I am still getting very bad performance when opening the edit for any particular image, or just
+> scrolling around, or after I submit, the replies come in but the UI draws slowly or locks up, so I
+> can't actually do other actions before the reply is complete."
+>
+> "while images are being generated the UI is slow, like hard to interact with, i ask for 10 images and
+> while they draw, i get scrolled through the gallery to the first as they come in, and other UI elements
+> are slow"
+
+Measured in Chromium with its processor slowed four times: a thread of 80 turns, 160 messages and 426
+pictures over a page of 45,000 elements, every picture already there. Milliseconds the page stood still:
+
+| | before | after |
+|---|---|---|
+| a piece of a reply | 72 | 4 to 10, and no more often than the page keeps up with |
+| a picture that came (a thread of 50 turns) | 325 | 22 |
+| a message accepted; a reply saved | 644; 615 | 29; 33 |
+| a job's change, asked every two seconds | 95 | 4 |
+| a message's Edit opened; closed | 646; 424 | 125; 21 |
+| the thread opened | 1,128 | 733 |
+| times laid out, 30 replies: opened; a message come | 155; 122 | 6; 1 |
+
+Scrolling with nothing else going on was not slow, and is as it was. What stopped it was the above.
+
+### 135.1 What it was
+
+* **Every message was made again for each revision of the thread**: your message accepted, a reply saved,
+  and every picture that came, since its line is written into its reply.
+* **Every card was gone over for each piece of a reply**, and each card looked through every gallery in
+  the thread for its own tiles: 160 by 160.
+* **Each gallery was read, written and read again in its turn**, and each read after another's write lays
+  the whole conversation out.
+* **The message editor was a modal dialog.** `showModal()` makes the rest of the page inert, and the
+  browser works out every element's style again to do it, on opening and on closing.
+* **Nothing held the drawing back.** Pieces that came faster than they were drawn queued, and a press
+  waited behind them all.
+
+### 135.2 What it is
+
+* **A message keeps its bubble** while it is the same message (`sameMessage`: who, its words but for the
+  lines that say what its macros made, its pictures). One whose actions show is drawn for its revision:
+  they say what they would do to the thread as it is.
+* **Only what changed is painted** (`Cards.paint(true)`, `paintedFrom`, `asPainted`). A row is compared as one string
+  kept with it (`rowMark`): the store hands over the same objects until the thread is read again.
+  `paint()` with nothing said still goes over everything; the macros' list coming is such a one.
+* **Rows are read together and then written together** (`fitStrips`, `drawScrubbers`, `fitCards`), and one
+  ResizeObserver watches them all. Never read a layout in a loop that writes one.
+* **More words of a reply** are drawn 30 ms after the last, or twice as long as the last drawing took, up
+  to 250 ms (`renderSoon`, `onlyMoreWords`). Anything else is drawn at once.
+* **The editor is shown in a popover over the whole window** (`mc-message-editor-layer`), in the same top
+  layer: it takes every press meant for the page, Tab stays in it, and the keyboard goes back where it
+  was. Without popovers it is the modal dialog it was. Do not put `showModal()` back.
+
+### 135.3 The gallery went to its first picture
+
+With a run tapped, its card did not change as the others came, so the card and its row were moved whole
+into the reply's new bubble. A scroller moved in the page is at its start; the row is put back, except
+while the reader's hand is on it, and a hand that had just scrolled it counted. So each picture that came
+took the row to its first (660 to 0, then 160 to 0, in the check). The bubble stays now, and a card that
+turns to another run is given what the new one holds with its gallery left where it is (`becomeCard`). One
+that must be moved all the same is put back whoever's hand is on it (`kept.laid = false`).
+
+### 135.4 The server
+
+`GET …/plus/jobs` answered every job of the thread every two seconds while one ran; it takes `since` now
+(`changes_at`, `_touch`) and answers those not over and those changed after it. Asked whole again when a
+reply names a job the page has not got, or after Forge starts again. That answer and the snapshot, over a
+megabyte in a long thread and read twice for every picture, were written out and compressed at level 9 on
+the server's one loop, where nothing else is answered meanwhile: `mc_packed_answer` does it on a worker
+thread, at level 5 (12 ms against 53 for half a megabyte, 1% larger).
+
+Checks: `tests/test_plus_long_thread_page.py` (what each costs, counted and not timed; the row's place),
+`tests/test_packed_answer.py`, `tests/test_plus_jobs.py`. Not run on the user's machine, in their Neo
+Browser, in a Gecko build or over their connection. The Forge Assistant's own panel still draws every
+message again for each piece of a reply; only its cards gain from this.

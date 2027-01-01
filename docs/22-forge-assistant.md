@@ -1710,7 +1710,8 @@ message}` keeps the dialog open with the message under the box, anything else
 closes it; `cancel()` is told when the edit is given up, by Cancel, Escape, or
 a second open replacing the first. Enter is Done, Shift+Enter a new line,
 Escape Cancel (the `cancel` event taken over, and the key itself for a dialog
-opened without `showModal`). Done is greyed out while an answer is on its way;
+opened without `showModal` -- every one where the browser has popovers, since 2027-01-01:
+docs/28 §135). Done is greyed out while an answer is on its way;
 Cancel is not, because a save that takes a minute is not a reason to be stuck
 in front of it, and a late answer to an edit that was given up is not shown.
 

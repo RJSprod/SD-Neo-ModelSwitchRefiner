@@ -45,6 +45,7 @@ import time
 
 import mc_llm_conversation_feed as feed
 import mc_llm_conversation_service as service
+import mc_packed_answer
 
 logger = logging.getLogger("model_chain")
 """Handler is attached once, in mc_memory."""
@@ -764,10 +765,12 @@ def install(_demo=None, app=None) -> bool:
         try:
             # Off the event loop: a long thread of a big family takes a while to read, and
             # its pictures, the feed and every other page waited behind it.
-            return _json(await _off_loop(snapshot, query.get("character") or "", query.get("thread") or "",
-                                         query.get("selection_epoch") or "",
-                                         int(cursor) if cursor not in (None, "") else None,
-                                         query.get("ahead") == "1"))
+            found = await _off_loop(snapshot, query.get("character") or "", query.get("thread") or "",
+                                    query.get("selection_epoch") or "",
+                                    int(cursor) if cursor not in (None, "") else None,
+                                    query.get("ahead") == "1")
+            # And written out and compressed there too (docs/28 §135).
+            return await mc_packed_answer.answer(request, _off_loop, found)
         except Exception:
             return _failed("could not read a conversation",
                            "This conversation could not be read.")
