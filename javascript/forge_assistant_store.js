@@ -85,6 +85,10 @@
     // POLL_WAITING, each of which answers with the phase and how long it has
     // been going. The stream opens at the first word and closes at the last.
     const POLL_WAITING = 2000;
+    // A server that says `waits` holds each question until there is something to say, two
+    // seconds at most, so the next is asked at once: the first word is here as it is written
+    // (2027-01-02: "the reply gallery should populate as soon as possible").
+    const POLL_HELD = 60;
     const WRITING = ["generating", "saving"];
     // A thread's compaction while it runs (the server's mc_llm_compact): the
     // feed is held open for it, as for a reply.
@@ -852,6 +856,7 @@
             .then((found) => {
                 this.ready = true;
                 this.serverEpoch = found.server_epoch || "";
+                this.serverWaits = found.waits === true;
                 this.capabilities = found.capabilities || {};
                 this.characters = found.characters || [];
                 this.mode = found.mode || this.mode;
@@ -917,7 +922,11 @@
             // Resolved here, on the subscription, not when the stream ends: a
             // send waits for this so that the reply it asks for lands on a
             // feed that already exists.
-            this.refresh().then(() => this.stream());
+            // Both at once: a long thread's snapshot takes a while, and the reply's words
+            // waited for it (2027-01-02). The stream goes on from the subscription's cursor
+            // whichever is here first.
+            Promise.resolve(this.refresh()).catch(() => null);
+            this.stream();
         }).catch((error) => {
             console.warn("Forge Assistant: could not open the conversation feed", error);
             this.dropped();
@@ -2762,7 +2771,9 @@
 
     Store.prototype.watchOperation = function () {
         if (this._watchTimer || this.asleep) return;
-        this._watchTimer = window.setTimeout(() => this.pollOperation(), POLL_WAITING);
+        // Not answered last time: no quicker than an older server is asked.
+        this._watchTimer = window.setTimeout(() => this.pollOperation(),
+                                             this.serverWaits && !this._watchFailures ? POLL_HELD : POLL_WAITING);
     };
 
     Store.prototype.stopWatching = function () {
@@ -2784,7 +2795,8 @@
             if (this.waiting()) this.watchOperation();
             return Promise.resolve(null);
         }
-        return this.request("/operations/" + encodeURIComponent(found.id)).then((answer) => {
+        const asked = this.serverWaits ? "?seen=" + Math.max(0, Number(found.seq) || 0) : "";
+        return this.request("/operations/" + encodeURIComponent(found.id) + asked).then((answer) => {
             this._watchFailures = 0;
             const operation = answer && answer.operation;
             if (operation && operation.operation_id) {

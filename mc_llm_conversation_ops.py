@@ -3720,9 +3720,12 @@ class _EarlyCalls:
     the Forge lane takes it while the model writes the next (:func:`mc_plus_jobs.start_early`),
     but only where the two do not share a card: the language model on another card than
     Forge's, on the Intel GPU or the processor (:func:`mc_llm_sessions.apart_from_images`).
-    The first call that cannot start so -- a WanGP macro, one waiting for Run under Ask
-    first, one whose prompt is still to be written, one that takes an earlier call's
-    picture -- ends it for the reply: the rest are made when it is saved, as before. With
+    A call that cannot start so -- a WanGP macro, one waiting for Run under Ask first, one
+    whose prompt is still to be written -- is passed over, made when the reply is saved,
+    and the ones after it start all the same (2027-01-02: "the first image does not start
+    until all ten image prompts are done being written": one layout that did not read held
+    every call after it). One that takes an earlier call's picture ends it for the reply
+    (:func:`mc_plus_jobs.not_early`), and the log says why. With
     ``@deepvision.layout`` before the reply, a tool call in it, or an opening that holds a
     call, nothing starts early. Any other deep look has said all it says by then (until
     2026-12-24 it held every picture back: 6 minutes 34 s on the user's 3090).
@@ -3737,7 +3740,8 @@ class _EarlyCalls:
         self.on = None
         """Decided at the reply's first finished call (:meth:`_allowed`)."""
         self.started = []
-        """``(job_id, signature)`` of each call started, in the reply's order."""
+        """``(job_id, signature)`` of each call read, in the reply's order; the id is ``""``
+        for one passed over."""
         self.halted = False
         self.context = None
         self.extra = None
@@ -3747,6 +3751,9 @@ class _EarlyCalls:
         """The reply up to its last finished call when it was last read."""
         self.refused = None
         """The opening of the last call not started at its opening (:meth:`_opened`)."""
+        self.wary = False
+        """A call's words did not run as written: the next are read before anything of theirs
+        is set up, so no lane is held for one that would be passed over too."""
         operation.early = self
 
     def _allowed(self) -> bool:
@@ -3756,10 +3763,18 @@ class _EarlyCalls:
         if not plus.get("plus") or plus.get("compare"):
             return False
         if _looks_for_a_layout(self.operation):
-            return False
+            return self._waits("deep vision writes their layout")
         if "<macro" in str(getattr(self.operation, "opening", "") or "").lower():
-            return False
-        return sessions.apart_from_images()
+            return self._waits("it goes on from a call already written")
+        if not sessions.apart_from_images():
+            return self._waits("the language model works on the card that draws them")
+        return True
+
+    def _waits(self, why: str) -> bool:
+        """Say once why the rest of the reply's pictures start only when it is saved."""
+        logger.info("Model Chain: Conversation+: the reply's pictures start once it is written: "
+                    "%s", why)
+        return False
 
     def saw(self, text) -> None:
         """Start each call ``text`` -- the reply so far, without its lookups -- has
@@ -3768,8 +3783,8 @@ class _EarlyCalls:
             self._saw(str(text or ""))
         except Exception:
             self.halted = True
-            logger.debug("Model Chain: a call could not be started as its reply was written",
-                         exc_info=True)
+            logger.warning("Model Chain: a call could not be started as its reply was written",
+                           exc_info=True)
 
     def _saw(self, text: str) -> None:
         import mc_plus
@@ -3800,6 +3815,7 @@ class _EarlyCalls:
             # Written as a call where it stands when the reply is saved (mc_plus.settle):
             # the calls after it would no longer be where they were read.
             self.halted = True
+            self._waits("it wrote a call as a tool call")
             return
         if finished:
             upto = text[:found[finished - 1]["span"][1]]
@@ -3815,15 +3831,22 @@ class _EarlyCalls:
                         job_id, had = self.started[index]
                         if had == signature:
                             continue
-                        if had[1] is None and _opening(had) == _opening(signature) \
+                        if job_id and had[1] is None and _opening(had) == _opening(signature) \
                                 and self._fill(index, job_id, call, signature):
                             continue
                         # Written again otherwise (the reply was written again from a point),
                         # or its words would not run as written.
                         self.drop(index, "the reply wrote its call again otherwise")
                     if not self._start(index, call, signature):
-                        self.halted = True
-                        return
+                        why, holds = self._not_early(index, call)
+                        if holds:
+                            self.halted = True
+                            self._waits(why)
+                            return
+                        self.started.append(("", signature))
+                        self.wary = True
+                        logger.info("Model Chain: Conversation+: call %d of the reply starts once "
+                                    "it is written: %s", index + 1, why)
         if opened is not None:
             self._opened(text, opened)
 
@@ -3834,6 +3857,8 @@ class _EarlyCalls:
         stand-in for the words."""
         import mc_plus
 
+        if self.wary:
+            return
         tag = mc_plus.TAG.match(text, call["span"][0])
         if tag is None or tag.group("closing"):
             return
@@ -3858,7 +3883,7 @@ class _EarlyCalls:
         import mc_plus_jobs
 
         job_id = mc_plus_jobs.new_id()
-        ids = [started for started, _ in self.started] + [job_id]
+        ids = self._ids(index) + [job_id]
         if not mc_plus_jobs.start_early(self.operation.key, call, job_id, index + 1, ids,
                                         awaiting=awaiting, reply=self.operation.operation_id,
                                         at=self.operation.target_index,
@@ -3867,10 +3892,22 @@ class _EarlyCalls:
         self.started.append((job_id, signature))
         return True
 
+    def _ids(self, at: int) -> list:
+        """The ids of the calls started before the ``at``-th."""
+        return [started for started, _ in self.started[:at] if started]
+
+    def _not_early(self, index: int, call: dict) -> tuple:
+        """Why a call was not started, and whether the ones after it wait with it."""
+        import mc_plus_jobs
+
+        job_id = mc_plus_jobs.new_id()
+        return mc_plus_jobs.not_early(self.operation.key, call, job_id, index + 1,
+                                      self._ids(index) + [job_id], **self._context())
+
     def _fill(self, index: int, job_id: str, call: dict, signature: tuple) -> bool:
         import mc_plus_jobs
 
-        ids = [started for started, _ in self.started[:index + 1]]
+        ids = self._ids(index + 1)
         if not mc_plus_jobs.fill_early(job_id, self.operation.key, call, index + 1, ids,
                                        **self._context()):
             return False
@@ -3900,12 +3937,16 @@ class _EarlyCalls:
         reply reads that call the same, in order; the others started are stopped."""
         ids = list(ids)
         kept = 0
+        at = len(self.started)
         for index, (job_id, signature) in enumerate(self.started):
+            if not job_id:
+                continue
             if index >= len(calls) or _call_signature(calls[index]) != signature:
+                at = index
                 break
             ids[index] = job_id
             kept += 1
-        self.drop(kept, "the saved reply reads its calls otherwise")
+        self.drop(at, "the saved reply reads its calls otherwise")
         if kept:
             logger.info("Model Chain: Conversation+: %d of the reply's %d call(s) were started "
                         "as it was written", kept, len(calls))
@@ -3913,7 +3954,7 @@ class _EarlyCalls:
 
     def drop(self, at: int = 0, why: str = "the reply was not saved") -> None:
         """Stop the calls started from the ``at``-th on. Never raises."""
-        dropped = [job_id for job_id, _ in self.started[at:]]
+        dropped = [job_id for job_id, _ in self.started[at:] if job_id]
         del self.started[at:]
         if not dropped:
             return

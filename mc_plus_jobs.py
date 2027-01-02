@@ -1326,8 +1326,7 @@ def start_early(key, call: dict, job_id: str, step: int, ids: list, awaiting: bo
             return False
         # A picture of an earlier call's, or the newest a macro made, is read when the call
         # runs: one made before the reply ends could be another's.
-        refs = " ".join(str(value) for value in (job.get("inputs") or {}).values()).lower()
-        if "@step" in refs or "@output" in refs:
+        if _takes_a_made_picture(job):
             return False
         job[EARLY] = True
         job[FOR_REPLY] = str(reply or "")
@@ -1350,6 +1349,35 @@ def start_early(key, call: dict, job_id: str, step: int, ids: list, awaiting: bo
         return False
 
 
+def _takes_a_made_picture(job: dict) -> bool:
+    refs = " ".join(str(value) for value in (job.get("inputs") or {}).values()).lower()
+    return "@step" in refs or "@output" in refs
+
+
+def not_early(key, call: dict, job_id: str, step: int, ids: list, **context) -> tuple:
+    """``(why, holds)`` of a call :func:`start_early` did not start: why, for the log, and
+    whether the calls after it wait with it -- one that takes a picture another call makes,
+    or one of Conversation+'s own tools, which works on the newest: a picture started before
+    it would be that one. Any other is passed over."""
+    import mc_plus
+
+    job = _job_for_call(key, call, job_id, step, list(ids), _context(**context), time.time())
+    if _takes_a_made_picture(job):
+        return "it takes a picture another call makes", True
+    if job.get("target") == WANGP:
+        return "a video is made once the reply is written", False
+    if job.get("target") and job["target"] not in mc_plus.FORGE_TARGETS:
+        return "it works on a picture another call may make", True
+    if job["state"] == PROPOSED:
+        return "it waits for Run", False
+    if job["state"] != QUEUED:
+        return "it cannot run", False
+    if job.get("refine"):
+        return ("its prompt is not the layout BBox asks for, so it is written again"
+                if job.get("draft") else "it has no prompt of its own"), False
+    return "it could not be set up", False
+
+
 _WORDS_FIELDS = ("draft", "prompt", "refine", "wrote", "note")
 """What a job takes from its call's words (:func:`_job_for_call`): the rest it took from
 its call's opening, which the words do not change."""
@@ -1368,8 +1396,7 @@ def fill_early(job_id: str, key, call: dict, step: int, ids: list, **context) ->
         fresh = _job_for_call(key, call, job_id, step, list(ids), _context(**context), time.time())
         if fresh["state"] != QUEUED or fresh.get("refine") or fresh.get("fixed"):
             return False
-        refs = " ".join(str(value) for value in (fresh.get("inputs") or {}).values()).lower()
-        if "@step" in refs or "@output" in refs or fresh.get("macro_id") != job.get("macro_id"):
+        if _takes_a_made_picture(fresh) or fresh.get("macro_id") != job.get("macro_id"):
             return False
         with _lock:
             if not job.get(AWAITING) or job["state"] in OVER:
@@ -2392,8 +2419,10 @@ def _next(lane: str) -> dict | None:
         queued = sorted((job for job in _jobs.values()
                          if job["state"] == QUEUED and _lane_of(job) == lane
                          and _thread_of(job) not in _held),
+                        # Of one reply's calls, those started as it was written first: one
+                        # passed over then still has its prompt to be written.
                         key=lambda job: (_thread_of(job) != screen, job["created"],
-                                         int(job.get("run") or 1), job["step"]))
+                                         int(job.get("run") or 1), not job.get(EARLY), job["step"]))
         if shared:
             _write_first_locked(queued)
         for job in queued:
@@ -2406,7 +2435,9 @@ def _next(lane: str) -> dict | None:
                 if roller is not None and roller.is_alive():
                     continue
             earlier = [_jobs.get(sibling) for sibling in job["siblings"][:max(job["step"] - 1, 0)]]
-            if any(sibling is not None and sibling["state"] not in OVER for sibling in earlier):
+            # One started as its reply was written takes no other call's picture.
+            if not job.get(EARLY) and any(sibling is not None and sibling["state"] not in OVER
+                                          for sibling in earlier):
                 continue
             blocked = _blocked_by(job)
             if blocked:

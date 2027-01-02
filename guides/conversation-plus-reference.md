@@ -978,6 +978,7 @@ WanGP's own check may refuse the job in its own words instead.
 
 A reply has one card, whatever its macros made. Along its top is its gallery: every picture and video of every call, in the order the reply wrote its calls, then the runs made after -- **Again**, **Re-roll prompt**, the Reroll's passes -- at the right end.
 
+- The reply's bubble is there from Send, three dots until its first word. Retry leaves the version on screen until the new one's first word.
 - As soon as the reply names a macro, the gallery has a frame for each picture that call will make (the bar's Batch size), at the picture's shape, saying "Waiting for image…" or "Waiting for video…". Only that reply's own picture fills the frame, never one from an earlier reply or version, and the frame stays until the picture has loaded. Frames are only added and filled, never drawn again or taken out.
 - A video is a small copy of its first frame with ▶. A tap plays it there and again pauses it. It loads only when you play it, show it full screen or save it. With no first frame, ▶ alone still plays it.
 - A tap on a picture or video selects it. The card under the gallery is the selected picture's run: its macro, its status, **Its prompt**, its size and seed line, and its buttons. Until you tap one, the selection follows the run being made. Again and Re-roll prompt hand it back to the run being made.
@@ -987,7 +988,7 @@ A reply has one card, whatever its macros made. Along its top is its gallery: ev
 - The selected picture has a short bar under it. A run that made nothing says "Nothing made" and why.
 - Nothing that starts or comes scrolls the gallery: each picture fills its own place. It opens on the selected run, a reply being written on its first. A tap on a picture cut by its edge, Again and Re-roll prompt bring their run into view. A mark on the scrubber says where the selected run is while it is out of view; a press on it goes there.
 - **Two rows**, among the reply's buttons, lays every reply's gallery out in two rows, down each column and then along; **One row** goes back. This browser keeps it. One slider and one scrubber move both rows, and together they are at most 80% of the window. A gallery of one picture stays one row.
-- A call is set up as soon as its macro is named: its place in the queue taken, its pictures and size read. It says "Its prompt is being written…" until its call closes, then starts.
+- A call is set up as soon as its macro is named: its place in the queue taken, its pictures and size read. It says "Its prompt is being written…" until its call closes, then starts. This needs the language model on another card than Forge, or **Side by side**. A call that cannot start before the reply is saved is passed over, and the ones after it start: a video, a call waiting for **Run**, or plain words where BBox wants a layout. One that takes another call's picture, and `@edit`, `@mask`, `@upscale` and `@concatenate`, hold the ones after them.
 
 ### Another thread's work waits
 
