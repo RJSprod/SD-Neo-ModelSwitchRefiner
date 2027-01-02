@@ -8106,3 +8106,41 @@ Checks: `tests/test_plus_long_thread_page.py` (what each costs, counted and not 
 `tests/test_packed_answer.py`, `tests/test_plus_jobs.py`. Not run on the user's machine, in their Neo
 Browser, in a Gecko build or over their connection. The Forge Assistant's own panel still draws every
 message again for each piece of a reply; only its cards gain from this.
+
+## 136. A reply on screen from Send, and a call that cannot start passed over (2027-01-02)
+
+After §135 was merged: "That seemed to remove one of my most desired features, when i submit a message, i
+would like for the reply to be populated ahead of time with placeholder. I should see the text the LLM is
+writing populate word by word, and the reply gallery should populate as soon as possible"; "i have image on
+3090 and llm on 5090, the first image does not start until all ten image prompts are done being written".
+
+**Checked first.** The real service, store and room behind a stand-in model that writes word by word, with
+§135 and without it, every frame read: the two were the same, and each picture of a named, a chosen and a
+layout macro started as its call closed. So §135 took nothing away; what was late had been late before it.
+The user's own log was not seen, so which of the causes below was theirs is not known; the log says it now.
+
+### 136.1 The first word, and a bubble before it
+
+The page asked every two seconds whether a reply had begun (`POLL_WAITING`), then opened its feed after
+another snapshot. The first word was on screen 1.2 s after it was written in the check, and could be 2 s and
+a snapshot. Now `GET …/operations/{id}?seen=N` is held until the words begin, the reply ends, or 0.4 s of
+other news has gathered, 2 s at most (`worth_saying`), and the page asks again at once (`POLL_HELD`) where
+the server says it `waits`. It is a question with an end, never a connection left open (docs/22's reasons
+stand). The feed is opened beside the snapshot, not after it. First word: 0.07 s. A new reply has its bubble
+from the moment it is on its way (`coming` in `renderTranscript`), and it is the same one once words come.
+
+### 136.2 A call that cannot start early
+
+The first call that could not start early held every call after it until the reply was saved, and nothing
+said so. With BBox on, one layout that did not read was enough. It is passed over now (an entry with no id in
+`_EarlyCalls.started`), and the next start; `_next` takes what was started early before one still to be
+written. One that takes another call's picture, or a tool that works on the newest, still holds the rest
+(`mc_plus_jobs.not_early`), since a picture made before it would be the one it took. After a call was passed
+over, the next are read whole before they are set up (`wary`), so no lane waits for one that would be too.
+
+**The log** says, once each: *the reply's pictures start once it is written: why* (the model works on the
+card that draws them, deep vision writes their layout, it wrote a call as a tool call, a call takes another's
+picture), and *call N of the reply starts once it is written: why*.
+
+Checks: `tests/test_plus_ready_at_send.py`. Its last test runs all of it on a server of its own where FastAPI
+and uvicorn are installed. Not run on the user's machine.

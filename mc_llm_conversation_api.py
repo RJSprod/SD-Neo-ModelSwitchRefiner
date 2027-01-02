@@ -37,6 +37,7 @@ that keeps dropping -- and it is transport of last resort, not a design.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import secrets
@@ -248,7 +249,7 @@ async def _body(request) -> dict:
 
 
 def bootstrap(page_id: str = "") -> dict:
-    return service.bootstrap(page_id)
+    return {**service.bootstrap(page_id), "waits": True}
 
 
 def commands(body: dict) -> tuple[dict, int]:
@@ -294,6 +295,30 @@ def operation(operation_id: str) -> tuple[dict, int]:
                                    "message": "This server has no record of that request.",
                                    "retryable": False},
             "server_epoch": service.SERVER_EPOCH}, 404
+
+
+WAIT_MOST = 2.0
+"""The longest a question about a reply with no words yet is held (:func:`worth_saying`)."""
+WAIT_STEP = 0.05
+WAIT_NEWS = 0.4
+"""How long news short of the words -- a phase, more thinking -- gathers before it is told."""
+
+
+def worth_saying(operation_id: str, seen: int, waited: float) -> bool:
+    """Whether a page asking after a reply is answered now: its words have begun, it is over,
+    or there is something the page has not ``seen``. 2027-01-02: the page asked every two
+    seconds, so a reply's first words, and its pictures' frames, were up to two seconds late.
+    Asked and held for a moment, never a connection left open."""
+    import mc_llm_conversation_ops as ops
+
+    found = ops.get(operation_id)
+    if found is None:
+        return waited >= WAIT_NEWS
+    if waited >= WAIT_MOST:
+        return True
+    if found.phase in (ops.GENERATING, ops.SAVING) or found.phase in ops.TERMINAL:
+        return True
+    return found.seq > seen and waited >= WAIT_NEWS
 
 
 def subscribe(page_id: str = "") -> dict:
@@ -781,7 +806,13 @@ def install(_demo=None, app=None) -> bool:
         except Refused as exc:
             return _refusal(exc)
         try:
-            payload, status = operation(request.path_params.get("operation_id", ""))
+            operation_id = request.path_params.get("operation_id", "")
+            seen = str(request.query_params.get("seen") or "")
+            if seen.isdigit():
+                began = time.monotonic()
+                while not worth_saying(operation_id, int(seen), time.monotonic() - began):
+                    await asyncio.sleep(WAIT_STEP)
+            payload, status = operation(operation_id)
             return _json(payload, status)
         except Exception:
             return _failed("could not read an operation", "That could not be looked up.")

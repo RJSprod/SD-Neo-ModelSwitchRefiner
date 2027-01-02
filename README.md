@@ -6425,13 +6425,25 @@ its first call.
 **Pictures start as their calls are written** (2026-12-20). When the language
 model runs where Forge's image model does not -- another card, the Intel GPU or
 the processor -- each Forge call the reply finishes starts drawing while the
-model writes the next. A call that cannot start so ends it for that reply: a
-WanGP call (WanGP shares the language model's card and can stop it), one
-waiting for Run under Ask first, one whose prompt is still to be written, or
-one that takes an earlier call's picture; it and the calls after it start when
-the reply is saved, as before. The saved reply keeps each started call that it
+model writes the next. A call that cannot start so is passed over and starts
+when the reply is saved, while the ones after it start all the same
+(2027-01-02: "the first image does not start until all ten image prompts are
+done being written"): a WanGP call (WanGP shares the language model's card and
+can stop it), one waiting for Run under Ask first, or one whose prompt is still
+to be written, such as plain words where the thread's BBox wants a layout. Only
+a call that takes an earlier call's picture, or one of `@edit`, `@mask`,
+`@upscale` and `@concatenate`, holds the ones after it too. `model_chain.log`
+says which call waited and why. The saved reply keeps each started call that it
 reads the same; one it reads otherwise, and every one of a reply that is not
 saved, is stopped. On one card with the image model nothing changes.
+
+**A reply is on screen from Send** (2027-01-02: "when i submit a message, i
+would like for the reply to be populated ahead of time with placeholder"). Its
+bubble is there at once, three dots until its first word; its words come as they
+are written, and its gallery has a frame for each picture the moment its call
+opens. The page used to ask every two seconds whether the words had begun, so
+all of it could be two seconds late; the server now holds that question and
+answers as the first word is written.
 
 **Five ways, all at once:**
 - name a macro with `@`, and it runs -- with your words as its draft if the
@@ -8347,7 +8359,9 @@ to say - starting the model, waiting for the card, reading the prompt, which on
 a slow placement is minutes - and a connection that is open and silent for
 minutes cannot be told from a dead one. So a reply now has two halves and the
 panel treats them differently. Until the first word it *asks*: one short
-request every two seconds for the reply's phase and how long it has been going,
+request after another for the reply's phase and how long it has been going,
+each held by the server until there is something to say, two seconds at most
+(since 2027-01-02; the first word had come up to two seconds late),
 and the status line shows the wait (`Replying… 1:35`) rather than a bare word,
 or says the server has stopped answering if it has. From the first word to the
 last the connection is open and the reply streams in as before; it stays while

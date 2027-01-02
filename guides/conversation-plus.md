@@ -258,6 +258,7 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 A reply has one card. Along its top is its gallery: every picture and video
 its macros make, left to right.
 
+- The reply is there as soon as you send, as three dots until its first word.
 - As soon as the model names a macro, the gallery has a frame for each picture
   it will make. It says *Waiting for image…* or *Waiting for video…*.
   Only this reply's own picture fills that same frame, once it has loaded.

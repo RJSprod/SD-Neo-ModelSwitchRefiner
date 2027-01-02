@@ -291,7 +291,7 @@ class TestEarlyStart:
         assert seen[0] == {}
         assert len(reply_jobs(plus)) == 1
 
-    def test_in_order_until_one_cannot(self, plus, monkeypatch, apart):
+    def test_in_order_and_one_that_cannot_is_passed_over(self, plus, monkeypatch, apart):
         macro("krea.cat")
         macro("ltx.clip", target="wangp", family="ltx23", kind="video")
         seen = []
@@ -300,9 +300,9 @@ class TestEarlyStart:
                             '<macro name="krea.cat">a red cat</macro>', "\nDone."],
               between=lambda index: seen.append(sorted(jobs._jobs)))
         send(plus, "@krea.cat @ltx.clip go")
-        assert len(seen[-1]) == 1, "the video and every call after it wait for the reply"
+        assert len(seen[-1]) == 2, "the video alone waits for the reply"
         kept = reply_jobs(plus)
-        assert kept[0] == seen[-1][0] and len(kept) == 3
+        assert sorted([kept[0], kept[2]]) == seen[-1] and len(kept) == 3
 
     def test_one_the_saved_reply_reads_otherwise_is_stopped(self, plus, monkeypatch, apart):
         macro("krea.cat")

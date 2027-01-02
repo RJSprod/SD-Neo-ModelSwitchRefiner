@@ -847,7 +847,13 @@
         }
         let rows = conversation.messages.slice();
         const operation = view.operation;
-        if (operation && !operation.terminal && (operation.text || operation.thinking)) {
+        // A new reply has its bubble from the moment it is on its way, empty until its first
+        // word (2027-01-02: "when i submit a message, i would like for the reply to be
+        // populated ahead of time with placeholder"). One written over another leaves that
+        // one until then.
+        const coming = !!operation && !operation.terminal && Number.isInteger(operation.targetIndex)
+            && operation.targetIndex === rows.length && rows.length > 0 && rows[rows.length - 1].role === "user";
+        if (operation && !operation.terminal && (operation.text || operation.thinking || coming)) {
             const at = operation.targetIndex;
             const text = operation.text || "";
             const thinking = operation.thinking || "";
@@ -2442,6 +2448,9 @@
         "  border-color: var(--color-accent, rgba(128, 128, 128, 0.6)); }",
         ".reply { align-self: flex-start; border-bottom-left-radius: 0.35em; }",
         ".provisional { opacity: 0.85; border-style: dashed; }",
+        // A reply on its way, before its first word.
+        ".provisional > .text:empty:first-child::before { content: \"\\2022\\2009\\2022\\2009\\2022\"; display: inline-block;",
+        "  animation: breathe 1.4s ease-in-out infinite; }",
         "@supports (background: color-mix(in srgb, red 50%, blue)) {",
         "  .mine { border-color: color-mix(in srgb, var(--color-accent, currentColor) 55%,",
         "      var(--border-color-primary, transparent));",
@@ -2485,6 +2494,7 @@
         "  animation: breathe 1.6s ease-in-out infinite; }",
         "@keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }",
         "@media (prefers-reduced-motion: reduce) {",
+        "  .provisional > .text:empty:first-child::before { animation: none; }",
         "  .forge-assistant-thinking[data-thinking=\"live\"] .forge-assistant-thinking-label { animation: none; }",
         "  .forge-assistant-thinking-mark { transition: none; } }",
         ".forge-assistant-thinking-size { margin-left: auto; white-space: nowrap; opacity: 0.75;",
